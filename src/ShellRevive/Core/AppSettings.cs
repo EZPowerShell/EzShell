@@ -65,6 +65,8 @@ public sealed class TaskbarSettings
     public CombineMode CombineOtherMonitors { get; set; } = CombineMode.WhenFull;
     public bool AutoHide { get; set; } = false;
     public bool ShowSecondsInClock { get; set; } = false;
+    /// <summary>Show the taskbar on every display (MMTaskbarEnabled).</summary>
+    public bool ShowOnAllDisplays { get; set; } = true;
     public bool EndTaskInMenu { get; set; } = true;
     public TaskbarAppearance Appearance { get; set; } = TaskbarAppearance.Default;
     /// <summary>ARGB hex, e.g. "#80202020", used by Transparent/Acrylic/Opaque appearance.</summary>
