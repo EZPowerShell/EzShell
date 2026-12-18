@@ -1,0 +1,140 @@
+using System.IO;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace ShellRevive.Core;
+
+public enum ThemeMode { Auto, Light, Dark }
+public enum OpenTarget { ClassicMenu, WindowsStart }
+public enum RightItemMode { Link, Menu, Hidden }
+public enum PowerAction { ShutDown, Restart, Sleep, Hibernate, SignOut, Lock }
+public enum TaskbarAlignment { Left, Center }
+public enum SearchButtonMode { Hidden, Icon, Box, IconAndLabel }
+public enum CombineMode { Always, WhenFull, Never }
+public enum TaskbarAppearance { Default, Transparent, Acrylic, Blur, Opaque }
+
+/// <summary>
+/// Settings for the classic Start menu. Owned by the StartMenu feature.
+/// </summary>
+public sealed class StartMenuSettings
+{
+    /// <summary>Master switch: when false, ShellRevive never intercepts the Win key or Start button.</summary>
+    public bool Enabled { get; set; } = true;
+    public OpenTarget WinKeyOpens { get; set; } = OpenTarget.ClassicMenu;
+    public OpenTarget StartButtonOpens { get; set; } = OpenTarget.ClassicMenu;
+    /// <summary>Shift+Win / Shift+click opens the native Windows Start instead.</summary>
+    public bool ShiftOpensWindowsStart { get; set; } = true;
+    public ThemeMode Theme { get; set; } = ThemeMode.Auto;
+    public bool LargeIcons { get; set; } = true;
+    public bool ShowRecentPrograms { get; set; } = true;
+    public int RecentProgramsCount { get; set; } = 10;
+    public bool OpenSubmenusOnHover { get; set; } = true;
+    public bool UseAccentColor { get; set; } = true;
+    public PowerAction PowerButtonAction { get; set; } = PowerAction.ShutDown;
+    /// <summary>Pinned items: full paths to .lnk/.exe files or "shell:AppsFolder\AUMID" strings.</summary>
+    public List<string> PinnedItems { get; set; } = new();
+    /// <summary>Right column items by id (Documents, Pictures, Music, Videos, Downloads, Computer, Network,
+    /// ControlPanel, Settings, DevicesAndPrinters, DefaultPrograms, Run, UserFolder).</summary>
+    public Dictionary<string, RightItemMode> RightColumn { get; set; } = new()
+    {
+        ["UserFolder"] = RightItemMode.Link,
+        ["Documents"] = RightItemMode.Link,
+        ["Pictures"] = RightItemMode.Link,
+        ["Music"] = RightItemMode.Link,
+        ["Videos"] = RightItemMode.Hidden,
+        ["Downloads"] = RightItemMode.Link,
+        ["Computer"] = RightItemMode.Link,
+        ["Network"] = RightItemMode.Hidden,
+        ["ControlPanel"] = RightItemMode.Link,
+        ["Settings"] = RightItemMode.Link,
+        ["DevicesAndPrinters"] = RightItemMode.Link,
+        ["DefaultPrograms"] = RightItemMode.Hidden,
+        ["Run"] = RightItemMode.Link,
+    };
+}
+
+/// <summary>Settings for taskbar tweaks. Owned by the Tweaks feature.</summary>
+public sealed class TaskbarSettings
+{
+    public TaskbarAlignment Alignment { get; set; } = TaskbarAlignment.Left;
+    public bool ShowTaskView { get; set; } = false;
+    public bool ShowWidgets { get; set; } = false;
+    public bool ShowCopilot { get; set; } = false;
+    public SearchButtonMode Search { get; set; } = SearchButtonMode.Hidden;
+    public CombineMode Combine { get; set; } = CombineMode.WhenFull;
+    public CombineMode CombineOtherMonitors { get; set; } = CombineMode.WhenFull;
+    public bool AutoHide { get; set; } = false;
+    public bool ShowSecondsInClock { get; set; } = false;
+    public bool EndTaskInMenu { get; set; } = true;
+    public TaskbarAppearance Appearance { get; set; } = TaskbarAppearance.Default;
+    /// <summary>ARGB hex, e.g. "#80202020", used by Transparent/Acrylic/Opaque appearance.</summary>
+    public string TintColor { get; set; } = "#99202020";
+}
+
+/// <summary>Settings for File Explorer and context menu tweaks. Owned by the Tweaks feature.</summary>
+public sealed class ExplorerSettings
+{
+    public bool ClassicContextMenu { get; set; } = true;
+    public bool ShowFileExtensions { get; set; } = true;
+    public bool ShowHiddenFiles { get; set; } = false;
+    public bool LaunchToThisPC { get; set; } = true;
+    public bool CompactMode { get; set; } = true;
+    public bool FullPathInTitleBar { get; set; } = false;
+    public bool HideHomeInNavPane { get; set; } = false;
+    public bool HideGalleryInNavPane { get; set; } = false;
+    public bool DisableWebSearchInStart { get; set; } = false;
+}
+
+public sealed class GeneralSettings
+{
+    public bool RunAtStartup { get; set; } = true;
+    public bool ShowTrayIcon { get; set; } = true;
+    /// <summary>When false, tweaks are not touched (only the Start menu runs).</summary>
+    public bool ManageTweaks { get; set; } = true;
+    public bool FirstRunCompleted { get; set; } = false;
+}
+
+public sealed class AppSettings
+{
+    public GeneralSettings General { get; set; } = new();
+    public StartMenuSettings StartMenu { get; set; } = new();
+    public TaskbarSettings Taskbar { get; set; } = new();
+    public ExplorerSettings Explorer { get; set; } = new();
+
+    [JsonIgnore]
+    public static string DataDir { get; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ShellRevive");
+
+    [JsonIgnore]
+    public static string FilePath => Path.Combine(DataDir, "settings.json");
+
+    public static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    /// <summary>Raised (on the caller's thread) after Save(). Features listen to re-apply.</summary>
+    public event EventHandler? Saved;
+
+    public static AppSettings Load()
+    {
+        try
+        {
+            if (File.Exists(FilePath))
+                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), JsonOptions) ?? new();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Failed to load settings; using defaults", ex);
+        }
+        return new AppSettings();
+    }
+
+    public void Save()
+    {
+        Directory.CreateDirectory(DataDir);
+        File.WriteAllText(FilePath, JsonSerializer.Serialize(this, JsonOptions));
+        Saved?.Invoke(this, EventArgs.Empty);
+    }
+}

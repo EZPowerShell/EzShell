@@ -1,0 +1,215 @@
+using System.Threading;
+using System.Windows;
+using System.Windows.Threading;
+using ShellRevive.Core;
+using ShellRevive.Settings;
+using ShellRevive.StartMenu;
+using ShellRevive.Tweaks;
+using WinForms = System.Windows.Forms;
+
+namespace ShellRevive;
+
+/// <summary>
+/// Entry point. Command line:
+///   (none)        run the background host (tray icon, classic Start menu, tweaks)
+///   --settings    open the settings window (in the running instance if there is one)
+///   --exit        ask a running instance to quit (used by the installer)
+///   --restore     undo every tweak ShellRevive made and remove autostart, then quit (used by the uninstaller)
+/// </summary>
+public partial class App : Application
+{
+    private const string MutexName = @"Local\ShellRevive.SingleInstance";
+    private const string ShowSettingsEventName = @"Local\ShellRevive.ShowSettings";
+    private const string ExitEventName = @"Local\ShellRevive.Exit";
+
+    private Mutex? _mutex;
+    private EventWaitHandle? _showSettingsEvent;
+    private EventWaitHandle? _exitEvent;
+    private AppSettings _settings = null!;
+    private StartMenuController? _startMenu;
+    private TaskbarStyler? _taskbarStyler;
+    private WinForms.NotifyIcon? _tray;
+    private SettingsWindow? _settingsWindow;
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException += (_, a) => Log.Error("Unhandled exception", a.ExceptionObject as Exception);
+
+        var args = e.Args.Select(a => a.ToLowerInvariant()).ToArray();
+
+        if (args.Contains("--exit"))
+        {
+            SignalIfExists(ExitEventName);
+            Shutdown();
+            return;
+        }
+
+        if (args.Contains("--restore"))
+        {
+            SignalIfExists(ExitEventName);
+            try
+            {
+                TweakEngine.RestoreAll();
+                StartupRegistration.Set(false);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Restore failed", ex);
+            }
+            Shutdown();
+            return;
+        }
+
+        _mutex = new Mutex(true, MutexName, out bool createdNew);
+        if (!createdNew)
+        {
+            // Another instance is running: ask it to show settings and leave.
+            SignalIfExists(ShowSettingsEventName);
+            Shutdown();
+            return;
+        }
+
+        Log.Info($"ShellRevive {typeof(App).Assembly.GetName().Version} starting");
+        _settings = AppSettings.Load();
+
+        bool firstRun = !_settings.General.FirstRunCompleted;
+        if (firstRun)
+        {
+            // Read the current state of Windows so that nothing changes until the user picks options.
+            try { TweakEngine.CaptureCurrentState(_settings); }
+            catch (Exception ex) { Log.Error("CaptureCurrentState failed", ex); }
+            _settings.General.FirstRunCompleted = true;
+            _settings.Save();
+        }
+
+        StartupRegistration.Set(_settings.General.RunAtStartup);
+        _settings.Saved += (_, _) => OnSettingsSaved();
+
+        if (_settings.General.ManageTweaks && !firstRun)
+        {
+            try { TweakEngine.ApplyAll(_settings, restartExplorerIfNeeded: false); }
+            catch (Exception ex) { Log.Error("ApplyAll at startup failed", ex); }
+        }
+
+        try
+        {
+            _taskbarStyler = new TaskbarStyler(_settings);
+            _taskbarStyler.Start();
+        }
+        catch (Exception ex) { Log.Error("TaskbarStyler failed to start", ex); }
+
+        try
+        {
+            _startMenu = new StartMenuController(_settings);
+            _startMenu.Start();
+        }
+        catch (Exception ex) { Log.Error("StartMenuController failed to start", ex); }
+
+        CreateTray();
+        ListenForSignals();
+
+        if (firstRun || args.Contains("--settings"))
+            ShowSettings();
+    }
+
+    private void OnSettingsSaved()
+    {
+        StartupRegistration.Set(_settings.General.RunAtStartup);
+        if (_tray != null) _tray.Visible = _settings.General.ShowTrayIcon;
+    }
+
+    private void CreateTray()
+    {
+        var menu = new WinForms.ContextMenuStrip();
+        menu.Items.Add("Open Start menu", null, (_, _) => _startMenu?.Toggle());
+        menu.Items.Add("Settings…", null, (_, _) => ShowSettings());
+        menu.Items.Add("Restart Explorer", null, (_, _) => ExplorerRestart.Restart());
+        menu.Items.Add(new WinForms.ToolStripSeparator());
+        menu.Items.Add("Exit ShellRevive", null, (_, _) => ExitApp());
+
+        System.Drawing.Icon icon;
+        try
+        {
+            var path = Environment.ProcessPath;
+            icon = path != null ? System.Drawing.Icon.ExtractAssociatedIcon(path) ?? System.Drawing.SystemIcons.Application
+                                : System.Drawing.SystemIcons.Application;
+        }
+        catch { icon = System.Drawing.SystemIcons.Application; }
+
+        _tray = new WinForms.NotifyIcon
+        {
+            Icon = icon,
+            Text = "ShellRevive",
+            ContextMenuStrip = menu,
+            Visible = _settings.General.ShowTrayIcon,
+        };
+        _tray.MouseClick += (_, a) => { if (a.Button == WinForms.MouseButtons.Left) ShowSettings(); };
+    }
+
+    private void ListenForSignals()
+    {
+        _showSettingsEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowSettingsEventName);
+        _exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ExitEventName);
+        var thread = new Thread(() =>
+        {
+            var handles = new WaitHandle[] { _showSettingsEvent, _exitEvent };
+            while (true)
+            {
+                int i = WaitHandle.WaitAny(handles);
+                if (i == 0) Dispatcher.BeginInvoke(ShowSettings);
+                else { Dispatcher.BeginInvoke(ExitApp); return; }
+            }
+        }) { IsBackground = true, Name = "ShellRevive signals" };
+        thread.Start();
+    }
+
+    private static void SignalIfExists(string name)
+    {
+        if (EventWaitHandle.TryOpenExisting(name, out var ev))
+        {
+            ev.Set();
+            ev.Dispose();
+            // Give the running instance a moment to unhook and quit.
+            Thread.Sleep(1500);
+        }
+    }
+
+    public void ShowSettings()
+    {
+        if (_settingsWindow == null)
+        {
+            _settingsWindow = new SettingsWindow(_settings);
+            _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+            _settingsWindow.Show();
+        }
+        if (_settingsWindow.WindowState == WindowState.Minimized)
+            _settingsWindow.WindowState = WindowState.Normal;
+        _settingsWindow.Activate();
+    }
+
+    private void ExitApp()
+    {
+        Log.Info("Exiting");
+        _startMenu?.Dispose();
+        _taskbarStyler?.Dispose();
+        if (_tray != null) { _tray.Visible = false; _tray.Dispose(); }
+        Shutdown();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _startMenu?.Dispose();
+        _taskbarStyler?.Dispose();
+        _tray?.Dispose();
+        try { _mutex?.ReleaseMutex(); } catch { }
+        base.OnExit(e);
+    }
+
+    private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        Log.Error("Unhandled UI exception", e.Exception);
+        e.Handled = true; // stay alive: the hooks must keep running or be cleanly removed
+    }
+}
