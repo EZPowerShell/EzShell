@@ -37,7 +37,6 @@ public static class TweakEngine
     private const string HomeClsid = @"Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}";
     private const string GalleryClsid = @"Software\Classes\CLSID\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}";
     private const string PinnedValue = "System.IsPinnedToNameSpaceTree";
-    private const string SearchPolicyKey = @"Software\Policies\Microsoft\Windows\Explorer";
 
     private static readonly object Gate = new();
 
@@ -186,11 +185,12 @@ public static class TweakEngine
         new Tweak
         {
             Id = "explorer.websearch", Name = "Web search in Start", NeedsRestart = true,
-            Ops = s => One(s.Explorer.DisableWebSearchInStart
-                ? Op.Dword(SearchPolicyKey, "DisableSearchBoxSuggestions", 1)
-                : Op.Delete(SearchPolicyKey, "DisableSearchBoxSuggestions")),
+            // HKCU\Software\Policies is read-only for standard users, so use the per-user Search values.
+            Ops = s => s.Explorer.DisableWebSearchInStart
+                ? new List<Op> { Op.Dword(SearchKey, "BingSearchEnabled", 0), Op.Dword(SearchKey, "CortanaConsent", 0) }
+                : new List<Op> { Op.Delete(SearchKey, "BingSearchEnabled"), Op.Delete(SearchKey, "CortanaConsent") },
             Capture = s => s.Explorer.DisableWebSearchInStart =
-                RegIo.GetDword(SearchPolicyKey, "DisableSearchBoxSuggestions") == 1,
+                RegIo.GetDword(SearchKey, "BingSearchEnabled") == 0,
         },
     };
 

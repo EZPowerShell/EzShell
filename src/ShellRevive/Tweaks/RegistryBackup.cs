@@ -239,14 +239,25 @@ internal static class RegistryBackup
         {
             var entries = Load().Entries.ToList();
             entries.Reverse();
+            var failed = new List<BackupEntry>();
             foreach (var e in entries)
             {
                 try { RestoreEntry(e); }
-                catch (Exception ex) { Log.Error($"Restore of {e.Key}\\{e.Name} failed", ex); }
+                catch (Exception ex) { failed.Add(e); Log.Error($"Restore of {e.Key}\\{e.Name} failed", ex); }
             }
-            try { if (File.Exists(FilePath)) File.Delete(FilePath); }
-            catch (Exception ex) { Log.Error("Could not delete backup.json", ex); }
-            _file = null;
+            if (failed.Count == 0)
+            {
+                try { if (File.Exists(FilePath)) File.Delete(FilePath); }
+                catch (Exception ex) { Log.Error("Could not delete backup.json", ex); }
+                _file = null;
+            }
+            else
+            {
+                // Keep what couldn't be restored (in original order) so a later restore can retry it.
+                failed.Reverse();
+                Load().Entries = failed;
+                try { Save(); } catch (Exception ex) { Log.Error("Could not update backup.json", ex); }
+            }
             return entries.Count;
         }
     }

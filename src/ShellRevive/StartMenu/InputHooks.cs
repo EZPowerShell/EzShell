@@ -51,6 +51,11 @@ internal sealed class InputHooks : IDisposable
     private uint _pendingVk;
     private bool _comboInjected;   // we injected a Win down; the real Win up must pass through
     private bool _comboConsumed;   // something else happened; swallow Win up without toggling
+    private uint _swallowWinUpVk;  // after Win+L: swallow a late Win up for this key
+    private long _swallowWinUpUntil;
+    private uint _elevatedPid;     // cache for ForegroundIsElevated
+    private bool _elevatedResult;
+    private long _elevatedTick;
     private long _lastWinEventTick;
     private bool _swallowEscUp;
     private long _escTick;
@@ -113,13 +118,19 @@ internal sealed class InputHooks : IDisposable
         {
             var t = _thread;
             if (t == null) return;
-            _thread = null;
             try
             {
                 if (!PostThreadMessage(_threadId, WM_QUIT, IntPtr.Zero, IntPtr.Zero))
                     Log.Warn($"PostThreadMessage(WM_QUIT) failed: {Marshal.GetLastWin32Error()}");
-                if (!t.Join(3000))
+                if (t.Join(3000))
+                    _thread = null;
+                else
+                {
+                    // Keep _thread set so a later Install() can't start a second thread that overwrites
+                    // the hook delegates while the old hooks may still be live.
                     Log.Warn("Hook thread did not exit in time");
+                    return;
+                }
             }
             catch (Exception ex)
             {
@@ -226,7 +237,7 @@ internal sealed class InputHooks : IDisposable
                 }
             }
 
-            if (!_winKeyClassic || UiLooksHung(now) || ForegroundWantsWinKey()) return false;
+            if (!_winKeyClassic || UiLooksHung(now) || ForegroundWantsWinKey() || ForegroundIsElevated(now)) return false;
             if (IsKeyDown(VK_CONTROL) || IsKeyDown(VK_MENU)) return false;
             if (_shiftOpensWindows && IsKeyDown(VK_SHIFT)) return false;
 
@@ -240,6 +251,7 @@ internal sealed class InputHooks : IDisposable
 
         if (isWin && up)
         {
+            if (vk == _swallowWinUpVk && now < _swallowWinUpUntil) { _swallowWinUpVk = 0; return true; }
             if (_winPending && vk == _pendingVk)
             {
                 bool combo = _comboInjected, consumed = _comboConsumed;
@@ -258,7 +270,7 @@ internal sealed class InputHooks : IDisposable
         {
             if (down && !_comboInjected)
             {
-                if (now - _lastWinEventTick > StaleWinMs && !_comboConsumed)
+                if (now - _lastWinEventTick > StaleWinMs)
                 {
                     // Win was probably released without us seeing it; forget it.
                     ResetKeyState();
@@ -301,9 +313,14 @@ internal sealed class InputHooks : IDisposable
     {
         if (k.vkCode == 'L')
         {
-            // Win+L cannot be synthesized; lock directly.
-            _comboConsumed = true;
+            // Win+L cannot be synthesized; lock directly. The real Win up usually happens on the secure
+            // desktop where we never see it, so forget the pending Win now and swallow a late up if it comes.
             try { LockWorkStation(); } catch { }
+            _swallowWinUpVk = _pendingVk;
+            _swallowWinUpUntil = Environment.TickCount64 + 1000;
+            _winPending = false;
+            _comboInjected = false;
+            _comboConsumed = false;
             return true;
         }
 
@@ -422,6 +439,40 @@ internal sealed class InputHooks : IDisposable
         if (fg == IntPtr.Zero) return false;
         string cls = GetClassName(fg);
         return cls == "TscShellContainerClass" || cls == "VMUIFrame" || cls == "VMwareUnityHostWndClass";
+    }
+
+    /// <summary>
+    /// SendInput into a higher-integrity window is silently dropped (UIPI), so Win+key replays would be lost.
+    /// When an elevated window has focus, leave the Win key to Windows. Result cached per PID for 2 s.
+    /// </summary>
+    private bool ForegroundIsElevated(long now)
+    {
+        try
+        {
+            IntPtr fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero) return false;
+            GetWindowThreadProcessId(fg, out uint pid);
+            if (pid == 0) return false;
+            if (pid == _elevatedPid && now - _elevatedTick < 2000) return _elevatedResult;
+
+            bool elevated = true; // can't open it => assume higher integrity
+            IntPtr h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (h != IntPtr.Zero)
+            {
+                try
+                {
+                    if (OpenProcessToken(h, TOKEN_QUERY, out IntPtr tok))
+                    {
+                        try { elevated = GetTokenInformation(tok, TokenElevation, out int e, 4, out _) && e != 0; }
+                        finally { CloseHandle(tok); }
+                    }
+                }
+                finally { CloseHandle(h); }
+            }
+            _elevatedPid = pid; _elevatedTick = now; _elevatedResult = elevated;
+            return elevated;
+        }
+        catch { return false; }
     }
 
     private bool UiLooksHung(long now)

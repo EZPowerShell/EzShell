@@ -463,6 +463,17 @@ internal static class Native
     public static extern bool AdjustTokenPrivileges(IntPtr tokenHandle, [MarshalAs(UnmanagedType.Bool)] bool disableAllPrivileges,
         ref TOKEN_PRIVILEGES newState, int bufferLength, IntPtr previousState, IntPtr returnLength);
 
+    public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+    public const int TokenElevation = 20;
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr OpenProcess(uint desiredAccess, [MarshalAs(UnmanagedType.Bool)] bool inheritHandle, uint processId);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetTokenInformation(IntPtr tokenHandle, int tokenInformationClass, out int tokenInformation,
+        int tokenInformationLength, out int returnLength);
+
     // ---- user ---------------------------------------------------------------------------------
     public const int NameDisplay = 3;
 
