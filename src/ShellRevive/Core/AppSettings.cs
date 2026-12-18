@@ -31,6 +31,10 @@ public sealed class StartMenuSettings
     public bool OpenSubmenusOnHover { get; set; } = true;
     public bool UseAccentColor { get; set; } = true;
     public PowerAction PowerButtonAction { get; set; } = PowerAction.ShutDown;
+    /// <summary>All Programs: list folders before programs (otherwise one alphabetical list).</summary>
+    public bool AllProgramsFoldersFirst { get; set; } = false;
+    /// <summary>Acrylic (translucent) menu background on Windows 11 22H2+; off = solid.</summary>
+    public bool UseTranslucency { get; set; } = true;
     /// <summary>Pinned items: full paths to .lnk/.exe files or "shell:AppsFolder\AUMID" strings.</summary>
     public List<string> PinnedItems { get; set; } = new();
     /// <summary>Right column items by id (Documents, Pictures, Music, Videos, Downloads, Computer, Network,

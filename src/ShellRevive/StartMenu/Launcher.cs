@@ -1,0 +1,89 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using ShellRevive.Core;
+
+namespace ShellRevive.StartMenu;
+
+/// <summary>Starts programs, documents, shell locations and URIs.</summary>
+internal static class Launcher
+{
+    private const int ErrorCancelled = 1223;
+
+    public static bool Launch(AppEntry entry, bool runAsAdmin = false) =>
+        Launch(entry.Path, entry.Arguments, runAsAdmin);
+
+    public static bool Launch(string target, string? arguments = null, bool runAsAdmin = false)
+    {
+        try
+        {
+            ProcessStartInfo psi;
+            if (target.StartsWith(AppIndex.AppsFolderPrefix, StringComparison.OrdinalIgnoreCase) && !runAsAdmin)
+            {
+                psi = new ProcessStartInfo("explorer.exe", Quote(target)) { UseShellExecute = true };
+            }
+            else
+            {
+                psi = new ProcessStartInfo(target) { UseShellExecute = true };
+                if (!string.IsNullOrEmpty(arguments)) psi.Arguments = arguments;
+                if (runAsAdmin) psi.Verb = "runas";
+                try
+                {
+                    if (Path.IsPathRooted(target) && File.Exists(target) && !target.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+                        psi.WorkingDirectory = Path.GetDirectoryName(target) ?? "";
+                }
+                catch { }
+            }
+            using var _ = Process.Start(psi);
+            return true;
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == ErrorCancelled)
+        {
+            return false; // the user declined UAC
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"Launching '{target}' failed", ex);
+            return false;
+        }
+    }
+
+    /// <summary>Runs explorer.exe with the given argument (shell: locations, CLSIDs, folders).</summary>
+    public static void Explorer(string argument)
+    {
+        try
+        {
+            using var _ = Process.Start(new ProcessStartInfo("explorer.exe", argument) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"explorer.exe {argument} failed", ex);
+        }
+    }
+
+    public static void OpenFolder(string path) => Explorer(Quote(path));
+
+    /// <summary>Opens the folder containing the item and selects it.</summary>
+    public static void OpenFileLocation(string path)
+    {
+        if (path.StartsWith(AppIndex.AppsFolderPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            Explorer("shell:AppsFolder");
+            return;
+        }
+        if (File.Exists(path) || Directory.Exists(path))
+            Explorer("/select," + Quote(path));
+        else
+        {
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir)) OpenFolder(dir);
+        }
+    }
+
+    public static void SearchInExplorer(string text)
+    {
+        Launch("search-ms:query=" + Uri.EscapeDataString(text));
+    }
+
+    private static string Quote(string s) => s.Contains(' ') || s.Contains(',') ? "\"" + s + "\"" : s;
+}
