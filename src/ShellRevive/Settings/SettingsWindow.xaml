@@ -397,6 +397,12 @@
                         <local:SettingRow Title="Use accent color">
                             <CheckBox IsChecked="{Binding StartMenu.UseAccentColor}"/>
                         </local:SettingRow>
+                        <local:SettingRow Title="Translucent background">
+                            <CheckBox IsChecked="{Binding StartMenu.UseTranslucency}"/>
+                        </local:SettingRow>
+                        <local:SettingRow Title="All Programs: folders first">
+                            <CheckBox IsChecked="{Binding StartMenu.AllProgramsFoldersFirst}"/>
+                        </local:SettingRow>
                         <local:SettingRow Title="Power button action">
                             <ComboBox x:Name="CbPower" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding StartMenu.PowerButtonAction}"/>
                         </local:SettingRow>
