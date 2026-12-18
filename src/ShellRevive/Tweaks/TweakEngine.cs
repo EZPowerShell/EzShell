@@ -1,23 +1,342 @@
+using System.Runtime.InteropServices;
+using System.Security;
+using Microsoft.Win32;
 using ShellRevive.Core;
 
 namespace ShellRevive.Tweaks;
 
-// STUB: replaced by the tweaks implementation.
+public sealed record TweakFailure(string Id, string Name, string Message);
+
+public sealed class ApplyResult
+{
+    public bool NeedsRestart { get; set; }
+    public List<string> Changed { get; } = new();
+    public List<TweakFailure> Failures { get; } = new();
+}
+
+internal sealed class Tweak
+{
+    public required string Id { get; init; }
+    public required string Name { get; init; }
+    public bool NeedsRestart { get; init; }
+    /// <summary>Desired registry state for the given settings.</summary>
+    public required Func<AppSettings, List<Op>> Ops { get; init; }
+    /// <summary>Reads the current Windows state into the settings.</summary>
+    public Action<AppSettings>? Capture { get; init; }
+    /// <summary>Applies the change live (runs after the registry writes).</summary>
+    public Action<AppSettings>? Live { get; init; }
+}
+
 public static class TweakEngine
 {
-    public static void CaptureCurrentState(AppSettings settings) { }
-    public static void ApplyAll(AppSettings settings, bool restartExplorerIfNeeded) { }
-    public static void RestoreAll() { }
-}
+    private const string Adv = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
+    private const string SearchKey = @"Software\Microsoft\Windows\CurrentVersion\Search";
+    private const string StuckRects = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StuckRects3";
+    private const string CabinetState = @"Software\Microsoft\Windows\CurrentVersion\Explorer\CabinetState";
+    private const string ClassicMenuRoot = @"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}";
+    private const string HomeClsid = @"Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}";
+    private const string GalleryClsid = @"Software\Classes\CLSID\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}";
+    private const string PinnedValue = "System.IsPinnedToNameSpaceTree";
+    private const string SearchPolicyKey = @"Software\Policies\Microsoft\Windows\Explorer";
 
-public static class ExplorerRestart
-{
-    public static void Restart() { }
-}
+    private static readonly object Gate = new();
 
-public sealed class TaskbarStyler : IDisposable
-{
-    public TaskbarStyler(AppSettings settings) { }
-    public void Start() { }
-    public void Dispose() { }
+    private static int B(bool v) => v ? 1 : 0;
+
+    private static List<Op> One(Op op) => new() { op };
+
+    private static Op Pinned(string clsid, bool hide) =>
+        hide ? Op.Dword(clsid, PinnedValue, 0) : Op.Delete(clsid, PinnedValue);
+
+    private static readonly List<Tweak> Tweaks = BuildTweaks();
+
+    private static List<Tweak> BuildTweaks() => new()
+    {
+        new Tweak
+        {
+            Id = "taskbar.alignment", Name = "Taskbar alignment",
+            Ops = s => One(Op.Dword(Adv, "TaskbarAl", s.Taskbar.Alignment == TaskbarAlignment.Center ? 1 : 0)),
+            Capture = s => s.Taskbar.Alignment = (RegIo.GetDword(Adv, "TaskbarAl") ?? 1) == 0
+                ? TaskbarAlignment.Left : TaskbarAlignment.Center,
+        },
+        new Tweak
+        {
+            Id = "taskbar.taskview", Name = "Task View button",
+            Ops = s => One(Op.Dword(Adv, "ShowTaskViewButton", B(s.Taskbar.ShowTaskView))),
+            Capture = s => s.Taskbar.ShowTaskView = (RegIo.GetDword(Adv, "ShowTaskViewButton") ?? 1) != 0,
+        },
+        new Tweak
+        {
+            Id = "taskbar.widgets", Name = "Widgets button",
+            Ops = s => One(Op.Dword(Adv, "TaskbarDa", B(s.Taskbar.ShowWidgets))),
+            Capture = s => s.Taskbar.ShowWidgets = (RegIo.GetDword(Adv, "TaskbarDa") ?? 1) != 0,
+        },
+        new Tweak
+        {
+            Id = "taskbar.copilot", Name = "Copilot button",
+            Ops = s => One(Op.Dword(Adv, "ShowCopilotButton", B(s.Taskbar.ShowCopilot))),
+            Capture = s => s.Taskbar.ShowCopilot = (RegIo.GetDword(Adv, "ShowCopilotButton") ?? 1) != 0,
+        },
+        new Tweak
+        {
+            Id = "taskbar.search", Name = "Taskbar search",
+            Ops = s => One(Op.Dword(SearchKey, "SearchboxTaskbarMode", (int)s.Taskbar.Search)),
+            Capture = s =>
+            {
+                int v = RegIo.GetDword(SearchKey, "SearchboxTaskbarMode") ?? 2;
+                s.Taskbar.Search = v is >= 0 and <= 3 ? (SearchButtonMode)v : SearchButtonMode.Icon;
+            },
+        },
+        new Tweak
+        {
+            Id = "taskbar.combine", Name = "Combine taskbar buttons", NeedsRestart = true,
+            Ops = s => new List<Op>
+            {
+                Op.Dword(Adv, "TaskbarGlomLevel", (int)s.Taskbar.Combine),
+                Op.Dword(Adv, "MMTaskbarGlomLevel", (int)s.Taskbar.CombineOtherMonitors),
+            },
+            Capture = s =>
+            {
+                static CombineMode Mode(int? v) => v is >= 0 and <= 2 ? (CombineMode)v.Value : CombineMode.Always;
+                var main = RegIo.GetDword(Adv, "TaskbarGlomLevel");
+                s.Taskbar.Combine = Mode(main);
+                s.Taskbar.CombineOtherMonitors = Mode(RegIo.GetDword(Adv, "MMTaskbarGlomLevel") ?? main);
+            },
+        },
+        new Tweak
+        {
+            Id = "taskbar.autohide", Name = "Auto-hide taskbar",
+            Ops = AutoHideOps,
+            Capture = s =>
+            {
+                var bytes = ReadStuckRects();
+                if (bytes != null) s.Taskbar.AutoHide = (bytes[8] & 0x01) != 0;
+            },
+            Live = s => SetAutoHideLive(s.Taskbar.AutoHide),
+        },
+        new Tweak
+        {
+            Id = "taskbar.seconds", Name = "Seconds in clock", NeedsRestart = true,
+            Ops = s => One(Op.Dword(Adv, "ShowSecondsInSystemClock", B(s.Taskbar.ShowSecondsInClock))),
+            Capture = s => s.Taskbar.ShowSecondsInClock = (RegIo.GetDword(Adv, "ShowSecondsInSystemClock") ?? 0) != 0,
+        },
+        new Tweak
+        {
+            Id = "taskbar.endtask", Name = "End task in taskbar menu",
+            Ops = s => One(Op.Dword(Adv + @"\TaskbarDeveloperSettings", "TaskbarEndTask", B(s.Taskbar.EndTaskInMenu))),
+            Capture = s => s.Taskbar.EndTaskInMenu =
+                (RegIo.GetDword(Adv + @"\TaskbarDeveloperSettings", "TaskbarEndTask") ?? 0) != 0,
+        },
+        new Tweak
+        {
+            Id = "taskbar.alldisplays", Name = "Taskbar on all displays", NeedsRestart = true,
+            Ops = s => One(Op.Dword(Adv, "MMTaskbarEnabled", B(s.Taskbar.ShowOnAllDisplays))),
+            Capture = s => s.Taskbar.ShowOnAllDisplays = (RegIo.GetDword(Adv, "MMTaskbarEnabled") ?? 1) != 0,
+        },
+        new Tweak
+        {
+            Id = "explorer.classicmenu", Name = "Classic context menu", NeedsRestart = true,
+            Ops = s => s.Explorer.ClassicContextMenu
+                ? One(new Op(OpType.Set, ClassicMenuRoot + @"\InprocServer32", "", RegistryValueKind.String, "", ClassicMenuRoot))
+                : One(new Op(OpType.DeleteTree, ClassicMenuRoot, BackupRoot: ClassicMenuRoot)),
+            Capture = s => s.Explorer.ClassicContextMenu = RegIo.KeyExists(ClassicMenuRoot + @"\InprocServer32"),
+        },
+        new Tweak
+        {
+            Id = "explorer.extensions", Name = "File name extensions",
+            Ops = s => One(Op.Dword(Adv, "HideFileExt", s.Explorer.ShowFileExtensions ? 0 : 1)),
+            Capture = s => s.Explorer.ShowFileExtensions = (RegIo.GetDword(Adv, "HideFileExt") ?? 1) == 0,
+        },
+        new Tweak
+        {
+            Id = "explorer.hidden", Name = "Hidden files",
+            Ops = s => One(Op.Dword(Adv, "Hidden", s.Explorer.ShowHiddenFiles ? 1 : 2)),
+            Capture = s => s.Explorer.ShowHiddenFiles = (RegIo.GetDword(Adv, "Hidden") ?? 2) == 1,
+        },
+        new Tweak
+        {
+            Id = "explorer.launchto", Name = "Open Explorer to",
+            Ops = s => One(Op.Dword(Adv, "LaunchTo", s.Explorer.LaunchToThisPC ? 1 : 2)),
+            Capture = s => s.Explorer.LaunchToThisPC = (RegIo.GetDword(Adv, "LaunchTo") ?? 2) == 1,
+        },
+        new Tweak
+        {
+            Id = "explorer.compact", Name = "Compact mode",
+            Ops = s => One(Op.Dword(Adv, "UseCompactMode", B(s.Explorer.CompactMode))),
+            Capture = s => s.Explorer.CompactMode = (RegIo.GetDword(Adv, "UseCompactMode") ?? 0) != 0,
+        },
+        new Tweak
+        {
+            Id = "explorer.fullpath", Name = "Full path in title bar",
+            Ops = s => One(Op.Dword(CabinetState, "FullPath", B(s.Explorer.FullPathInTitleBar))),
+            Capture = s => s.Explorer.FullPathInTitleBar = (RegIo.GetDword(CabinetState, "FullPath") ?? 0) != 0,
+        },
+        new Tweak
+        {
+            Id = "explorer.hidehome", Name = "Hide Home in navigation pane", NeedsRestart = true,
+            Ops = s => One(Pinned(HomeClsid, s.Explorer.HideHomeInNavPane)),
+            Capture = s => s.Explorer.HideHomeInNavPane = RegIo.GetDword(HomeClsid, PinnedValue) == 0,
+        },
+        new Tweak
+        {
+            Id = "explorer.hidegallery", Name = "Hide Gallery in navigation pane", NeedsRestart = true,
+            Ops = s => One(Pinned(GalleryClsid, s.Explorer.HideGalleryInNavPane)),
+            Capture = s => s.Explorer.HideGalleryInNavPane = RegIo.GetDword(GalleryClsid, PinnedValue) == 0,
+        },
+        new Tweak
+        {
+            Id = "explorer.websearch", Name = "Web search in Start", NeedsRestart = true,
+            Ops = s => One(s.Explorer.DisableWebSearchInStart
+                ? Op.Dword(SearchPolicyKey, "DisableSearchBoxSuggestions", 1)
+                : Op.Delete(SearchPolicyKey, "DisableSearchBoxSuggestions")),
+            Capture = s => s.Explorer.DisableWebSearchInStart =
+                RegIo.GetDword(SearchPolicyKey, "DisableSearchBoxSuggestions") == 1,
+        },
+    };
+
+    // ---- auto-hide ----
+
+    private static byte[]? ReadStuckRects()
+    {
+        try
+        {
+            if (RegIo.TryRead(StuckRects, "Settings", out var kind, out var data)
+                && kind == RegistryValueKind.Binary && data is byte[] b && b.Length > 8)
+                return b;
+        }
+        catch (Exception ex) { Log.Warn("Could not read StuckRects3: " + ex.Message); }
+        return null;
+    }
+
+    private static List<Op> AutoHideOps(AppSettings s)
+    {
+        var current = ReadStuckRects();
+        if (current == null) return new List<Op>(); // layout unknown: leave to the live API only
+        var copy = (byte[])current.Clone();
+        copy[8] = (byte)((copy[8] & ~0x01) | (s.Taskbar.AutoHide ? 0x01 : 0x00) | 0x02);
+        return One(new Op(OpType.Set, StuckRects, "Settings", RegistryValueKind.Binary, copy));
+    }
+
+    private static void SetAutoHideLive(bool autoHide)
+    {
+        var hwnd = NativeMethods.FindWindow("Shell_TrayWnd", null);
+        if (hwnd == IntPtr.Zero) return;
+        var abd = new NativeMethods.APPBARDATA { cbSize = (uint)Marshal.SizeOf<NativeMethods.APPBARDATA>(), hWnd = hwnd };
+        long state = (long)NativeMethods.SHAppBarMessage(NativeMethods.ABM_GETSTATE, ref abd);
+        bool current = (state & NativeMethods.ABS_AUTOHIDE) != 0;
+        if (current == autoHide) return;
+        abd = new NativeMethods.APPBARDATA
+        {
+            cbSize = (uint)Marshal.SizeOf<NativeMethods.APPBARDATA>(),
+            hWnd = hwnd,
+            lParam = (IntPtr)(autoHide ? NativeMethods.ABS_AUTOHIDE : NativeMethods.ABS_ALWAYSONTOP),
+        };
+        NativeMethods.SHAppBarMessage(NativeMethods.ABM_SETSTATE, ref abd);
+    }
+
+    // ---- public API ----
+
+    /// <summary>Reads the current Windows state into the settings (used on first run).</summary>
+    public static void CaptureCurrentState(AppSettings settings)
+    {
+        foreach (var t in Tweaks)
+        {
+            try { t.Capture?.Invoke(settings); }
+            catch (Exception ex) { Log.Error($"Capture of '{t.Id}' failed", ex); }
+        }
+    }
+
+    /// <summary>Writes every tweak whose registry state differs from the settings. Never throws.</summary>
+    public static ApplyResult ApplyAll(AppSettings settings, bool restartExplorerIfNeeded)
+    {
+        var result = new ApplyResult();
+        lock (Gate)
+        {
+            if (!settings.General.ManageTweaks) return result;
+            foreach (var t in Tweaks)
+            {
+                try
+                {
+                    bool changed = false;
+                    foreach (var op in t.Ops(settings))
+                        changed |= ApplyOp(op);
+                    if (changed)
+                    {
+                        result.Changed.Add(t.Id);
+                        if (t.NeedsRestart) result.NeedsRestart = true;
+                        Log.Info($"Tweak applied: {t.Id}");
+                    }
+                    t.Live?.Invoke(settings);
+                }
+                catch (Exception ex) when (ex is UnauthorizedAccessException or SecurityException)
+                {
+                    Log.Warn($"Tweak '{t.Id}' blocked: {ex.Message}");
+                    result.Failures.Add(new TweakFailure(t.Id, t.Name,
+                        $"{t.Name}: couldn't change — Windows blocks this value"));
+                }
+                catch (Exception ex)
+                {
+                    Log.Error($"Tweak '{t.Id}' failed", ex);
+                    result.Failures.Add(new TweakFailure(t.Id, t.Name, $"{t.Name}: couldn't change ({ex.Message})"));
+                }
+            }
+
+            if (result.Changed.Count > 0) NativeMethods.BroadcastSettingChange();
+        }
+
+        if (result.NeedsRestart && restartExplorerIfNeeded) ExplorerRestart.Restart();
+        return result;
+    }
+
+    /// <summary>Puts back every value ShellRevive changed, then restarts Explorer once. Never throws.</summary>
+    public static void RestoreAll()
+    {
+        try
+        {
+            int count;
+            lock (Gate) count = RegistryBackup.RestoreAll();
+            Log.Info($"Restored {count} registry entries");
+            if (count > 0)
+            {
+                NativeMethods.BroadcastSettingChange();
+                ExplorerRestart.Restart();
+            }
+        }
+        catch (Exception ex) { Log.Error("RestoreAll failed", ex); }
+    }
+
+    /// <summary>Applies one op; returns true if something was changed.</summary>
+    private static bool ApplyOp(Op op)
+    {
+        switch (op.Type)
+        {
+            case OpType.Set:
+            {
+                if (RegIo.TryRead(op.Key, op.Name, out var kind, out var data)
+                    && RegIo.ValuesEqual(kind, data, op.Kind, op.Data))
+                    return false;
+                var entry = op.BackupRoot != null ? RegistryBackup.EnsureTree(op.BackupRoot) : RegistryBackup.EnsureValue(op.Key, op.Name);
+                try { RegIo.Write(op.Key, op.Name, op.Kind, op.Data!); }
+                catch { if (entry != null) RegistryBackup.Remove(entry); throw; }
+                return true;
+            }
+            case OpType.DeleteValue:
+            {
+                if (!RegIo.TryRead(op.Key, op.Name, out _, out _)) return false;
+                var entry = RegistryBackup.EnsureValue(op.Key, op.Name);
+                try { RegIo.DeleteValue(op.Key, op.Name); }
+                catch { if (entry != null) RegistryBackup.Remove(entry); throw; }
+                return true;
+            }
+            case OpType.DeleteTree:
+            {
+                if (!RegIo.KeyExists(op.Key)) return false;
+                var entry = RegistryBackup.EnsureTree(op.BackupRoot ?? op.Key);
+                try { RegIo.DeleteTree(op.Key); }
+                catch { if (entry != null) RegistryBackup.Remove(entry); throw; }
+                return true;
+            }
+        }
+        return false;
+    }
 }
