@@ -47,6 +47,7 @@ internal sealed class InputHooks : IDisposable
     private volatile bool _shiftOpensWindows;
     private volatile int _wheelMode;          // (int)WheelVolumeMode
     private volatile bool _middleClickMute;
+    private volatile bool _acceptInjected;    // treat other software's injected input like real input
 
     private volatile bool _menuVisible;
 
@@ -135,6 +136,9 @@ internal sealed class InputHooks : IDisposable
         _middleClickMute = middleClickMute && wheel != WheelVolumeMode.Off;
         RequestRehook();
     }
+
+    /// <summary>Whether input injected by other software (automation tools) is handled like real input. Any thread.</summary>
+    public void ConfigureAutomation(bool acceptInjected) => _acceptInjected = acceptInjected;
 
     /// <summary>Asks the hook thread to add or remove hooks to match the configuration (any thread).</summary>
     private void RequestRehook()
@@ -434,7 +438,7 @@ internal sealed class InputHooks : IDisposable
     private bool HandleKey(int msg, in KBDLLHOOKSTRUCT k)
     {
         if (k.dwExtraInfo == Marker) return false;              // our own injection
-        if ((k.flags & LLKHF_INJECTED) != 0) return false;       // other software's input: never interfere
+        if ((k.flags & LLKHF_INJECTED) != 0 && !_acceptInjected) return false; // other software's input: leave alone unless opted in
 
         bool down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
         bool up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
@@ -629,7 +633,7 @@ internal sealed class InputHooks : IDisposable
 
     private bool HandleMouse(int msg, in MSLLHOOKSTRUCT m)
     {
-        if (m.dwExtraInfo == Marker || (m.flags & LLMHF_INJECTED) != 0) return false;
+        if (m.dwExtraInfo == Marker || ((m.flags & LLMHF_INJECTED) != 0 && !_acceptInjected)) return false;
         long now = Environment.TickCount64;
 
         bool anyDown = msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN || msg == WM_XBUTTONDOWN;

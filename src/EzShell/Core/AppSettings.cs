@@ -179,6 +179,9 @@ public sealed class GeneralSettings
     public bool ManageExtras { get; set; } = true;
     /// <summary>Give memory back to Windows when EzShell is idle (Start menu closed).</summary>
     public bool TrimMemoryWhenIdle { get; set; } = true;
+    /// <summary>Let input injected by other software (automation, remote control, test tools) open the classic menu
+    /// and use the taskbar volume gestures. Off by default: injected input is normally left alone.</summary>
+    public bool AcceptAutomatedInput { get; set; } = false;
     public bool FirstRunCompleted { get; set; } = false;
     // Nullable: null = "not captured yet, leave Windows alone" (older settings files).
     /// <summary>Windows apps use the dark theme (AppsUseLightTheme == 0).</summary>

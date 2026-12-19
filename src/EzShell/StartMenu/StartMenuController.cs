@@ -146,6 +146,7 @@ public sealed class StartMenuController : IDisposable
         var t = _settings.Taskbar;
         var wheel = Enum.IsDefined(t.WheelVolume) ? t.WheelVolume : WheelVolumeMode.Off;
         _hooks.ConfigureVolume(wheel, t.MiddleClickMute);
+        _hooks.ConfigureAutomation(_settings.General.AcceptAutomatedInput);
 
         try
         {
