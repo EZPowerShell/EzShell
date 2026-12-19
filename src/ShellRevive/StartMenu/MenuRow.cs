@@ -82,6 +82,77 @@ internal sealed class MenuRow : Border
 
         Child = grid;
         ToolTipService.SetInitialShowDelay(this, 900);
+
+        // Full text as a tooltip, shown only when the label is cut off with an ellipsis.
+        ToolTip = MakeToolTip(theme, text, auto: true);
+        ToolTipOpening += OnToolTipOpening;
+    }
+
+    /// <summary>
+    /// While true, mouse enter/leave events do not move the highlight. Set during keyboard navigation so
+    /// that rows scrolling under a resting mouse pointer do not steal the selection; cleared by the window
+    /// as soon as the pointer really moves.
+    /// </summary>
+    public static bool HoverSuppressed { get; set; }
+
+    private const string AutoToolTipTag = "SR.AutoToolTip";
+
+    /// <summary>A tooltip that follows the menu theme (the default WPF tooltip is always light).</summary>
+    public static ToolTip MakeToolTip(MenuTheme theme, object content, bool auto = false)
+    {
+        var tip = new ToolTip
+        {
+            Content = content,
+            Background = theme.MenuBackground,
+            Foreground = theme.Foreground,
+            BorderBrush = theme.MenuBorder,
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(8, 4, 8, 5),
+            FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"),
+            FontSize = 12,
+            HasDropShadow = false,
+            Tag = auto ? AutoToolTipTag : null,
+        };
+        try
+        {
+            if (MenuFactory.Styles?["SR.ToolTip"] is Style st) tip.Style = st;
+        }
+        catch { }
+        return tip;
+    }
+
+    private void OnToolTipOpening(object sender, ToolTipEventArgs e)
+    {
+        try
+        {
+            if (ToolTip is not ToolTip tip || !Equals(tip.Tag, AutoToolTipTag)) return; // caller-provided tooltip
+            if (string.IsNullOrEmpty(Label.Text) || !IsLabelTrimmed())
+            {
+                e.Handled = true; // nothing is hidden: no tooltip
+                return;
+            }
+            tip.Content = Label.Text;
+        }
+        catch
+        {
+            e.Handled = true;
+        }
+    }
+
+    private bool IsLabelTrimmed()
+    {
+        if (Label.ActualWidth <= 0) return false;
+        var probe = new TextBlock
+        {
+            Text = Label.Text,
+            FontFamily = Label.FontFamily,
+            FontSize = Label.FontSize,
+            FontWeight = Label.FontWeight,
+            FontStyle = Label.FontStyle,
+        };
+        TextOptions.SetTextFormattingMode(probe, TextOptions.GetTextFormattingMode(Label));
+        probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return probe.DesiredSize.Width > Label.ActualWidth + 0.5;
     }
 
     public Image? Icon { get; }
@@ -117,6 +188,7 @@ internal sealed class MenuRow : Border
     protected override void OnMouseEnter(MouseEventArgs e)
     {
         base.OnMouseEnter(e);
+        if (HoverSuppressed) return;
         _select(this);
         Hovered?.Invoke();
     }
@@ -125,8 +197,9 @@ internal sealed class MenuRow : Border
     {
         base.OnMouseLeave(e);
         _pressed = false;
-        if (_selected) _select(null);
         HoverEnded?.Invoke();
+        if (HoverSuppressed) return;
+        if (_selected) _select(null);
     }
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
@@ -152,12 +225,41 @@ internal sealed class MenuRow : Border
         ShowContextMenu();
     }
 
-    public void ShowContextMenu()
+    /// <summary>
+    /// Opens the right-click menu. From the keyboard (Apps key, Shift+F10) it opens next to the row
+    /// with the first item highlighted, instead of wherever the mouse pointer happens to be.
+    /// </summary>
+    public void ShowContextMenu(bool fromKeyboard = false)
     {
         var menu = ContextMenuFactory?.Invoke();
         if (menu == null) return;
         menu.PlacementTarget = this;
-        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
+        if (fromKeyboard)
+        {
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.HorizontalOffset = Math.Min(40, Math.Max(0, ActualWidth / 4));
+            menu.VerticalOffset = -2;
+            menu.Opened += (_, _) => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() =>
+            {
+                try
+                {
+                    if (!menu.IsOpen) return;
+                    foreach (var item in menu.Items)
+                    {
+                        if (item is MenuItem mi && mi.IsEnabled && mi.Visibility == Visibility.Visible)
+                        {
+                            mi.Focus();
+                            break;
+                        }
+                    }
+                }
+                catch { }
+            }));
+        }
+        else
+        {
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
+        }
         menu.IsOpen = true;
     }
 }

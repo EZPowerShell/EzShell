@@ -322,6 +322,47 @@ internal static class Native
         int GetImage(SIZE size, int flags, out IntPtr phbm);
     }
 
+    public const uint SHGFI_DISPLAYNAME = 0x000000200;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct SHFILEINFO
+    {
+        public IntPtr hIcon;
+        public int iIcon;
+        public uint dwAttributes;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string szDisplayName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)]
+        public string szTypeName;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SHGetFileInfo(string pszPath, uint dwFileAttributes, ref SHFILEINFO psfi, uint cbFileInfo, uint uFlags);
+
+    /// <summary>
+    /// The name Explorer shows for a file or folder: honours desktop.ini LocalizedResourceName /
+    /// [LocalizedFileNames] (e.g. "Windows Tools", translated folder names). Null on failure.
+    /// </summary>
+    public static string? GetShellDisplayName(string path)
+    {
+        try
+        {
+            var info = new SHFILEINFO();
+            IntPtr ok = SHGetFileInfo(path, 0, ref info, (uint)Marshal.SizeOf<SHFILEINFO>(), SHGFI_DISPLAYNAME);
+            if (ok == IntPtr.Zero) return null;
+            var name = info.szDisplayName?.Trim();
+            return string.IsNullOrEmpty(name) ? null : name;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetCursorPos(out POINT lpPoint);
+
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     public static extern int SHCreateItemFromParsingName(
         string pszPath, IntPtr pbc, ref Guid riid,
