@@ -62,7 +62,7 @@ public sealed class StartMenuController : IDisposable
         // Create the window while idle so the first open is fast.
         _dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
         {
-            try { EnsureWindow(); }
+            try { if (!_disposed) EnsureWindow(); }
             catch (Exception ex) { Log.Error("Pre-creating the Start menu failed", ex); }
         }));
     }
@@ -76,7 +76,7 @@ public sealed class StartMenuController : IDisposable
         timer.Tick += (_, _) =>
         {
             timer.Stop();
-            ToggleCore(null, fromHook: false);
+            if (!_disposed) ToggleCore(null, fromHook: false);
         };
         timer.Start();
     }
@@ -93,12 +93,17 @@ public sealed class StartMenuController : IDisposable
         try { _locator?.Dispose(); } catch { }
         try { _index?.Dispose(); } catch { }
         try { _icons?.Dispose(); } catch { }
+        var w = _window;
+        _window = null;
         try
         {
-            if (_dispatcher.CheckAccess()) _window?.CloseForGood();
+            if (w != null)
+            {
+                if (_dispatcher.CheckAccess()) w.CloseForGood();
+                else _dispatcher.BeginInvoke(new Action(() => { try { w.CloseForGood(); } catch { } }));
+            }
         }
         catch { }
-        _window = null;
     }
 
     private void OnProcessExit(object? sender, EventArgs e)
@@ -211,6 +216,9 @@ public sealed class StartMenuController : IDisposable
     private StartMenuWindow EnsureWindow()
     {
         if (_window != null) return _window;
+        // A queued idle/tray callback must not build a window on top of disposed index/icons/locator.
+        if (_disposed) throw new ObjectDisposedException(nameof(StartMenuController));
+        if (!_started) throw new InvalidOperationException("The Start menu controller was not started");
         _window = new StartMenuWindow(_settings, _index!, _icons!, _recents!, _locator!, visible =>
         {
             if (_hooks != null) _hooks.MenuVisible = visible;

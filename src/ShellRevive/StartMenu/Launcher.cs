@@ -10,6 +10,9 @@ internal static class Launcher
 {
     private const int ErrorCancelled = 1223;
 
+    /// <summary>Full path: a bare "explorer.exe" is searched in the current directory first.</summary>
+    private static string ExplorerExe => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+
     public static bool Launch(AppEntry entry, bool runAsAdmin = false) =>
         Launch(entry.Path, entry.Arguments, runAsAdmin);
 
@@ -20,7 +23,7 @@ internal static class Launcher
             ProcessStartInfo psi;
             if (target.StartsWith(AppIndex.AppsFolderPrefix, StringComparison.OrdinalIgnoreCase) && !runAsAdmin)
             {
-                psi = new ProcessStartInfo("explorer.exe", Quote(target)) { UseShellExecute = true };
+                psi = new ProcessStartInfo(ExplorerExe, Quote(target)) { UseShellExecute = true };
             }
             else
             {
@@ -53,7 +56,7 @@ internal static class Launcher
     {
         try
         {
-            using var _ = Process.Start(new ProcessStartInfo("explorer.exe", argument) { UseShellExecute = true });
+            using var _ = Process.Start(new ProcessStartInfo(ExplorerExe, argument) { UseShellExecute = true });
         }
         catch (Exception ex)
         {
