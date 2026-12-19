@@ -21,6 +21,9 @@ internal sealed class IconLoader : IDisposable
     private readonly BlockingCollection<(string path, int px, Action<ImageSource?> done)> _queue = new();
     private readonly Thread _thread;
     private int _errors;
+    /// <summary>Failed loads and when to retry them (the file may appear later, e.g. mid-install).</summary>
+    private readonly ConcurrentDictionary<string, long> _failed = new(StringComparer.OrdinalIgnoreCase);
+    private const long RetryAfterMs = 60_000;
 
     public IconLoader(Dispatcher dispatcher)
     {
@@ -55,8 +58,8 @@ internal sealed class IconLoader : IDisposable
         try { target.SetValue(RequestKeyProperty, key); } catch { }
         Request(path, logicalSize, img =>
         {
-            if (img == null) return;
             if (target.GetValue(RequestKeyProperty) is string latest && latest != key) return; // superseded
+            // A failed load must clear the icon, or a recycled Image keeps the previous item's icon.
             target.Source = img;
         });
     }
@@ -67,9 +70,15 @@ internal sealed class IconLoader : IDisposable
     public void Request(string path, int logicalSize, Action<ImageSource?> done)
     {
         int px = PixelSize(logicalSize);
-        if (_cache.TryGetValue(Key(path, px), out var cached))
+        string k = Key(path, px);
+        if (_cache.TryGetValue(k, out var cached))
         {
             done(cached);
+            return;
+        }
+        if (_failed.TryGetValue(k, out long retryAt) && Environment.TickCount64 < retryAt)
+        {
+            done(null);
             return;
         }
         try { _queue.Add((path, px, done)); }
@@ -89,17 +98,30 @@ internal sealed class IconLoader : IDisposable
         {
             foreach (var (path, px, done) in _queue.GetConsumingEnumerable())
             {
-                string key = Key(path, px);
-                if (!_cache.TryGetValue(key, out var img))
+                try
                 {
-                    img = Load(path, px);
-                    _cache[key] = img;
+                    string key = Key(path, px);
+                    if (!_cache.TryGetValue(key, out var img))
+                    {
+                        img = Load(path, px);
+                        if (img != null)
+                        {
+                            _cache[key] = img;
+                            _failed.TryRemove(key, out _);
+                        }
+                        else _failed[key] = Environment.TickCount64 + RetryAfterMs;
+                    }
+                    var result = img;
+                    _dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+                    {
+                        try { done(result); } catch (Exception ex) { Log.Error("Icon callback failed", ex); }
+                    }));
                 }
-                var result = img;
-                _dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+                catch (Exception ex)
                 {
-                    try { done(result); } catch (Exception ex) { Log.Error("Icon callback failed", ex); }
-                }));
+                    // One bad request must not kill the icon thread for the rest of the session.
+                    Log.Error("Icon request failed", ex);
+                }
             }
         }
         catch (Exception ex)
@@ -120,6 +142,7 @@ internal sealed class IconLoader : IDisposable
             hr = factory.GetImage(new SIZE(px, px), SIIGBF_ICONONLY, out hbm);
             if (hr != 0 || hbm == IntPtr.Zero)
             {
+                if (hbm != IntPtr.Zero) { DeleteObject(hbm); hbm = IntPtr.Zero; }
                 hr = factory.GetImage(new SIZE(px, px), SIIGBF_RESIZETOFIT, out hbm);
                 if (hr != 0 || hbm == IntPtr.Zero) return null;
             }
@@ -162,6 +185,7 @@ internal sealed class IconLoader : IDisposable
         int stride = w * 4;
         var pixels = new byte[stride * h];
         IntPtr hdc = GetDC(IntPtr.Zero);
+        if (hdc == IntPtr.Zero) return null;
         try
         {
             if (GetDIBits(hdc, hbm, 0, (uint)h, pixels, ref bmi, 0) == 0) return null;
