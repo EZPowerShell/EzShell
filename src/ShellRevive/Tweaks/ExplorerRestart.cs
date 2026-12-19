@@ -9,6 +9,14 @@ public static class ExplorerRestart
     /// <summary>Kills Explorer in this session and makes sure the shell comes back. Never throws.</summary>
     public static void Restart()
     {
+        // Two overlapping restarts (double click, Restore + Apply) would kill the freshly started shell.
+        lock (Gate) RestartCore();
+    }
+
+    private static readonly object Gate = new();
+
+    private static void RestartCore()
+    {
         try
         {
             int session = Process.GetCurrentProcess().SessionId;

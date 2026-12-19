@@ -448,6 +448,12 @@
                         <local:SettingRow Title="End task in taskbar menu" Description="Adds End task to the right-click menu of taskbar apps.">
                             <CheckBox IsChecked="{Binding Taskbar.EndTaskInMenu}"/>
                         </local:SettingRow>
+                        <local:SettingRow Title="Show desktop corner" Description="Clicking the far-right corner of the taskbar shows the desktop.">
+                            <CheckBox IsChecked="{Binding Taskbar.ShowDesktopCorner}"/>
+                        </local:SettingRow>
+                        <local:SettingRow Title="Show badges on taskbar buttons" Description="Unread counts on app icons.">
+                            <CheckBox IsChecked="{Binding Taskbar.ShowBadges}"/>
+                        </local:SettingRow>
                         <TextBlock Text="Appearance (experimental)" Style="{StaticResource SectionHeader}"/>
                         <local:SettingRow Title="Taskbar style" Description="Experimental. Uses an undocumented Windows API and may flicker or stop working after Windows updates.">
                             <ComboBox x:Name="CbAppearance" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding Taskbar.Appearance}"/>
@@ -495,6 +501,29 @@
                         <local:SettingRow Title="Disable web search in Start" Description="Stops Windows Search from sending queries to the web.">
                             <CheckBox IsChecked="{Binding Explorer.DisableWebSearchInStart}"/>
                         </local:SettingRow>
+                        <TextBlock Text="Recent items and Windows Start" Style="{StaticResource SectionHeader}"/>
+                        <local:SettingRow Title="Show recent files in Explorer Home">
+                            <CheckBox IsChecked="{Binding Explorer.ShowRecentFiles}"/>
+                        </local:SettingRow>
+                        <local:SettingRow Title="Show frequent folders in Explorer Home">
+                            <CheckBox IsChecked="{Binding Explorer.ShowFrequentFolders}"/>
+                        </local:SettingRow>
+                        <local:SettingRow Title="Windows Start: show recent files" Description="Turn off to empty the Recommended section of the Windows Start menu.">
+                            <CheckBox IsChecked="{Binding Explorer.StartTrackDocs}"/>
+                        </local:SettingRow>
+                        <local:SettingRow Title="Windows Start: show recent apps">
+                            <CheckBox IsChecked="{Binding Explorer.StartTrackApps}"/>
+                        </local:SettingRow>
+                        <local:SettingRow Title="Windows Start layout">
+                            <ComboBox x:Name="CbStartLayout" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding Explorer.StartLayout}"/>
+                        </local:SettingRow>
+                        <TextBlock Text="Windows color mode" Style="{StaticResource SectionHeader}"/>
+                        <local:SettingRow Title="Dark mode for apps">
+                            <CheckBox IsChecked="{Binding General.DarkAppMode}"/>
+                        </local:SettingRow>
+                        <local:SettingRow Title="Dark mode for taskbar and Windows">
+                            <CheckBox IsChecked="{Binding General.DarkSystemMode}"/>
+                        </local:SettingRow>
                     </StackPanel>
                 </ScrollViewer>
 
@@ -515,6 +544,8 @@
                         <WrapPanel>
                             <Button Content="Restart Explorer" Click="RestartExplorer_Click" Margin="0,0,8,8"/>
                             <Button Content="Open log folder" Click="OpenLogs_Click" Margin="0,0,8,8"/>
+                            <Button Content="Export settings..." Click="Export_Click" Margin="0,0,8,8"/>
+                            <Button Content="Import settings..." Click="Import_Click" Margin="0,0,8,8"/>
                             <Button Content="Restore all Windows defaults" Click="RestoreAll_Click" Margin="0,0,8,8"/>
                         </WrapPanel>
                         <TextBlock Text="About" Style="{StaticResource SectionHeader}"/>

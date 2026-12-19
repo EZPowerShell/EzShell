@@ -36,6 +36,8 @@ public static class TweakEngine
     private const string ClassicMenuRoot = @"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}";
     private const string HomeClsid = @"Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}";
     private const string GalleryClsid = @"Software\Classes\CLSID\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}";
+    private const string ExplorerKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer";
+    private const string Personalize = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     private const string PinnedValue = "System.IsPinnedToNameSpaceTree";
 
     private static readonly object Gate = new();
@@ -43,6 +45,10 @@ public static class TweakEngine
     private static int B(bool v) => v ? 1 : 0;
 
     private static List<Op> One(Op op) => new() { op };
+
+    /// <summary>A DWORD op for a nullable setting; null means "unmanaged" so no op is produced.</summary>
+    private static List<Op> OptBool(string key, string name, bool? v, bool invert = false) =>
+        v is bool b ? One(Op.Dword(key, name, B(b ^ invert))) : new List<Op>();
 
     private static Op Pinned(string clsid, bool hide) =>
         hide ? Op.Dword(clsid, PinnedValue, 0) : Op.Delete(clsid, PinnedValue);
@@ -192,6 +198,60 @@ public static class TweakEngine
             Capture = s => s.Explorer.DisableWebSearchInStart =
                 RegIo.GetDword(SearchKey, "BingSearchEnabled") == 0,
         },
+        new Tweak
+        {
+            Id = "theme.apps", Name = "App color mode",
+            Ops = s => OptBool(Personalize, "AppsUseLightTheme", s.General.DarkAppMode, invert: true),
+            Capture = s => s.General.DarkAppMode = (RegIo.GetDword(Personalize, "AppsUseLightTheme") ?? 1) == 0,
+        },
+        new Tweak
+        {
+            Id = "theme.system", Name = "Windows color mode",
+            Ops = s => OptBool(Personalize, "SystemUsesLightTheme", s.General.DarkSystemMode, invert: true),
+            Capture = s => s.General.DarkSystemMode = (RegIo.GetDword(Personalize, "SystemUsesLightTheme") ?? 1) == 0,
+        },
+        new Tweak
+        {
+            Id = "taskbar.showdesktop", Name = "Show desktop corner",
+            Ops = s => OptBool(Adv, "TaskbarSd", s.Taskbar.ShowDesktopCorner),
+            Capture = s => s.Taskbar.ShowDesktopCorner = (RegIo.GetDword(Adv, "TaskbarSd") ?? 1) != 0,
+        },
+        new Tweak
+        {
+            Id = "taskbar.badges", Name = "Taskbar badges",
+            Ops = s => OptBool(Adv, "TaskbarBadges", s.Taskbar.ShowBadges),
+            Capture = s => s.Taskbar.ShowBadges = (RegIo.GetDword(Adv, "TaskbarBadges") ?? 1) != 0,
+        },
+        new Tweak
+        {
+            Id = "explorer.recent", Name = "Recent files in Explorer",
+            Ops = s => OptBool(ExplorerKey, "ShowRecent", s.Explorer.ShowRecentFiles),
+            Capture = s => s.Explorer.ShowRecentFiles = (RegIo.GetDword(ExplorerKey, "ShowRecent") ?? 1) != 0,
+        },
+        new Tweak
+        {
+            Id = "explorer.frequent", Name = "Frequent folders in Explorer",
+            Ops = s => OptBool(ExplorerKey, "ShowFrequent", s.Explorer.ShowFrequentFolders),
+            Capture = s => s.Explorer.ShowFrequentFolders = (RegIo.GetDword(ExplorerKey, "ShowFrequent") ?? 1) != 0,
+        },
+        new Tweak
+        {
+            Id = "start.trackdocs", Name = "Recent files in Windows Start",
+            Ops = s => OptBool(Adv, "Start_TrackDocs", s.Explorer.StartTrackDocs),
+            Capture = s => s.Explorer.StartTrackDocs = (RegIo.GetDword(Adv, "Start_TrackDocs") ?? 1) != 0,
+        },
+        new Tweak
+        {
+            Id = "start.trackapps", Name = "Recent apps in Windows Start",
+            Ops = s => OptBool(Adv, "Start_TrackProgs", s.Explorer.StartTrackApps),
+            Capture = s => s.Explorer.StartTrackApps = (RegIo.GetDword(Adv, "Start_TrackProgs") ?? 1) != 0,
+        },
+        new Tweak
+        {
+            Id = "start.layout", Name = "Windows Start layout",
+            Ops = s => s.Explorer.StartLayout is int l ? One(Op.Dword(Adv, "Start_Layout", Math.Clamp(l, 0, 2))) : new List<Op>(),
+            Capture = s => s.Explorer.StartLayout = Math.Clamp(RegIo.GetDword(Adv, "Start_Layout") ?? 0, 0, 2),
+        },
     };
 
     // ---- auto-hide ----
@@ -243,6 +303,32 @@ public static class TweakEngine
         {
             try { t.Capture?.Invoke(settings); }
             catch (Exception ex) { Log.Error($"Capture of '{t.Id}' failed", ex); }
+        }
+    }
+
+    /// <summary>
+    /// Fills settings that are still null (added in a newer version) with the current Windows state,
+    /// so old settings files neither overwrite Windows with guesses nor show blank toggles.
+    /// </summary>
+    public static void CaptureMissing(AppSettings settings)
+    {
+        try
+        {
+            var probe = new AppSettings();
+            CaptureCurrentState(probe);
+            Fill(settings.General, probe.General);
+            Fill(settings.Taskbar, probe.Taskbar);
+            Fill(settings.Explorer, probe.Explorer);
+        }
+        catch (Exception ex) { Log.Error("CaptureMissing failed", ex); }
+
+        static void Fill(object dst, object src)
+        {
+            foreach (var p in dst.GetType().GetProperties())
+            {
+                if (!p.CanRead || !p.CanWrite || Nullable.GetUnderlyingType(p.PropertyType) == null) continue;
+                if (p.GetValue(dst) == null) p.SetValue(dst, p.GetValue(src));
+            }
         }
     }
 

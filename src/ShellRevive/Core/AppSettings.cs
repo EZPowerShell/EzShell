@@ -75,6 +75,11 @@ public sealed class TaskbarSettings
     public TaskbarAppearance Appearance { get; set; } = TaskbarAppearance.Default;
     /// <summary>ARGB hex, e.g. "#80202020", used by Transparent/Acrylic/Opaque appearance.</summary>
     public string TintColor { get; set; } = "#99202020";
+    // Nullable: null = "not captured yet, leave Windows alone" (older settings files).
+    /// <summary>Far-right corner of the taskbar shows the desktop (TaskbarSd).</summary>
+    public bool? ShowDesktopCorner { get; set; }
+    /// <summary>Unread badges on taskbar buttons (TaskbarBadges).</summary>
+    public bool? ShowBadges { get; set; }
 }
 
 /// <summary>Settings for File Explorer and context menu tweaks. Owned by the Tweaks feature.</summary>
@@ -89,6 +94,17 @@ public sealed class ExplorerSettings
     public bool HideHomeInNavPane { get; set; } = false;
     public bool HideGalleryInNavPane { get; set; } = false;
     public bool DisableWebSearchInStart { get; set; } = false;
+    // Nullable: null = "not captured yet, leave Windows alone" (older settings files).
+    /// <summary>Explorer Home shows recent files (ShowRecent).</summary>
+    public bool? ShowRecentFiles { get; set; }
+    /// <summary>Explorer Home shows frequent folders (ShowFrequent).</summary>
+    public bool? ShowFrequentFolders { get; set; }
+    /// <summary>Windows Start "Recommended" shows recently opened files (Start_TrackDocs).</summary>
+    public bool? StartTrackDocs { get; set; }
+    /// <summary>Windows Start "Recommended" shows recently added/used apps (Start_TrackProgs).</summary>
+    public bool? StartTrackApps { get; set; }
+    /// <summary>Windows Start layout: 0 default, 1 more pins, 2 more recommendations (Start_Layout).</summary>
+    public int? StartLayout { get; set; }
 }
 
 public sealed class GeneralSettings
@@ -98,6 +114,11 @@ public sealed class GeneralSettings
     /// <summary>When false, tweaks are not touched (only the Start menu runs).</summary>
     public bool ManageTweaks { get; set; } = true;
     public bool FirstRunCompleted { get; set; } = false;
+    // Nullable: null = "not captured yet, leave Windows alone" (older settings files).
+    /// <summary>Windows apps use the dark theme (AppsUseLightTheme == 0).</summary>
+    public bool? DarkAppMode { get; set; }
+    /// <summary>Windows taskbar/Start/system surfaces use the dark theme (SystemUsesLightTheme == 0).</summary>
+    public bool? DarkSystemMode { get; set; }
 }
 
 public sealed class AppSettings
