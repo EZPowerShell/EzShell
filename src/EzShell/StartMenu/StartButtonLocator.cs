@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Windows.Automation;
 using Microsoft.Win32;
 using EzShell.Core;
+using EzShell.Tweaks;
 using static EzShell.StartMenu.Native;
 
 namespace EzShell.StartMenu;
@@ -37,6 +38,10 @@ internal sealed class StartButtonLocator : IDisposable
 
     private const uint WM_APP_SCHEDULE = 0x8000 + 20; // WM_APP + 20; wParam = delay ms, lParam = 1: follow up
     private const uint WM_APP_REHOOK = 0x8000 + 21;
+    private const uint WM_APP_ALIGNMENT = 0x8000 + 22; // TaskbarAl changed: re-find the Start button
+    private const uint WM_APP_QUNS = 0x8000 + 23;      // pointer reached a taskbar: refresh the full-screen state
+    private const uint AlignmentLateRefreshMs = 3000;  // the Start button slides to its new place
+    private static readonly UIntPtr TimerAlignmentLate = new(4);
     private static readonly UIntPtr TimerDebounce = new(1);
     private static readonly UIntPtr TimerFollowUp = new(2);
     private static readonly UIntPtr TimerSafety = new(3);
@@ -49,6 +54,13 @@ internal sealed class StartButtonLocator : IDisposable
     private int _again;
     private int _errors;
     private long _lastRefreshTick = long.MinValue / 2;
+    private int _lastAlignment = -1;      // RefreshCore only
+    private volatile bool _dropCache;     // set from any thread, applied by RefreshCore
+
+    // Last SHQueryUserNotificationState result (watcher thread writes, mouse hook reads) and when it was taken.
+    private static volatile int s_quns;
+    private static long s_qunsTick = long.MinValue / 2;
+    private const long QunsMaxAgeMs = 15000;
     private volatile bool _running;
 
     // Watcher thread.
@@ -74,6 +86,8 @@ internal sealed class StartButtonLocator : IDisposable
         {
             if (_running) return;
             _running = true;
+            TaskbarAlignmentWatcher.Changed -= OnAlignmentChanged;
+            TaskbarAlignmentWatcher.Changed += OnAlignmentChanged;
             try
             {
                 var ready = new ManualResetEventSlim(false);
@@ -107,6 +121,7 @@ internal sealed class StartButtonLocator : IDisposable
         {
             if (!_running) return;
             _running = false;
+            TaskbarAlignmentWatcher.Changed -= OnAlignmentChanged;
             try { _fallbackTimer?.Dispose(); } catch { }
             _fallbackTimer = null;
             var t = _thread;
@@ -129,6 +144,19 @@ internal sealed class StartButtonLocator : IDisposable
     public TaskbarInfo[] Taskbars => _taskbars;
 
     /// <summary>
+    /// Thread pool: TaskbarAl changed. Windows Settings changes it without a reliable WM_SETTINGCHANGE, and the
+    /// cached UI Automation element can keep reporting the old position, so drop the cache and look again a few
+    /// times while the Start button slides into place.
+    /// </summary>
+    private void OnAlignmentChanged(int value)
+    {
+        if (!_running) return;
+        _dropCache = true;
+        IntPtr h = _hwnd;
+        if (h == IntPtr.Zero || !PostMessage(h, WM_APP_ALIGNMENT, IntPtr.Zero, IntPtr.Zero)) QueueRefresh();
+    }
+
+    /// <summary>
     /// Mouse hook thread, on pointer moves: when the pointer arrives on a taskbar and the Start button
     /// data is a few seconds old, refresh it before the user can click. Arithmetic only, no system calls
     /// except one PostMessage on arrival.
@@ -139,9 +167,15 @@ internal sealed class StartButtonLocator : IDisposable
         bool on = false;
         for (int i = 0; i < bars.Length; i++)
             if (bars[i].BarRect.Contains(pt)) { on = true; break; }
-        if (on && !_pointerOnBar && _running
-            && Environment.TickCount64 - Interlocked.Read(ref _lastRefreshTick) > PointerRefreshAgeMs)
-            Schedule(0, followUp: false);
+        if (on && !_pointerOnBar && _running)
+        {
+            // The full-screen state is read on the watcher thread (a shell call does not belong in the hook);
+            // it is ready long before the click.
+            IntPtr h = _hwnd;
+            if (h != IntPtr.Zero) PostMessage(h, WM_APP_QUNS, IntPtr.Zero, IntPtr.Zero);
+            if (Environment.TickCount64 - Interlocked.Read(ref _lastRefreshTick) > PointerRefreshAgeMs)
+                Schedule(0, followUp: false);
+        }
         _pointerOnBar = on;
     }
 
@@ -157,7 +191,7 @@ internal sealed class StartButtonLocator : IDisposable
             int dx = tr.Left - b.BarRect.Left, dy = tr.Top - b.BarRect.Top;
             var s = b.StartRect;
             if (!new RECT(s.Left + dx, s.Top + dy, s.Right + dx, s.Bottom + dy).Contains(pt)) continue;
-            if (IsFullScreenForegroundOn(pt, b.Hwnd)) continue;
+            if (IsFullScreenOver(pt, b.Hwnd) || IsCloaked(b.Hwnd)) continue; // cloaked: hidden for a full-screen app
             return true;
         }
         return false;
@@ -244,6 +278,7 @@ internal sealed class StartButtonLocator : IDisposable
                     KillTimer(hwnd, TimerSafety);
                     KillTimer(hwnd, TimerDebounce);
                     KillTimer(hwnd, TimerFollowUp);
+                    KillTimer(hwnd, TimerAlignmentLate);
                     if (_shellHookRegistered) DeregisterShellHookWindow(hwnd);
                     _shellHookRegistered = false;
                     _hwnd = IntPtr.Zero;
@@ -283,7 +318,24 @@ internal sealed class StartButtonLocator : IDisposable
                 if (id == TimerDebounce) _debouncePending = false;
                 QueueRefresh();
             }
+            else if (id == TimerAlignmentLate)
+            {
+                KillTimer(hwnd, id);
+                QueueRefresh();
+            }
             else if (id == TimerSafety) QueueRefresh();
+            return true;
+        }
+        if (msg == WM_APP_ALIGNMENT)
+        {
+            UpdateShellHook();
+            ScheduleOnWatcher(DebounceMs, followUp: true);
+            SetTimer(hwnd, TimerAlignmentLate, AlignmentLateRefreshMs, IntPtr.Zero);
+            return true;
+        }
+        if (msg == WM_APP_QUNS)
+        {
+            UpdateNotificationState();
             return true;
         }
         if (msg == WM_APP_SCHEDULE)
@@ -317,7 +369,8 @@ internal sealed class StartButtonLocator : IDisposable
         }
         if (msg == WM_SETTINGCHANGE)
         {
-            // Taskbar alignment / size changes are announced this way ("TraySettings").
+            // Taskbar size changes, and alignment changes made by EzShell, are announced this way ("TraySettings").
+            // Windows Settings does not reliably broadcast an alignment change: TaskbarAlignmentWatcher catches it.
             UpdateShellHook();
             ScheduleOnWatcher(500, followUp: true);
             return false;
@@ -444,25 +497,90 @@ internal sealed class StartButtonLocator : IDisposable
     }
 
     /// <summary>
-    /// True when the foreground window covers the whole monitor that contains <paramref name="pt"/> (a game,
-    /// video player, presentation). Cheap: no window messages, so it is safe in the low-level mouse hook.
+    /// True when a full-screen window (game, video, presentation) covers the monitor that contains
+    /// <paramref name="pt"/>, so a click there belongs to it and not to the taskbar under it. Window manager
+    /// reads only (no window messages, no shell calls), so it is safe in the low-level mouse hook. Three signals:
+    /// <list type="number">
+    /// <item>Z-order: a window that covers the whole monitor sits above <paramref name="taskbar"/>. Windows lowers
+    /// the taskbar under a full-screen window, so this works whichever window has focus (video on a second monitor
+    /// while you work on the first, a browser's full-screen video) and needs no foreground or style guessing.
+    /// A maximized window with an auto-hide taskbar stays below the topmost taskbar, so it does not count.</item>
+    /// <item>Windows' own verdict (SHQueryUserNotificationState, refreshed when the pointer reaches a taskbar):
+    /// busy / exclusive Direct3D / presentation, for the foreground window on this monitor.</item>
+    /// <item>The foreground window covers the monitor and has no caption (borderless players and games).</item>
+    /// </list>
     /// </summary>
-    internal static bool IsFullScreenForegroundOn(POINT pt, IntPtr taskbar)
+    internal static bool IsFullScreenOver(POINT pt, IntPtr taskbar)
     {
-        IntPtr fg = GetForegroundWindow();
-        if (fg == IntPtr.Zero || fg == taskbar) return false;
-        if (!GetWindowRect(fg, out var r)) return false;
         IntPtr mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
         if (!TryGetMonitorInfo(mon, out var mi)) return false;
         var m = mi.rcMonitor;
-        if (r.Left > m.Left || r.Top > m.Top || r.Right < m.Right || r.Bottom < m.Bottom) return false;
-        // A maximized window covers the whole monitor when the taskbar auto-hides; it is not full screen.
-        // A maximized window with a caption isn't full screen (it can cover an auto-hidden taskbar's monitor).
+
+        if (taskbar != IntPtr.Zero && IsCoveredInZOrder(taskbar, m)) return true;
+
+        IntPtr fg = GetForegroundWindow();
+        if (fg == IntPtr.Zero || fg == taskbar || IsShellSurface(GetClassName(fg))) return false;
+        if (MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST) != mon) return false;
+        int quns = RecentNotificationState();
+        if (quns == QUNS_RUNNING_D3D_FULL_SCREEN) return true;
+        if (!GetWindowRect(fg, out var r) || !Covers(r, m)) return false;
+        if (quns is QUNS_BUSY or QUNS_PRESENTATION_MODE) return true;
+        // A maximized window with a caption covers the whole monitor when the taskbar auto-hides; not full screen.
         // Captionless maximized windows are how many players and games go full screen: keep treating those as such.
         if (IsZoomed(fg) && (GetWindowLongPtr(fg, GWL_STYLE).ToInt64() & WS_CAPTION) == WS_CAPTION) return false;
-        // The desktop (Progman/WorkerW) covers the monitor too but is behind the taskbar.
-        string cls = GetClassName(fg);
-        return cls != "Progman" && cls != "WorkerW" && cls != "Shell_TrayWnd" && cls != "Shell_SecondaryTrayWnd";
+        return true;
+    }
+
+    private static bool Covers(RECT r, RECT m) =>
+        r.Left <= m.Left && r.Top <= m.Top && r.Right >= m.Right && r.Bottom >= m.Bottom;
+
+    /// <summary>The desktop (Progman/WorkerW) covers the monitor too but is behind the taskbar.</summary>
+    private static bool IsShellSurface(string cls) =>
+        cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
+
+    private static readonly uint s_ownPid = (uint)Environment.ProcessId;
+
+    /// <summary>
+    /// Walks the windows above the taskbar in z-order (bounded) and looks for one that covers the whole monitor
+    /// and takes clicks. Skipped: hidden, minimized and cloaked windows, click-through and layered overlays (FPS
+    /// counters, recording/game-bar overlays), non-activatable windows, and Explorer's and EzShell's own windows,
+    /// so shell surfaces that span the screen can never disable the Start button.
+    /// </summary>
+    private static bool IsCoveredInZOrder(IntPtr taskbar, RECT m)
+    {
+        GetWindowThreadProcessId(taskbar, out uint explorerPid);
+        IntPtr h = GetWindow(taskbar, GW_HWNDPREV);
+        for (int i = 0; h != IntPtr.Zero && i < 256; i++, h = GetWindow(h, GW_HWNDPREV))
+        {
+            if (!IsWindowVisible(h) || IsIconic(h)) continue;
+            if (!GetWindowRect(h, out var r) || !Covers(r, m)) continue;
+            long ex = GetWindowLongPtr(h, GWL_EXSTYLE).ToInt64();
+            if ((ex & (WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE)) != 0) continue;
+            GetWindowThreadProcessId(h, out uint pid);
+            if (pid == explorerPid || pid == s_ownPid) continue;
+            if (IsShellSurface(GetClassName(h))) continue;
+            if (IsCloaked(h)) continue;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>The cached SHQueryUserNotificationState, or 0 when it is too old to trust.</summary>
+    private static int RecentNotificationState() =>
+        Environment.TickCount64 - Interlocked.Read(ref s_qunsTick) <= QunsMaxAgeMs ? s_quns : 0;
+
+    /// <summary>Watcher thread: asks the shell whether a full-screen / presentation app is in front.</summary>
+    private static void UpdateNotificationState()
+    {
+        try
+        {
+            if (SHQueryUserNotificationState(out int st) == 0)
+            {
+                s_quns = st;
+                Interlocked.Exchange(ref s_qunsTick, Environment.TickCount64);
+            }
+        }
+        catch { }
     }
 
     /// <summary>Runs a refresh on the thread pool; a request during a running refresh runs it again after.</summary>
@@ -504,6 +622,19 @@ internal sealed class StartButtonLocator : IDisposable
             var list = new List<TaskbarInfo>();
             var seen = new HashSet<IntPtr>();
             var previous = _taskbars;
+
+            // The alignment changed (whatever changed it, even if no notification arrived): the cached UI
+            // Automation element may still describe the old Start button, so look it up again.
+            int alignment = ReadTaskbarAlignment();
+            bool unnoticed = _lastAlignment != -1 && alignment != _lastAlignment && !_dropCache;
+            if (_dropCache || unnoticed)
+            {
+                _dropCache = false;
+                _cache.Clear();
+                // Not announced by TaskbarAlignmentWatcher (yet): also update the shell hook and re-check later.
+                if (unnoticed && _hwnd != IntPtr.Zero) PostMessage(_hwnd, WM_APP_ALIGNMENT, IntPtr.Zero, IntPtr.Zero);
+            }
+            _lastAlignment = alignment;
 
             void Add(IntPtr hwnd, bool primary)
             {
@@ -602,14 +733,5 @@ internal sealed class StartButtonLocator : IDisposable
     }
 
     /// <summary>TaskbarAl: 0 = left, 1 = center (default on Windows 11 when the value is missing).</summary>
-    public static int ReadTaskbarAlignment()
-    {
-        try
-        {
-            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
-            if (key?.GetValue("TaskbarAl") is int v) return v;
-        }
-        catch { }
-        return 1;
-    }
+    public static int ReadTaskbarAlignment() => TaskbarAlignmentWatcher.Read();
 }

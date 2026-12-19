@@ -284,6 +284,26 @@ internal static class Native
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     public static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
 
+    public const long WS_EX_TRANSPARENT = 0x00000020;
+    public const long WS_EX_LAYERED = 0x00080000;
+    public const uint GW_HWNDPREV = 3;
+
+    /// <summary>Z-order walk. Reads window manager state only (no messages), so it is safe in a low-level hook.</summary>
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsIconic(IntPtr hWnd);
+
+    // SHQueryUserNotificationState results (QUERY_USER_NOTIFICATION_STATE).
+    public const int QUNS_BUSY = 2;                    // a full-screen app is in front (or presentation settings)
+    public const int QUNS_RUNNING_D3D_FULL_SCREEN = 3; // exclusive-mode Direct3D full screen
+    public const int QUNS_PRESENTATION_MODE = 4;
+
+    [DllImport("shell32.dll")]
+    public static extern int SHQueryUserNotificationState(out int pquns);
+
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool BringWindowToTop(IntPtr hWnd);
@@ -344,6 +364,18 @@ internal static class Native
 
     [DllImport("dwmapi.dll")]
     public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    public const int DWMWA_CLOAKED = 14;
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out int attrValue, int attrSize);
+
+    /// <summary>Cloaked windows (other virtual desktops, suspended UWP frames, hidden shell surfaces) are not on screen.</summary>
+    public static bool IsCloaked(IntPtr hwnd)
+    {
+        try { return DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, out int c, sizeof(int)) == 0 && c != 0; }
+        catch { return false; }
+    }
 
     [DllImport("dwmapi.dll")]
     public static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS margins);

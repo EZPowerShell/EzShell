@@ -722,7 +722,7 @@ internal sealed class InputHooks : IDisposable
         if (!TryTaskbarAt(pt, now, out IntPtr bar, out RECT rect)) return false;
         if (!IsBarShown(bar, rect)) return false;
         if (trayOnly && !IsInTrayArea(pt, bar, rect)) return false;
-        if (StartButtonLocator.IsFullScreenForegroundOn(pt, bar)) return false;
+        if (StartButtonLocator.IsFullScreenOver(pt, bar)) return false;
         if (ForegroundIsElevated(now)) return false;
         return true;
     }
