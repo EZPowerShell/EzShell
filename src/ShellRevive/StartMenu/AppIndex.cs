@@ -17,9 +17,27 @@ internal sealed class AppEntry
         Kind = kind;
         Arguments = arguments;
         IconPath = iconPath;
-        SearchName = name.ToLowerInvariant();
+        SearchName = Fold(name);
         Words = SearchName.Split(WordSeparators, StringSplitOptions.RemoveEmptyEntries);
         Initials = string.Concat(Words.Select(w => w[0]));
+    }
+
+    /// <summary>Lowercases and strips diacritics so "cafe" finds "Caf\u00e9".</summary>
+    public static string Fold(string s)
+    {
+        s = s.ToLowerInvariant();
+        bool ascii = true;
+        foreach (char c in s) if (c > 127) { ascii = false; break; }
+        if (ascii) return s;
+        try
+        {
+            var sb = new System.Text.StringBuilder(s.Length);
+            foreach (char c in s.Normalize(System.Text.NormalizationForm.FormD))
+                if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark)
+                    sb.Append(c);
+            return sb.ToString().Normalize(System.Text.NormalizationForm.FormC);
+        }
+        catch (ArgumentException) { return s; } // invalid surrogates
     }
 
     private static readonly char[] WordSeparators = { ' ', '-', '_', '.', '(', ')', '&', ',', '+', '/' };
@@ -133,7 +151,13 @@ internal sealed class AppIndex : IDisposable
                 w.Created += h;
                 w.Deleted += h;
                 w.Renamed += (_, _) => ScheduleRefresh();
-                w.Error += (_, e) => Log.Warn($"Start Menu watcher error: {e.GetException().Message}");
+                w.InternalBufferSize = 64 * 1024;
+                // Buffer overflow (e.g. a big installer) loses events: rescan instead of staying stale.
+                w.Error += (_, e) =>
+                {
+                    Log.Warn($"Start Menu watcher error: {e.GetException().Message}");
+                    ScheduleRefresh();
+                };
                 w.EnableRaisingEvents = true;
                 _watchers.Add(w);
             }
@@ -294,6 +318,8 @@ internal sealed class AppIndex : IDisposable
     {
         var result = new List<AppEntry>();
         object? shell = null;
+        dynamic? folder = null;
+        dynamic? items = null;
         try
         {
             var type = Type.GetTypeFromProgID("Shell.Application");
@@ -301,16 +327,17 @@ internal sealed class AppIndex : IDisposable
             shell = Activator.CreateInstance(type);
             if (shell == null) return result;
             dynamic sh = shell;
-            dynamic? folder = sh.NameSpace("shell:::{4234d49b-0245-4df3-b780-3893943456e1}");
+            folder = sh.NameSpace("shell:::{4234d49b-0245-4df3-b780-3893943456e1}");
             if (folder == null) folder = sh.NameSpace("shell:AppsFolder");
             if (folder == null) return result;
-            dynamic items = folder.Items();
+            items = folder.Items();
             int count = items.Count;
             for (int i = 0; i < count; i++)
             {
+                dynamic? item = null;
                 try
                 {
-                    dynamic item = items.Item(i);
+                    item = items.Item(i);
                     if (item == null) continue;
                     string? name = item.Name as string;
                     string? path = item.Path as string;
@@ -322,6 +349,10 @@ internal sealed class AppIndex : IDisposable
                 {
                     // Skip odd items.
                 }
+                finally
+                {
+                    ReleaseCom(item);
+                }
             }
         }
         catch (Exception ex)
@@ -330,12 +361,16 @@ internal sealed class AppIndex : IDisposable
         }
         finally
         {
-            if (shell != null && Marshal.IsComObject(shell))
-            {
-                try { Marshal.FinalReleaseComObject(shell); } catch { }
-            }
+            ReleaseCom(items);
+            ReleaseCom(folder);
+            ReleaseCom(shell);
         }
         return result;
+    }
+
+    private static void ReleaseCom(object? o)
+    {
+        try { if (o != null && Marshal.IsComObject(o)) Marshal.FinalReleaseComObject(o); } catch { }
     }
 
     // ------------------------------------------------------------------------------------------
@@ -344,7 +379,7 @@ internal sealed class AppIndex : IDisposable
     /// <summary>Ranked substring / word-prefix / initials search over apps and a few settings.</summary>
     public static List<AppEntry> Search(IndexSnapshot snap, string query, RecentPrograms recents, int max, bool settings)
     {
-        string q = query.Trim().ToLowerInvariant();
+        string q = AppEntry.Fold(query.Trim());
         if (q.Length == 0) return new List<AppEntry>();
         string[] tokens = q.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         IEnumerable<AppEntry> source = settings ? SettingsCatalog.Entries : snap.Apps;
@@ -396,7 +431,16 @@ internal static class SettingsCatalog
         new(name, uri, AppKind.Setting, iconPath: SettingsIcon) { Keywords = kw };
 
     private static AppEntry C(string name, string exe, string? args, params string[] kw) =>
-        new(name, exe, AppKind.Setting, args, Path.Combine(Sys, exe.EndsWith(".msc") ? "mmc.exe" : exe)) { Keywords = kw };
+        new(name, exe, AppKind.Setting, args, ResolveIcon(exe)) { Keywords = kw };
+
+    /// <summary>regedit.exe lives in %windir%, not System32; fall back to it so the icon is found.</summary>
+    private static string ResolveIcon(string exe)
+    {
+        string inSys = Path.Combine(Sys, exe.EndsWith(".msc", StringComparison.OrdinalIgnoreCase) ? "mmc.exe" : exe);
+        if (File.Exists(inSys) || exe.EndsWith(".cpl", StringComparison.OrdinalIgnoreCase)) return inSys;
+        string inWin = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), exe);
+        return File.Exists(inWin) ? inWin : inSys;
+    }
 
     public static readonly List<AppEntry> Entries = new()
     {
