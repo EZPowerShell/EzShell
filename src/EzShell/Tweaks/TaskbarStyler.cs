@@ -33,7 +33,9 @@ public sealed class TaskbarStyler : IDisposable
     private readonly DispatcherTimer _fallback;
     private readonly NativeMethods.WinEventProc _winEventProc; // kept in a field so the GC can't collect the callback
     private readonly List<IntPtr> _handles = new(2);
-    private IntPtr _taskbarHook, _foregroundHook;
+    // Two taskbar hooks (SHOW..REORDER and LOCATIONCHANGE alone): one SHOW..LOCATIONCHANGE range would also
+    // deliver focus / selection / state / name / value events, each a cross-process callback.
+    private IntPtr _taskbarHook, _taskbarMoveHook, _foregroundHook;
     private IntPtr _accentBuffer;
     private bool _active;
     private bool _disposed;
@@ -78,7 +80,7 @@ public sealed class TaskbarStyler : IDisposable
         {
             _active = true;
             CreateMessageWindow();
-            if (_taskbarHook == IntPtr.Zero) InstallHooks();
+            if (_taskbarHook == IntPtr.Zero || _taskbarMoveHook == IntPtr.Zero) InstallHooks();
             if (_foregroundHook == IntPtr.Zero) InstallForegroundHook();
             ApplyToAll();
             if (!_fallback.IsEnabled) _fallback.Start();
@@ -150,15 +152,24 @@ public sealed class TaskbarStyler : IDisposable
 
     private void InstallHooks()
     {
-        if (_taskbarHook != IntPtr.Zero) { NativeMethods.UnhookWinEvent(_taskbarHook); _taskbarHook = IntPtr.Zero; }
+        RemoveTaskbarHooks();
         var main = NativeMethods.FindWindow("Shell_TrayWnd", null);
         if (main == IntPtr.Zero) return; // no taskbar yet: TaskbarCreated will call us again
         uint tid = NativeMethods.GetWindowThreadProcessId(main, out uint pid);
         if (tid == 0 || pid == 0) return;
         // Only events from Explorer's taskbar thread, so the callback rate stays tiny.
-        _taskbarHook = NativeMethods.SetWinEventHook(NativeMethods.EVENT_OBJECT_SHOW, NativeMethods.EVENT_OBJECT_LOCATIONCHANGE,
+        _taskbarHook = NativeMethods.SetWinEventHook(NativeMethods.EVENT_OBJECT_SHOW, NativeMethods.EVENT_OBJECT_REORDER,
             IntPtr.Zero, _winEventProc, pid, tid, NativeMethods.WINEVENT_OUTOFCONTEXT);
-        if (_taskbarHook == IntPtr.Zero) Log.Warn("SetWinEventHook (taskbar) failed");
+        if (_taskbarHook == IntPtr.Zero) Log.Warn("SetWinEventHook (taskbar show/reorder) failed");
+        _taskbarMoveHook = NativeMethods.SetWinEventHook(NativeMethods.EVENT_OBJECT_LOCATIONCHANGE, NativeMethods.EVENT_OBJECT_LOCATIONCHANGE,
+            IntPtr.Zero, _winEventProc, pid, tid, NativeMethods.WINEVENT_OUTOFCONTEXT);
+        if (_taskbarMoveHook == IntPtr.Zero) Log.Warn("SetWinEventHook (taskbar location) failed");
+    }
+
+    private void RemoveTaskbarHooks()
+    {
+        if (_taskbarHook != IntPtr.Zero) { NativeMethods.UnhookWinEvent(_taskbarHook); _taskbarHook = IntPtr.Zero; }
+        if (_taskbarMoveHook != IntPtr.Zero) { NativeMethods.UnhookWinEvent(_taskbarMoveHook); _taskbarMoveHook = IntPtr.Zero; }
     }
 
     private void InstallForegroundHook()
@@ -170,7 +181,7 @@ public sealed class TaskbarStyler : IDisposable
 
     private void RemoveHooks()
     {
-        if (_taskbarHook != IntPtr.Zero) { NativeMethods.UnhookWinEvent(_taskbarHook); _taskbarHook = IntPtr.Zero; }
+        RemoveTaskbarHooks();
         if (_foregroundHook != IntPtr.Zero) { NativeMethods.UnhookWinEvent(_foregroundHook); _foregroundHook = IntPtr.Zero; }
     }
 

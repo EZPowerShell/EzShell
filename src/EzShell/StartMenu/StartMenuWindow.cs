@@ -41,6 +41,8 @@ internal sealed class StartMenuWindow : Window
     private readonly RecentPrograms _recents;
     private readonly StartButtonLocator _locator;
     private readonly Action<bool> _visibilityChanged;
+    /// <summary>Called after the idle trim released the menu's caches; the app's MemoryTrimmer does the GC part.</summary>
+    private readonly Action? _contentsReleased;
     private readonly DispatcherTimer _hoverTimer;
     /// <summary>One-shot: fires a while after the menu closed to give memory back (TrimMemoryWhenIdle).</summary>
     private readonly DispatcherTimer _trimTimer;
@@ -101,7 +103,7 @@ internal sealed class StartMenuWindow : Window
     private const string UnavailableText = "This item is no longer available";
 
     public StartMenuWindow(AppSettings settings, AppIndex index, IconLoader icons, RecentPrograms recents,
-                           StartButtonLocator locator, Action<bool> visibilityChanged)
+                           StartButtonLocator locator, Action<bool> visibilityChanged, Action? contentsReleased = null)
     {
         _settings = settings;
         _index = index;
@@ -109,6 +111,7 @@ internal sealed class StartMenuWindow : Window
         _recents = recents;
         _locator = locator;
         _visibilityChanged = visibilityChanged;
+        _contentsReleased = contentsReleased;
 
         Title = "Start";
         WindowStyle = WindowStyle.None;
@@ -255,6 +258,8 @@ internal sealed class StartMenuWindow : Window
     /// pinned/recent and search rows, cached icons) and give the memory back to Windows. The window and
     /// its shell (columns, right column, search box) stay, so the next open only rebuilds a few rows; the
     /// All Programs tree is rebuilt when it is next shown. Icons reload lazily.
+    /// The GC + working-set trim is not done here: the app's MemoryTrimmer does it (once, off the UI thread,
+    /// never while the menu is open), so the two can't run back to back.
     /// </summary>
     private void TrimIdleMemory()
     {
@@ -279,9 +284,8 @@ internal sealed class StartMenuWindow : Window
                 _iconsReleased = true;
             }
             _icons.Clear();
-            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
-            try { SetProcessWorkingSetSize(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1)); } catch { }
             Log.Info("Start menu idle: released menu contents and icons");
+            try { _contentsReleased?.Invoke(); } catch (Exception ex) { Log.Warn($"Memory trim notification failed: {ex.Message}"); }
         }
         catch (Exception ex)
         {

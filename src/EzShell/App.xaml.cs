@@ -117,7 +117,8 @@ public partial class App : Application
 
         _lastRunAtStartup = _settings.General.RunAtStartup;
         StartupRegistration.Set(_lastRunAtStartup);
-        _trimmer = new MemoryTrimmer(() => _settings.General.TrimMemoryWhenIdle, () => _settingsOpen);
+        _trimmer = new MemoryTrimmer(() => _settings.General.TrimMemoryWhenIdle,
+            () => _settingsOpen || _startMenu?.MenuOpen == true);
         _settings.Saved += (_, _) => OnSettingsSaved();
 
         if (_settings.General.ManageTweaks && !firstRun)
@@ -136,6 +137,7 @@ public partial class App : Application
         try
         {
             _startMenu = new StartMenuController(_settings);
+            _startMenu.MemoryActivity += () => _trimmer?.NotifyActivity();
             _startMenu.Start();
         }
         catch (Exception ex) { Log.Error("StartMenuController failed to start", ex); }
@@ -261,7 +263,7 @@ public partial class App : Application
         Log.Info("Exiting");
         // Let an apply / restore / Explorer restart started from the settings window finish first: its worker
         // is a background thread that Shutdown() would kill mid-way (half-written registry, no shell).
-        try { _settingsWindow?.WaitForWork(TimeSpan.FromSeconds(15)); } catch { }
+        try { SettingsWindow.WaitForWork(TimeSpan.FromSeconds(15)); } catch { }
         try { _settingsWindow?.CloseDiscardingChanges(); } catch (Exception ex) { Log.Error("Closing settings failed", ex); }
         _showWait?.Unregister(null);
         _trimmer?.Dispose();

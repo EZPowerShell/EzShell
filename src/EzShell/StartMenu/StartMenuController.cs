@@ -21,6 +21,17 @@ public sealed class StartMenuController : IDisposable
     private bool _started;
     private bool _disposed;
     private long _lastToggleTick;
+    /// <summary>Set from the menu's visibility callback (and just before opening); readable from any thread.</summary>
+    private volatile bool _menuOpen;
+
+    /// <summary>True while the classic menu is open or opening. Any thread (never reads WPF state).</summary>
+    public bool MenuOpen => _menuOpen;
+
+    /// <summary>
+    /// Raised on the UI thread when the menu closed or released its caches: a good moment to schedule a
+    /// memory trim (one skipped while the menu was open is rescheduled this way).
+    /// </summary>
+    public event Action? MemoryActivity;
 
     public StartMenuController(AppSettings settings)
     {
@@ -201,6 +212,7 @@ public sealed class StartMenuController : IDisposable
                 w.HideMenu();
                 return;
             }
+            _menuOpen = true; // before the build: no trim may start while the menu is being built/shown
             _index?.RefreshIfStale();
             w.ShowMenu(clickPoint);
         }
@@ -208,6 +220,8 @@ public sealed class StartMenuController : IDisposable
         {
             Log.Error("Opening the classic Start menu failed", ex);
             try { _window?.HideMenu(); } catch { }
+            try { _menuOpen = _window?.IsMenuVisible == true; } catch { _menuOpen = false; }
+            if (!_menuOpen) RaiseMemoryActivity();
             if (fromHook)
             {
                 // Do not leave the user without any Start menu.
@@ -224,9 +238,17 @@ public sealed class StartMenuController : IDisposable
         if (!_started) throw new InvalidOperationException("The Start menu controller was not started");
         _window = new StartMenuWindow(_settings, _index!, _icons!, _recents!, _locator!, visible =>
         {
+            _menuOpen = visible;
             if (_hooks != null) _hooks.MenuVisible = visible;
-        });
+            if (!visible) RaiseMemoryActivity();
+        }, RaiseMemoryActivity);
         return _window;
+    }
+
+    private void RaiseMemoryActivity()
+    {
+        try { MemoryActivity?.Invoke(); }
+        catch (Exception ex) { Log.Warn("Memory activity handler failed: " + ex.Message); }
     }
 
     private void OnIndexUpdated()

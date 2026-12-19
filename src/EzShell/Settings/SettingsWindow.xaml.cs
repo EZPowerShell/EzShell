@@ -76,8 +76,15 @@ public partial class SettingsWindow : Window
     private List<string> _applyFailures = new();
     private string? _problem;
     private bool _busy;
-    private bool _applying;
-    private bool _applyAgain;
+    // Apply tracking is per process, not per window: the apply loop outlives a closed window, and a reopened
+    // window must join it (never start a second loop that could apply an older copy after a newer one).
+    private static bool s_applying;
+    private static bool s_applyAgain;
+    /// <summary>The live settings object the apply loop copies from (the app's single instance).</summary>
+    private static AppSettings? s_live;
+    /// <summary>The open window the apply loop reports to (null or closed: report nothing).</summary>
+    private static SettingsWindow? s_owner;
+    private static Task s_work = Task.CompletedTask;
     private bool _ready;
     private bool _suppress;
     private bool _closed;
@@ -86,7 +93,6 @@ public partial class SettingsWindow : Window
     private IntPtr _hwnd;
     private FrameworkElement[] _pages = Array.Empty<FrameworkElement>();
     private SettingRow? _highlighted;
-    private Task _work = Task.CompletedTask;
 
     public SettingsWindow(AppSettings settings)
     {
@@ -851,46 +857,65 @@ public partial class SettingsWindow : Window
         if (_history.Count > MaxUndo) _history.RemoveAt(0);
     }
 
-    private AppSettings? CloneSettings()
+    private AppSettings? CloneSettings() => CloneOf(_settings);
+
+    private static AppSettings? CloneOf(AppSettings? live)
     {
-        try { return JsonSerializer.Deserialize<AppSettings>(Snap(), AppSettings.JsonOptions)?.Normalize(); }
+        if (live == null) return null;
+        try
+        {
+            var json = JsonSerializer.Serialize(live, AppSettings.JsonOptions);
+            return JsonSerializer.Deserialize<AppSettings>(json, AppSettings.JsonOptions)?.Normalize();
+        }
         catch (Exception ex) { Log.Error("Copying settings failed", ex); return null; }
     }
 
     private void QueueApply()
     {
-        if (_applying) { _applyAgain = true; return; }
+        s_live = _settings;
+        s_owner = this;
+        if (s_applying) { s_applyAgain = true; return; } // join the running loop (possibly started by a closed window)
         _ = RunApplyLoopAsync();
     }
 
-    /// <summary>Applies on a worker thread, using a copy so edits made meanwhile can't race with it; repeats if more edits arrived.</summary>
-    private async Task RunApplyLoopAsync()
+    private static SettingsWindow? OpenOwner() => s_owner is { _closed: false } w ? w : null;
+
+    /// <summary>
+    /// Applies on a worker thread, using a copy so edits made meanwhile can't race with it; repeats if more edits
+    /// arrived. Runs on the UI thread between applies, so each copy is taken there from the live settings.
+    /// One loop per process: it keeps going after its window closes and reports to whichever window is open.
+    /// </summary>
+    private static async Task RunApplyLoopAsync()
     {
-        _applying = true;
+        s_applying = true;
         try
         {
             do
             {
-                _applyAgain = false;
-                var copy = CloneSettings();
+                s_applyAgain = false;
+                var copy = CloneOf(s_live);
                 if (copy == null) break;
-                if (!copy.General.ManageTweaks) { _applyFailures.Clear(); continue; }
-                SetStatus("Applying...");
+                if (!copy.General.ManageTweaks) { OpenOwner()?._applyFailures.Clear(); continue; }
+                OpenOwner()?.SetStatus("Applying...");
                 var result = await Track(Task.Run(() => TweakEngine.ApplyAll(copy, restartExplorerIfNeeded: false)));
-                if (result.NeedsRestart) _pendingRestart = true;
-                _applyFailures = result.Failures.Select(f => f.Message).ToList();
-                if (!_closed) UpdateInfoBar();
-            } while (_applyAgain); // keeps going after close too, so the last change is never left unapplied
-            if (!_closed)
-                SetStatus(_applyFailures.Count == 0 ? "All changes saved and applied." : "Saved. Some changes couldn't be applied (see above).");
+                var w = OpenOwner();
+                if (w != null)
+                {
+                    if (result.NeedsRestart) w._pendingRestart = true;
+                    w._applyFailures = result.Failures.Select(f => f.Message).ToList();
+                    w.UpdateInfoBar();
+                }
+            } while (s_applyAgain); // keeps going after close too, so the last change is never left unapplied
+            var owner = OpenOwner();
+            owner?.SetStatus(owner._applyFailures.Count == 0 ? "All changes saved and applied." : "Saved. Some changes couldn't be applied (see above).");
         }
         catch (Exception ex) { Log.Error("Apply failed", ex); }
-        finally { _applying = false; }
+        finally { s_applying = false; }
     }
 
-    private async Task WaitForApplyIdle()
+    private static async Task WaitForApplyIdle()
     {
-        for (int i = 0; _applying && i < 600; i++) await Task.Delay(50);
+        for (int i = 0; s_applying && i < 600; i++) await Task.Delay(50);
     }
 
     private void SetStatus(string text)
@@ -1026,13 +1051,16 @@ public partial class SettingsWindow : Window
         UpdateInfoBar();
     }
 
-    private Task Track(Task t) { _work = t; return t; }
-    private Task<T> Track<T>(Task<T> t) { _work = t; return t; }
+    private static Task Track(Task t) { s_work = t; return t; }
+    private static Task<T> Track<T>(Task<T> t) { s_work = t; return t; }
 
-    /// <summary>Waits (bounded) for a running apply / restore / Explorer restart so exit can't cut it in half.</summary>
-    public void WaitForWork(TimeSpan max)
+    /// <summary>
+    /// Waits (bounded) for a running apply / restore / Explorer restart so exit can't cut it in half.
+    /// Static: the work may belong to a window that has already closed.
+    /// </summary>
+    public static void WaitForWork(TimeSpan max)
     {
-        try { _work.Wait(max); } catch { /* the task logs its own failures */ }
+        try { s_work.Wait(max); } catch { /* the task logs its own failures */ }
     }
 
     /// <summary>

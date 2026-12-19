@@ -369,6 +369,9 @@ public static class TweakEngine
         new Tweak
         {
             Id = "cleanup.onedrive", Category = TweakCategory.Extras, Name = "OneDrive prompts", Ops = OneDriveOps,
+            // OneDriveOps only touches StartupApproved\Run while OneDrive's Run entry exists: declare it so a
+            // reset still finds (and restores) our change after OneDrive removed or hasn't re-added that entry.
+            Also = new[] { (StartupApprovedRun, "OneDrive") },
             Capture = s => s.Cleanup.DisableOneDrivePrompts = OneDriveDisabledNow(),
         },
         new Tweak

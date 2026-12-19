@@ -21,7 +21,7 @@ public sealed class MemoryTrimmer : IDisposable
     private bool _disposed;
 
     /// <param name="enabled">Reads GeneralSettings.TrimMemoryWhenIdle.</param>
-    /// <param name="busy">True while something is open that shouldn't be trimmed (settings window).</param>
+    /// <param name="busy">True while something is open that shouldn't be trimmed (settings window, classic Start menu).</param>
     public MemoryTrimmer(Func<bool> enabled, Func<bool> busy)
     {
         _enabled = enabled;
@@ -55,7 +55,7 @@ public sealed class MemoryTrimmer : IDisposable
             lock (_gate)
             {
                 if (_disposed || !_enabled()) return;
-                if (_busy()) return; // re-armed by NotifyActivity when the window closes
+                if (_busy()) return; // re-armed by NotifyActivity when the settings window / Start menu closes
                 _lastTrimTicks = DateTime.UtcNow.Ticks;
             }
             GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;

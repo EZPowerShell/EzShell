@@ -68,10 +68,11 @@ internal sealed class InputHooks : IDisposable
     /// <summary>
     /// Only the hooks a feature needs are installed: every low-level hook wakes this thread for each key
     /// press or mouse move system-wide. Keyboard: the Win key / Ctrl+Esc. Mouse: the Start button, taskbar
-    /// volume, or the open menu (outside clicks).
+    /// volume, the open menu (outside clicks), or a held Win key (Win + click must not open the menu, and
+    /// without a mouse hook the click can't be seen). Evaluated on the hook thread only.
     /// </summary>
     private bool WantKeyboard => _winKeyClassic;
-    private bool WantMouse => _startButtonClassic || _wheelMode != (int)WheelVolumeMode.Off || _menuVisible;
+    private bool WantMouse => _startButtonClassic || _wheelMode != (int)WheelVolumeMode.Off || _menuVisible || _winPending;
 
     private Thread? _thread;
     private uint _threadId;
@@ -99,6 +100,7 @@ internal sealed class InputHooks : IDisposable
     private int _errorCount;
     private uint _kbSeen;          // GetTickCount of the last keyboard / mouse hook callback (watchdog)
     private uint _mouseSeen;
+    private uint _lastInputSample; // GetLastInputInfo time at the previous watchdog sample
     private int _reinstallCount;
     private IntPtr[] _bars = Array.Empty<IntPtr>(); // Shell_TrayWnd first (if any), then Shell_SecondaryTrayWnd
     private IntPtr _trayNotify;    // TrayNotifyWnd child of Shell_TrayWnd (may be absent on Windows 11)
@@ -307,6 +309,7 @@ internal sealed class InputHooks : IDisposable
                 ResetKeyState(); // never leave an injected Win down behind
                 UnhookWindowsHookEx(_kbHook);
                 _kbHook = IntPtr.Zero;
+                mouse = WantMouse; // a pending Win (which wanted the mouse hook) was just dropped
             }
             if (mouse && _mouseHook == IntPtr.Zero) InstallMouseHook();
             else if (!mouse && _mouseHook != IntPtr.Zero)
@@ -350,7 +353,12 @@ internal sealed class InputHooks : IDisposable
             // The cursor position tells mouse input from keyboard input when only one hook is installed.
             bool cursorMoved = GetCursorPos(out var cur) && (cur.X != _watchCursor.X || cur.Y != _watchCursor.Y);
             _watchCursor = cur;
+            bool newInput = lii.dwTime != _lastInputSample;
+            _lastInputSample = lii.dwTime;
             if ((kb && (int)(lii.dwTime - _kbSeen) <= HookDeadMs) || (mouse && (int)(lii.dwTime - _mouseSeen) <= HookDeadMs)) { _missStreak = 0; return; }
+            // No input since the previous sample: the same old input (e.g. a mouse move a keyboard-only hook
+            // never sees) must not count as a miss again every few seconds.
+            if (!newInput) return;
             // Recent input that the missing hook would have seen (moving mouse without a mouse hook, or a
             // keyboard-only hook with the pointer moving) says nothing about the hook we have.
             if (!mouse && cursorMoved) { _missStreak = 0; return; }
@@ -387,18 +395,39 @@ internal sealed class InputHooks : IDisposable
         _kbSeen = (uint)Environment.TickCount;
         if (nCode >= 0)
         {
+            bool wasPending = _winPending;
+            bool swallow = false;
             try
             {
                 var k = *(KBDLLHOOKSTRUCT*)lParam;
-                if (HandleKey((int)wParam, k)) return new IntPtr(1);
+                swallow = HandleKey((int)wParam, k);
             }
             catch (Exception ex)
             {
                 ResetKeyState();
                 if (_errorCount++ < 20) Log.Error("Keyboard hook error", ex);
             }
+            if (wasPending != _winPending) SyncMouseHookForWin();
+            if (swallow) return new IntPtr(1);
         }
         return CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);
+    }
+
+    /// <summary>
+    /// Keyboard hook callback, when a Win press started or ended: the mouse hook is also wanted while Win is
+    /// held (to see Win + click). Hooks are never installed inside a hook callback, so this only posts the
+    /// re-hook message to this thread's queue; the message loop adds/removes the mouse hook right after.
+    /// Posted only on Win down/up transitions, and only when the mouse hook state has to change.
+    /// </summary>
+    private void SyncMouseHookForWin()
+    {
+        try
+        {
+            if (WantMouse == (_mouseHook != IntPtr.Zero)) return;
+            uint tid = _threadId;
+            if (tid != 0) PostThreadMessage(tid, WM_APP_REHOOK, IntPtr.Zero, IntPtr.Zero);
+        }
+        catch { }
     }
 
     /// <summary>Returns true to swallow the event.</summary>
