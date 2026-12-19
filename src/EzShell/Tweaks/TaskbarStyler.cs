@@ -10,7 +10,7 @@ namespace EzShell.Tweaks;
 /// Explorer resets the accent now and then, so it is re-applied on events (no polling): taskbar window
 /// show/move/reorder (WinEvent hook limited to Explorer's taskbar thread), foreground changes, TaskbarCreated,
 /// and theme/colour/setting/display broadcasts. A slow 10 s fallback timer only runs while a style is active.
-/// While Appearance is Default (or Tweaks / the Taskbar category are off) nothing is installed or running.
+/// While Appearance is Default nothing is installed or running.
 /// <para>
 /// Windows 11 22H2 (from the February 2023 "Moment 2" update, 22621.1344) and later draw the taskbar background
 /// inside the taskbar's XAML island, on top of whatever accent the Shell_TrayWnd window has, so the accent is
@@ -83,33 +83,7 @@ public sealed class TaskbarStyler : IDisposable
     {
         _settings.Saved -= OnSaved;
         _settings.Saved += OnSaved;
-        // Not styling, but this is the Tweaks component that lives as long as the app and owns the live settings:
-        // keep EzShell's Alignment setting in step when the alignment is changed in Windows Settings.
-        TweakEngine.ExternalAlignmentAdopted -= OnExternalAlignment;
-        TweakEngine.ExternalAlignmentAdopted += OnExternalAlignment;
-        TaskbarAlignmentWatcher.Changed -= OnAlignmentChanged;
-        TaskbarAlignmentWatcher.Changed += OnAlignmentChanged;
         Safe(Refresh);
-        OnExternalAlignment(); // ApplyAll at startup may already have adopted one
-    }
-
-    /// <summary>Thread pool: TaskbarAl changed (by anyone). TweakEngine decides whether it was EzShell.</summary>
-    private void OnAlignmentChanged(int value)
-    {
-        if (!_disposed) TweakEngine.CheckExternalAlignment(_settings);
-    }
-
-    /// <summary>Any thread: store an alignment adopted from Windows in the live settings (UI thread) and save it.</summary>
-    private void OnExternalAlignment()
-    {
-        var d = _debounce.Dispatcher;
-        d.BeginInvoke(DispatcherPriority.Background, new Action(() => Safe(() =>
-        {
-            if (_disposed) return;
-            if (TweakEngine.TakePendingAlignment() is not { } a) return;
-            _settings.Taskbar.Alignment = a;
-            _settings.Save();
-        })));
     }
 
     // Saved can be raised from any thread; hooks, timers and window handling belong to the UI thread.
@@ -120,9 +94,7 @@ public sealed class TaskbarStyler : IDisposable
         else d.BeginInvoke(new Action(() => Safe(Refresh)));
     }
 
-    private bool WantsStyle =>
-        _settings.General.ManageTweaks && _settings.General.ManageTaskbar
-        && _settings.Taskbar.Appearance != TaskbarAppearance.Default;
+    private bool WantsStyle => _settings.Taskbar.Appearance != TaskbarAppearance.Default;
 
     private void Refresh()
     {
@@ -488,8 +460,6 @@ public sealed class TaskbarStyler : IDisposable
         if (_disposed) return;
         _disposed = true;
         _settings.Saved -= OnSaved;
-        TweakEngine.ExternalAlignmentAdopted -= OnExternalAlignment;
-        TaskbarAlignmentWatcher.Changed -= OnAlignmentChanged;
         StopWatching();
         if (_active)
         {

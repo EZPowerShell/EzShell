@@ -12,7 +12,7 @@ namespace EzShell;
 
 /// <summary>
 /// Entry point. Command line:
-///   (none)        run the background host (tray icon, classic Start menu, tweaks)
+///   (none)        run the background host (tray icon, classic Start menu, taskbar features)
 ///   --settings    open the settings window (in the running instance if there is one)
 ///   --exit        ask a running instance to quit (used by the installer)
 ///   --restore     undo every tweak EzShell made and remove autostart, then quit (used by the uninstaller)
@@ -112,9 +112,8 @@ public partial class App : Application
         bool firstRun = !_settings.General.FirstRunCompleted;
         if (firstRun)
         {
-            // Read the current state of Windows so that nothing changes until the user picks options.
-            try { TweakEngine.CaptureCurrentState(_settings); }
-            catch (Exception ex) { Log.Error("CaptureCurrentState failed", ex); }
+            // Nothing in Windows is changed at startup: the settings window reads Windows' own values when it
+            // opens, and EzShell writes a Windows value only when the user switches it there.
             _settings.General.FirstRunCompleted = true;
             _settings.Save();
         }
@@ -124,17 +123,6 @@ public partial class App : Application
         _trimmer = new MemoryTrimmer(() => _settings.General.TrimMemoryWhenIdle,
             () => _settingsOpen || _startMenu?.MenuOpen == true);
         _settings.Saved += (_, _) => OnSettingsSaved();
-
-        if (_settings.General.ManageTweaks && !firstRun)
-        {
-            try
-            {
-                TweakEngine.ApplyAll(_settings, restartExplorerIfNeeded: false);
-                // A value Windows refused (e.g. the Widgets button on 24H2): show what Windows kept.
-                if (TweakEngine.AdoptRefused(_settings)) _settings.Save();
-            }
-            catch (Exception ex) { Log.Error("ApplyAll at startup failed", ex); }
-        }
 
         try
         {

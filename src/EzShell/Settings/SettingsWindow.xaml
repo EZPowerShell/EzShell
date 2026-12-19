@@ -100,7 +100,7 @@
             </Setter>
         </Style>
 
-        <!-- One-line explanation under a page's master switch when the page is off -->
+        <!-- One-line note under a switch (hidden until code sets its text and shows it) -->
         <Style x:Key="OffNote" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource SubtleBrush}"/>
             <Setter Property="FontSize" Value="12"/>
@@ -423,12 +423,6 @@
                             <TextBlock Text="Explorer" VerticalAlignment="Center"/>
                         </StackPanel>
                     </ListBoxItem>
-                    <ListBoxItem AutomationProperties.Name="Windows extras">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="&#xE83D;" FontFamily="{DynamicResource IconFont}" FontSize="16" Width="28" VerticalAlignment="Center"/>
-                            <TextBlock Text="Windows extras" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </ListBoxItem>
                     <ListBoxItem AutomationProperties.Name="Advanced">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#xE713;" FontFamily="{DynamicResource IconFont}" FontSize="16" Width="28" VerticalAlignment="Center"/>
@@ -459,35 +453,30 @@
                     <StackPanel Margin="24,20,28,20">
                         <TextBlock Text="Welcome to EzShell" Style="{StaticResource PageTitle}" FontSize="30"/>
                         <TextBlock Foreground="{DynamicResource SubtleBrush}" FontSize="14" Margin="0,0,0,8"
-                                   Text="Bring back the classic Start menu, a familiar taskbar and a calmer File Explorer on Windows 11. Pick a look to start from, then fine-tune everything on the other pages. Every change is saved and applied right away; use Undo at the bottom if you change your mind."/>
-                        <TextBlock Text="Choose a look" Style="{StaticResource SectionHeader}"/>
-                        <UniformGrid Columns="3">
-                            <Button Style="{StaticResource CardButton}" Tag="win7" Click="Preset_Click" AutomationProperties.Name="Windows 7 style preset">
+                                   Text="EzShell adds a classic Start menu, volume control on the taskbar and a few File Explorer options Windows has no switch for. It works alongside Windows Settings instead of taking them over. Every change is saved and applied right away; use Undo at the bottom if you change your mind."/>
+                        <TextBlock Text="Choose a starting point" Style="{StaticResource SectionHeader}"/>
+                        <UniformGrid Columns="2">
+                            <Button Style="{StaticResource CardButton}" Tag="classic" Click="Preset_Click" AutomationProperties.Name="Classic preset">
                                 <StackPanel>
                                     <TextBlock Text="&#xE7C4;" FontFamily="{DynamicResource IconFont}" FontSize="28" Foreground="{DynamicResource AccentTextBrush}" Margin="0,0,0,8"/>
-                                    <TextBlock Text="Windows 7 style" FontSize="16" FontWeight="SemiBold"/>
-                                    <TextBlock Text="Classic Start menu, left-aligned taskbar, never combine buttons, no extras, classic context menus." Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,6,0,0"/>
+                                    <TextBlock Text="Classic" FontSize="16" FontWeight="SemiBold"/>
+                                    <TextBlock Text="Turns on the classic Start menu for the Windows key and the Start button. Scroll over the clock to change volume, middle-click it to mute." Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,6,0,0"/>
                                 </StackPanel>
                             </Button>
-                            <Button Style="{StaticResource CardButton}" Tag="win10" Click="Preset_Click" AutomationProperties.Name="Windows 10 style preset">
-                                <StackPanel>
-                                    <TextBlock Text="&#xE80F;" FontFamily="{DynamicResource IconFont}" FontSize="28" Foreground="{DynamicResource AccentTextBrush}" Margin="0,0,0,8"/>
-                                    <TextBlock Text="Windows 10 style" FontSize="16" FontWeight="SemiBold"/>
-                                    <TextBlock Text="Classic Start menu, left-aligned taskbar with a search icon, combine buttons when full." Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,6,0,0"/>
-                                </StackPanel>
-                            </Button>
-                            <Button Style="{StaticResource CardButton}" Tag="win11" Click="Preset_Click" Margin="0" AutomationProperties.Name="Proper Windows 11 preset">
+                            <Button Style="{StaticResource CardButton}" Tag="off" Click="Preset_Click" Margin="0" AutomationProperties.Name="Plain Windows 11 preset">
                                 <StackPanel>
                                     <TextBlock Text="&#xE713;" FontFamily="{DynamicResource IconFont}" FontSize="28" Foreground="{DynamicResource AccentTextBrush}" Margin="0,0,0,8"/>
-                                    <TextBlock Text="Proper Windows 11" FontSize="16" FontWeight="SemiBold"/>
-                                    <TextBlock Text="Turns the Start menu replacement off and returns the taskbar and Explorer to Windows defaults." Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,6,0,0"/>
+                                    <TextBlock Text="Plain Windows 11" FontSize="16" FontWeight="SemiBold"/>
+                                    <TextBlock Text="Turns off the classic Start menu, taskbar volume scrolling and the taskbar style. EzShell stays running in the background." Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,6,0,0"/>
                                 </StackPanel>
                             </Button>
                         </UniformGrid>
                         <TextBlock Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,16,0,0"
-                                   Text="Everything EzShell changes in Windows is backed up first. Each page has a Reset page link, and Advanced has Restore all Windows defaults."/>
+                                   Text="These only change EzShell's own features. They don't change any Windows settings."/>
                         <TextBlock Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,8,0,0"
-                                   Text="Shortcuts: Ctrl+F search, Ctrl+1 to Ctrl+7 switch pages, Ctrl+Z undo, Esc close."/>
+                                   Text="EzShell saves a copy of a Windows value before it changes one. The Explorer page has a Reset page link, and Advanced has Restore all Windows defaults."/>
+                        <TextBlock Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,8,0,0"
+                                   Text="Shortcuts: Ctrl+F search, Ctrl+1 to Ctrl+6 switch pages, Ctrl+Z undo, Esc close."/>
                     </StackPanel>
                 </ScrollViewer>
 
@@ -594,6 +583,11 @@
                             <StackPanel x:Name="CustomFolderList" Background="Transparent" MouseLeave="CustomFolderList_MouseLeave"/>
                             <Button Content="Add folder..." HorizontalAlignment="Left" Margin="0,6,0,0" Padding="14,5" Click="AddFolder_Click"/>
                         </StackPanel>
+
+                        <TextBlock Text="Windows Start menu" Style="{StaticResource SectionHeader}"/>
+                        <local:SettingRow Title="Open Windows Start settings" Description="Recent files, recommendations and the layout of the Windows Start menu are set in Windows Settings.">
+                            <Button Content="Open" Tag="ms-settings:personalization-start" Click="OpenWindowsSettings_Click" Margin="0"/>
+                        </local:SettingRow>
                     </StackPanel>
                 </ScrollViewer>
 
@@ -601,81 +595,37 @@
                 <ScrollViewer x:Name="PageTaskbar" VerticalScrollBarVisibility="Auto" Visibility="Collapsed" Focusable="False">
                     <StackPanel Margin="24,20,28,20">
                         <DockPanel>
-                            <Button x:Name="BtnResetTaskbar" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Reset page" Tag="taskbar" Click="ResetPage_Click"
-                                    VerticalAlignment="Top" ToolTip="Undo every taskbar change EzShell made and show Windows' current values."/>
+                            <Button DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Reset page" Tag="taskbar" Click="ResetPage_Click"
+                                    VerticalAlignment="Top" ToolTip="Put the volume and style options on this page back to EzShell's defaults."/>
                             <TextBlock Text="Taskbar" Style="{StaticResource PageTitle}"/>
                         </DockPanel>
-                        <local:SettingRow Title="Let EzShell manage taskbar settings" Description="Off = EzShell leaves the taskbar alone. What it already changed stays until you use Reset page.">
-                            <CheckBox IsChecked="{Binding General.ManageTaskbar}"/>
+                        <TextBlock Text="Mouse" Style="{StaticResource SectionHeader}" Margin="0,0,0,8"/>
+                        <local:SettingRow Title="Scroll on the taskbar to change volume" Description="Turn the mouse wheel over the taskbar to change the volume.">
+                            <ComboBox x:Name="CbWheel" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding Taskbar.WheelVolume}"/>
                         </local:SettingRow>
-                        <TextBlock x:Name="TaskbarOffNote" Style="{StaticResource OffNote}"/>
-                        <StackPanel x:Name="TaskbarBody">
-                            <TextBlock Text="Buttons" Style="{StaticResource SectionHeader}"/>
-                            <local:SettingRow Title="Taskbar alignment" Description="Put the Start button and apps on the left or in the center.">
-                                <ComboBox x:Name="CbAlign" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding Taskbar.Alignment}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Search" Description="How search appears on the taskbar.">
-                                <ComboBox x:Name="CbSearch" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding Taskbar.Search}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Task View button" Description="The button that shows all open windows and desktops.">
-                                <CheckBox IsChecked="{Binding Taskbar.ShowTaskView}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Widgets button" MayNotWork="True" Description="News and weather button. Windows 11 24H2 may block this setting.">
-                                <CheckBox IsChecked="{Binding Taskbar.ShowWidgets}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Copilot button" MayNotWork="True" Description="Only on Windows versions that have a Copilot taskbar button.">
-                                <CheckBox IsChecked="{Binding Taskbar.ShowCopilot}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="End task in taskbar menu" Description="Adds End task to the right-click menu of taskbar apps.">
-                                <CheckBox IsChecked="{Binding Taskbar.EndTaskInMenu}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Show badges on taskbar buttons" Description="Unread counts on app icons.">
-                                <CheckBox IsChecked="{Binding Taskbar.ShowBadges}"/>
-                            </local:SettingRow>
+                        <local:SettingRow x:Name="RowMiddleMute" Title="Middle-click the clock area to mute" Description="Needs volume scrolling to be on.">
+                            <CheckBox IsChecked="{Binding Taskbar.MiddleClickMute}"/>
+                        </local:SettingRow>
 
-                            <TextBlock Text="Behavior" Style="{StaticResource SectionHeader}"/>
-                            <local:SettingRow Title="Combine taskbar buttons" NeedsRestart="True" Description="Group windows of the same app into one button on the main taskbar.">
-                                <ComboBox x:Name="CbCombine" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding Taskbar.Combine}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Combine buttons on other displays" NeedsRestart="True" Description="The same, for taskbars on your other monitors.">
-                                <ComboBox x:Name="CbCombineOther" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding Taskbar.CombineOtherMonitors}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Show taskbar on all displays" NeedsRestart="True" Description="Every monitor gets its own taskbar.">
-                                <CheckBox IsChecked="{Binding Taskbar.ShowOnAllDisplays}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Auto-hide the taskbar" Description="The taskbar slides away until you move the mouse to the screen edge.">
-                                <CheckBox IsChecked="{Binding Taskbar.AutoHide}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Show seconds in the clock" Description="Uses a little more power on laptops.">
-                                <CheckBox IsChecked="{Binding Taskbar.ShowSecondsInClock}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Show desktop corner" Description="Clicking the far-right corner of the taskbar shows the desktop.">
-                                <CheckBox IsChecked="{Binding Taskbar.ShowDesktopCorner}"/>
-                            </local:SettingRow>
+                        <TextBlock Text="Appearance (experimental)" Style="{StaticResource SectionHeader}"/>
+                        <local:SettingRow Title="Taskbar style" MayNotWork="True" Description="Uses an undocumented Windows feature; may flicker or stop working after Windows updates.">
+                            <ComboBox x:Name="CbAppearance" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding Taskbar.Appearance}"/>
+                        </local:SettingRow>
+                        <TextBlock x:Name="AppearanceStatus" Style="{StaticResource OffNote}" AutomationProperties.LiveSetting="Polite"/>
+                        <local:SettingRow x:Name="RowTint" Title="Tint color" Description="#AARRGGBB, for example #99202020. Used by the Transparent, Acrylic and Opaque styles.">
+                            <StackPanel Orientation="Horizontal">
+                                <Border x:Name="TintSwatch" Width="28" Height="28" CornerRadius="4" BorderThickness="1"
+                                        BorderBrush="{DynamicResource ControlBorderBrush}" Margin="0,0,8,0"/>
+                                <TextBox x:Name="TintBox" Width="110" VerticalContentAlignment="Center"
+                                         Text="{Binding Taskbar.TintColor, UpdateSourceTrigger=PropertyChanged}"
+                                         TextChanged="TintBox_TextChanged" AutomationProperties.Name="Tint color"/>
+                            </StackPanel>
+                        </local:SettingRow>
 
-                            <TextBlock Text="Mouse" Style="{StaticResource SectionHeader}"/>
-                            <local:SettingRow Title="Scroll on the taskbar to change volume" Description="Turn the mouse wheel over the taskbar to change the volume.">
-                                <ComboBox x:Name="CbWheel" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding Taskbar.WheelVolume}"/>
-                            </local:SettingRow>
-                            <local:SettingRow x:Name="RowMiddleMute" Title="Middle-click the clock area to mute" Description="Needs volume scrolling to be on.">
-                                <CheckBox IsChecked="{Binding Taskbar.MiddleClickMute}"/>
-                            </local:SettingRow>
-
-                            <TextBlock Text="Appearance (experimental)" Style="{StaticResource SectionHeader}"/>
-                            <local:SettingRow Title="Taskbar style" MayNotWork="True" Description="Uses an undocumented Windows feature; may flicker or stop working after Windows updates.">
-                                <ComboBox x:Name="CbAppearance" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding Taskbar.Appearance}"/>
-                            </local:SettingRow>
-                            <TextBlock x:Name="AppearanceStatus" Style="{StaticResource OffNote}" AutomationProperties.LiveSetting="Polite"/>
-                            <local:SettingRow x:Name="RowTint" Title="Tint color" Description="#AARRGGBB, for example #99202020. Used by the Transparent, Acrylic and Opaque styles.">
-                                <StackPanel Orientation="Horizontal">
-                                    <Border x:Name="TintSwatch" Width="28" Height="28" CornerRadius="4" BorderThickness="1"
-                                            BorderBrush="{DynamicResource ControlBorderBrush}" Margin="0,0,8,0"/>
-                                    <TextBox x:Name="TintBox" Width="110" VerticalContentAlignment="Center"
-                                             Text="{Binding Taskbar.TintColor, UpdateSourceTrigger=PropertyChanged}"
-                                             TextChanged="TintBox_TextChanged" AutomationProperties.Name="Tint color"/>
-                                </StackPanel>
-                            </local:SettingRow>
-                        </StackPanel>
+                        <TextBlock Text="Windows taskbar" Style="{StaticResource SectionHeader}"/>
+                        <local:SettingRow Title="Open Windows taskbar settings" Description="Alignment, buttons, auto-hide, the clock and other taskbar options are set in Windows Settings.">
+                            <Button Content="Open" Tag="ms-settings:taskbar" Click="OpenWindowsSettings_Click" Margin="0"/>
+                        </local:SettingRow>
                     </StackPanel>
                 </ScrollViewer>
 
@@ -683,120 +633,38 @@
                 <ScrollViewer x:Name="PageExplorer" VerticalScrollBarVisibility="Auto" Visibility="Collapsed" Focusable="False">
                     <StackPanel Margin="24,20,28,20">
                         <DockPanel>
-                            <Button x:Name="BtnResetExplorer" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Reset page" Tag="explorer" Click="ResetPage_Click"
-                                    VerticalAlignment="Top" ToolTip="Undo every Explorer change EzShell made and show Windows' current values."/>
+                            <Button DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Reset page" Tag="explorer" Click="ResetPage_Click"
+                                    VerticalAlignment="Top" ToolTip="Put back the Windows values EzShell changed on this page."/>
                             <TextBlock Text="Explorer" Style="{StaticResource PageTitle}"/>
                         </DockPanel>
-                        <local:SettingRow Title="Let EzShell manage Explorer settings" Description="Off = EzShell leaves Explorer, Alt+Tab, Windows Start and color mode alone. What it already changed stays until you use Reset page.">
-                            <CheckBox IsChecked="{Binding General.ManageExplorer}"/>
+                        <TextBlock Foreground="{DynamicResource SubtleBrush}" Margin="0,0,0,4"
+                                   Text="Windows has no switch for these. The switches show what Windows uses right now. EzShell changes one only when you switch it here, and never changes it back on its own."/>
+
+                        <TextBlock Text="File Explorer" Style="{StaticResource SectionHeader}"/>
+                        <local:SettingRow Title="Classic context menus" NeedsRestart="True" Description="Show the full right-click menu without Show more options.">
+                            <CheckBox IsChecked="{Binding Explorer.ClassicContextMenu}"/>
                         </local:SettingRow>
-                        <TextBlock x:Name="ExplorerOffNote" Style="{StaticResource OffNote}"/>
-                        <StackPanel x:Name="ExplorerBody">
-                            <TextBlock Text="File Explorer" Style="{StaticResource SectionHeader}"/>
-                            <local:SettingRow Title="Classic context menus" NeedsRestart="True" Description="Show the full right-click menu without Show more options.">
-                                <CheckBox IsChecked="{Binding Explorer.ClassicContextMenu}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Show file name extensions" Description="Show .txt, .exe and so on after file names.">
-                                <CheckBox IsChecked="{Binding Explorer.ShowFileExtensions}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Show hidden files" Description="Show files and folders marked as hidden.">
-                                <CheckBox IsChecked="{Binding Explorer.ShowHiddenFiles}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Open Explorer to This PC" Description="Otherwise Explorer opens to Home.">
-                                <CheckBox IsChecked="{Binding Explorer.LaunchToThisPC}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Compact mode" Description="Less spacing between items.">
-                                <CheckBox IsChecked="{Binding Explorer.CompactMode}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Show full path in title bar" Description="Show the whole folder path instead of only its name.">
-                                <CheckBox IsChecked="{Binding Explorer.FullPathInTitleBar}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Hide Home in the navigation pane" NeedsRestart="True" Description="Removes Home from the left side of Explorer.">
-                                <CheckBox IsChecked="{Binding Explorer.HideHomeInNavPane}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Hide Gallery in the navigation pane" NeedsRestart="True" Description="Removes Gallery from the left side of Explorer.">
-                                <CheckBox IsChecked="{Binding Explorer.HideGalleryInNavPane}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Show recent files in Explorer Home" Description="Recently opened files on the Home page.">
-                                <CheckBox IsChecked="{Binding Explorer.ShowRecentFiles}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Show frequent folders in Explorer Home" Description="Often used folders on the Home page.">
-                                <CheckBox IsChecked="{Binding Explorer.ShowFrequentFolders}"/>
-                            </local:SettingRow>
-
-                            <TextBlock Text="Alt+Tab" Style="{StaticResource SectionHeader}"/>
-                            <local:SettingRow Title="Classic Alt+Tab (icon grid)" NeedsRestart="True" MayNotWork="True" Description="The small Windows XP/7-style icon grid instead of large window previews.">
-                                <CheckBox IsChecked="{Binding Explorer.ClassicAltTab}"/>
-                            </local:SettingRow>
-
-                            <TextBlock Text="Windows Start and search" Style="{StaticResource SectionHeader}"/>
-                            <local:SettingRow Title="Disable web search in Start" NeedsRestart="True" Description="Stops Windows Search from sending what you type to Bing.">
-                                <CheckBox IsChecked="{Binding Explorer.DisableWebSearchInStart}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Windows Start: show recent files" Description="Turn off to empty the Recommended section of the Windows Start menu.">
-                                <CheckBox IsChecked="{Binding Explorer.StartTrackDocs}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Windows Start: show recent apps" Description="Recently installed and used apps in the Windows Start menu.">
-                                <CheckBox IsChecked="{Binding Explorer.StartTrackApps}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Windows Start layout" MayNotWork="True" Description="More room for pinned apps or for recommendations in the Windows Start menu.">
-                                <ComboBox x:Name="CbStartLayout" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding Explorer.StartLayout}"/>
-                            </local:SettingRow>
-
-                            <TextBlock Text="Windows color mode" Style="{StaticResource SectionHeader}"/>
-                            <local:SettingRow Title="Dark mode for apps" Description="Apps that follow Windows use their dark theme.">
-                                <CheckBox IsChecked="{Binding General.DarkAppMode}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Dark mode for taskbar and Windows" Description="The taskbar, Windows Start and notifications use the dark theme.">
-                                <CheckBox IsChecked="{Binding General.DarkSystemMode}"/>
-                            </local:SettingRow>
-                        </StackPanel>
-                    </StackPanel>
-                </ScrollViewer>
-
-                <!-- Windows extras -->
-                <ScrollViewer x:Name="PageExtras" VerticalScrollBarVisibility="Auto" Visibility="Collapsed" Focusable="False">
-                    <StackPanel Margin="24,20,28,20">
-                        <DockPanel>
-                            <Button x:Name="BtnResetExtras" DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Reset page" Tag="extras" Click="ResetPage_Click"
-                                    VerticalAlignment="Top" ToolTip="Undo every change EzShell made on this page and show Windows' current values."/>
-                            <TextBlock Text="Windows extras" Style="{StaticResource PageTitle}"/>
-                        </DockPanel>
-                        <local:SettingRow Title="Let EzShell manage Windows extras" Description="Off = EzShell leaves ads, tips and OneDrive prompts alone. What it already changed stays until you use Reset page.">
-                            <CheckBox IsChecked="{Binding General.ManageExtras}"/>
+                        <local:SettingRow Title="Hide Home in the navigation pane" NeedsRestart="True" Description="Removes Home from the left side of Explorer.">
+                            <CheckBox IsChecked="{Binding Explorer.HideHomeInNavPane}"/>
                         </local:SettingRow>
-                        <TextBlock x:Name="ExtrasOffNote" Style="{StaticResource OffNote}"/>
-                        <StackPanel x:Name="ExtrasBody">
-                            <TextBlock Text="Turn off the ads, tips and nag screens Windows adds. Each switch only changes your own account; turning one off again puts back only what EzShell changed." Foreground="{DynamicResource SubtleBrush}" Margin="0,4,0,12"/>
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                <Button Content="Block all" Padding="14,5" Margin="0,0,8,0" Click="ExtrasOn_Click" ToolTip="Turns on every switch below except OneDrive."/>
-                                <Button Content="Allow all" Padding="14,5" Click="ExtrasOff_Click"/>
-                            </StackPanel>
-                            <local:SettingRow Title="Hide Start suggestions and ads" MayNotWork="True" Description="Removes promoted apps and suggestions from the Windows Start menu.">
-                                <CheckBox IsChecked="{Binding Cleanup.DisableStartSuggestions}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Stop tips and tricks" MayNotWork="True" Description="Turns off the &quot;get tips and suggestions&quot; pop-ups.">
-                                <CheckBox IsChecked="{Binding Cleanup.DisableTips}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Clean up the lock screen" MayNotWork="True" Description="Removes fun facts and tips from the lock screen.">
-                                <CheckBox IsChecked="{Binding Cleanup.DisableLockScreenTips}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="No suggestions in Settings" MayNotWork="True" Description="Hides suggested content in the Settings app.">
-                                <CheckBox IsChecked="{Binding Cleanup.DisableSettingsSuggestions}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Skip welcome screens" MayNotWork="True" Description="Stops the welcome and &quot;finish setting up your device&quot; screens after updates.">
-                                <CheckBox IsChecked="{Binding Cleanup.DisableWelcomeExperience}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="No ads in File Explorer" MayNotWork="True" Description="Hides OneDrive and Microsoft 365 promotions in Explorer.">
-                                <CheckBox IsChecked="{Binding Cleanup.DisableExplorerAds}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Hide account notifications in Start" MayNotWork="True" Description="Stops Microsoft account and backup reminders in Start.">
-                                <CheckBox IsChecked="{Binding Cleanup.DisableStartAccountNotifications}"/>
-                            </local:SettingRow>
-                            <local:SettingRow Title="Stop OneDrive prompts at login" Description="OneDrive will no longer start automatically, so files only sync after you open OneDrive yourself.">
-                                <CheckBox IsChecked="{Binding Cleanup.DisableOneDrivePrompts}"/>
-                            </local:SettingRow>
-                        </StackPanel>
+                        <local:SettingRow Title="Hide Gallery in the navigation pane" NeedsRestart="True" Description="Removes Gallery from the left side of Explorer.">
+                            <CheckBox IsChecked="{Binding Explorer.HideGalleryInNavPane}"/>
+                        </local:SettingRow>
+
+                        <TextBlock Text="Alt+Tab" Style="{StaticResource SectionHeader}"/>
+                        <local:SettingRow Title="Classic Alt+Tab (icon grid)" NeedsRestart="True" MayNotWork="True" Description="The small Windows XP/7-style icon grid instead of large window previews.">
+                            <CheckBox IsChecked="{Binding Explorer.ClassicAltTab}"/>
+                        </local:SettingRow>
+
+                        <TextBlock Text="Search" Style="{StaticResource SectionHeader}"/>
+                        <local:SettingRow Title="No web results in Start search" NeedsRestart="True" Description="Stops Windows Search from sending what you type to Bing.">
+                            <CheckBox IsChecked="{Binding Explorer.DisableWebSearchInStart}"/>
+                        </local:SettingRow>
+
+                        <TextBlock Text="More Explorer options" Style="{StaticResource SectionHeader}"/>
+                        <local:SettingRow Title="Open File Explorer options" Description="File name extensions, hidden files, where Explorer opens and more are set in Folder Options.">
+                            <Button Content="Open" Tag="control.exe folders" Click="OpenWindowsSettings_Click" Margin="0"/>
+                        </local:SettingRow>
                     </StackPanel>
                 </ScrollViewer>
 
@@ -810,11 +678,11 @@
                         <local:SettingRow Title="Show tray icon" Description="When hidden, run EzShell again (or use the Start menu's EzShell settings link) to open this window.">
                             <CheckBox IsChecked="{Binding General.ShowTrayIcon}"/>
                         </local:SettingRow>
-                        <local:SettingRow Title="Manage Windows tweaks" Description="Master switch for the Taskbar, Explorer and Windows extras pages. Off = EzShell only runs the Start menu and leaves Windows settings alone.">
-                            <CheckBox IsChecked="{Binding General.ManageTweaks}"/>
-                        </local:SettingRow>
                         <local:SettingRow Title="Respond to automated input" Description="Let remote-control, accessibility and test tools open the classic Start menu and use taskbar volume gestures. Off: only your own keyboard and mouse do.">
                             <CheckBox IsChecked="{Binding General.AcceptAutomatedInput}"/>
+                        </local:SettingRow>
+                        <local:SettingRow Title="Open Windows notification and tips settings" Description="Tips, suggestions and notifications from Windows are turned on or off in Windows Settings.">
+                            <Button Content="Open" Tag="ms-settings:notifications" Click="OpenWindowsSettings_Click" Margin="0"/>
                         </local:SettingRow>
                         <TextBlock Text="Performance" Style="{StaticResource SectionHeader}"/>
                         <local:SettingRow Title="Trim memory when idle" Description="Give memory back to Windows while the Start menu is closed. The menu may open a little slower the first time afterwards.">
@@ -830,7 +698,7 @@
                         <local:SettingRow Title="Import settings" Description="Load settings from a file exported earlier. You can undo this.">
                             <Button Content="Import..." Click="Import_Click" Margin="0"/>
                         </local:SettingRow>
-                        <local:SettingRow Title="Restore all Windows defaults" Description="Puts back every Windows setting EzShell changed, turns off Manage Windows tweaks and restarts Explorer.">
+                        <local:SettingRow Title="Restore all Windows defaults" Description="Puts back every Windows value EzShell ever changed and restarts Explorer. EzShell's own features stay as they are.">
                             <Button Content="Restore..." Click="RestoreAll_Click" Margin="0"/>
                         </local:SettingRow>
                     </StackPanel>
@@ -840,7 +708,7 @@
                 <ScrollViewer x:Name="PageAbout" VerticalScrollBarVisibility="Auto" Visibility="Collapsed" Focusable="False">
                     <StackPanel Margin="24,20,28,20">
                         <TextBlock Text="About" Style="{StaticResource PageTitle}"/>
-                        <local:SettingRow Title="EzShell" Description="Classic Start menu, taskbar and Explorer tweaks for Windows 11.">
+                        <local:SettingRow Title="EzShell" Description="A classic Start menu and small additions to the taskbar and File Explorer, alongside Windows 11.">
                             <TextBlock x:Name="VersionText" Foreground="{DynamicResource SubtleBrush}" TextWrapping="NoWrap"/>
                         </local:SettingRow>
                         <local:SettingRow Title="Windows" x:Name="RowWindows">

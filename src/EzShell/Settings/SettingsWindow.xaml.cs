@@ -60,9 +60,9 @@ public partial class SettingsWindow : Window
     };
 
     private static readonly string[] PageNames =
-        { "Welcome", "Start menu", "Taskbar", "Explorer", "Windows extras", "Advanced", "About" };
+        { "Welcome", "Start menu", "Taskbar", "Explorer", "Advanced", "About" };
 
-    private const int StartPage = 1, AboutPage = 6;
+    private const int StartPage = 1, AboutPage = 5;
 
     private readonly AppSettings _settings;
     private readonly DispatcherTimer _saveTimer;
@@ -100,7 +100,7 @@ public partial class SettingsWindow : Window
     {
         _settings = settings;
         InitializeComponent();
-        _pages = new FrameworkElement[] { PageWelcome, PageStart, PageTaskbar, PageExplorer, PageExtras, PageAdvanced, PageAbout };
+        _pages = new FrameworkElement[] { PageWelcome, PageStart, PageTaskbar, PageExplorer, PageAdvanced, PageAbout };
 
         CbWinKey.ItemsSource = OpenTargets;
         CbStartBtn.ItemsSource = OpenTargets;
@@ -113,19 +113,6 @@ public partial class SettingsWindow : Window
             new(MenuSize.Compact, "Compact"), new(MenuSize.Normal, "Normal"), new(MenuSize.Large, "Large"),
         };
         CbPower.ItemsSource = PowerChoices;
-        CbAlign.ItemsSource = new Choice[] { new(TaskbarAlignment.Left, "Left"), new(TaskbarAlignment.Center, "Center") };
-        CbSearch.ItemsSource = new Choice[]
-        {
-            new(SearchButtonMode.Hidden, "Hidden"), new(SearchButtonMode.Icon, "Search icon only"),
-            new(SearchButtonMode.Box, "Search box"), new(SearchButtonMode.IconAndLabel, "Icon and label"),
-        };
-        var combine = new Choice[]
-        {
-            new(CombineMode.Always, "Always combine"), new(CombineMode.WhenFull, "Combine when taskbar is full"),
-            new(CombineMode.Never, "Never combine"),
-        };
-        CbCombine.ItemsSource = combine;
-        CbCombineOther.ItemsSource = combine;
         CbAppearance.ItemsSource = new Choice[]
         {
             new(TaskbarAppearance.Default, "Windows default"), new(TaskbarAppearance.Transparent, "Transparent"),
@@ -136,13 +123,12 @@ public partial class SettingsWindow : Window
             new(WheelVolumeMode.Off, "Off"), new(WheelVolumeMode.Taskbar, "Anywhere on the taskbar"),
             new(WheelVolumeMode.TrayArea, "Over the clock and tray icons"),
         };
-        CbStartLayout.ItemsSource = new Choice[]
-        {
-            new(0, "Default"), new(1, "More pins"), new(2, "More recommendations"),
-        };
 
-        // Settings added in newer versions may be null (never captured): fill them with the current Windows state.
-        TweakEngine.CaptureMissing(_settings);
+        // Windows is the source of truth for the Explorer page: show what it uses right now. Done before the
+        // snapshots below, so this is not an edit (no undo step, no save, nothing applied). Skipped while an
+        // earlier window's last change is still being applied (it would read the old value); the next
+        // activation reads it then.
+        if (!s_applying) CaptureWindowsState(_settings);
         _settings.Normalize();
 
         VersionText.Text = "Version " + AppVersion();
@@ -158,7 +144,7 @@ public partial class SettingsWindow : Window
         AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, _) => ScheduleSave()));
         PreviewKeyDown += Window_PreviewKeyDown;
         KeyDown += Window_KeyDown;
-        Activated += (_, _) => EnsureKeyboardFocus();
+        Activated += (_, _) => { EnsureKeyboardFocus(); RecaptureWindowsState(); };
         // handledEventsToo: buttons and toggles mark their mouse-up handled.
         AddHandler(MouseUpEvent, new MouseButtonEventHandler(Window_MouseUp), handledEventsToo: true);
         foreach (var pg in _pages.Append(PageSearch))
@@ -205,8 +191,7 @@ public partial class SettingsWindow : Window
 
     /// <summary>
     /// The live settings were saved (any thread). Usually by this window (then nothing differs from the last
-    /// saved state by the time this runs), but also by the app: the taskbar alignment adopted from Windows
-    /// Settings, pins and folders changed from the Start menu. Show those values without an undo step.
+    /// saved state by the time this runs), but also by the app: pins and folders changed from the Start menu. Show those values without an undo step.
     /// Background priority: after pending input, so never between a click's button-down and button-up.
     /// </summary>
     private void OnLiveSettingsSaved(object? sender, EventArgs e)
@@ -264,6 +249,57 @@ public partial class SettingsWindow : Window
         }
         for (int i = 0; i < _history.Count; i++) _history[i] = Patch(_history[i]);
         _openSnapshot = Patch(_openSnapshot);
+    }
+
+    // ---------- Windows state of the Explorer page ----------
+
+    /// <summary>Reads what Windows uses now for the Explorer page's switches into <paramref name="target"/>.</summary>
+    private static bool CaptureWindowsState(AppSettings target)
+    {
+        try { TweakEngine.CaptureCurrentState(target); return true; }
+        catch (Exception ex) { Log.Warn("Reading the current Windows values failed: " + ex.Message); return false; }
+    }
+
+    /// <summary>
+    /// When the window is activated again (for example after using Folder Options or another tool), show what
+    /// Windows uses now, so a later save never writes back a value that was changed elsewhere meanwhile.
+    /// Not an edit: no undo step and nothing applied. Skipped while an edit of the user's is waiting or being
+    /// applied (it would read the old value and hide that edit).
+    /// </summary>
+    private void RecaptureWindowsState()
+    {
+        try
+        {
+            if (!_ready || _closed || _busy || s_applying || _saveTimer.IsEnabled || _problem != null) return;
+            if (Snap() != _lastSaved) return;
+            var scratch = CloneSettings();
+            if (scratch == null || !CaptureWindowsState(scratch)) return;
+            AdoptWindowsState(scratch.Explorer, save: false);
+        }
+        catch (Exception ex) { Log.Warn("Refreshing the Windows values failed: " + ex.Message); }
+    }
+
+    /// <summary>
+    /// Shows values read back from Windows (after opening, a reset or a restore) without making them an edit:
+    /// they are carried into the undo history and "Revert all" (so undo never writes the old values back), and
+    /// nothing is applied. With an unsaved edit waiting, the next save simply includes them.
+    /// </summary>
+    private void AdoptWindowsState(ExplorerSettings fromWindows, bool save)
+    {
+        bool pending = Snap() != _lastSaved;
+        CopyProps(_settings.Explorer, fromWindows);
+        var now = Snap();
+        if (!pending && now == _lastSaved) return;
+        RefreshControls();
+        if (pending) { ScheduleSave(); return; }
+        CarryOutsideChange(_lastSaved, now);
+        _lastSaved = now;
+        if (save)
+        {
+            try { _settings.Save(); }
+            catch (Exception ex) { Log.Error("Saving settings read back from Windows failed", ex); }
+        }
+        UpdateUndoState();
     }
 
     /// <summary>
@@ -632,8 +668,8 @@ public partial class SettingsWindow : Window
         }
         int n = e.Key switch
         {
-            >= Key.D1 and <= Key.D7 => e.Key - Key.D1,
-            >= Key.NumPad1 and <= Key.NumPad7 => e.Key - Key.NumPad1,
+            >= Key.D1 and <= Key.D6 => e.Key - Key.D1,
+            >= Key.NumPad1 and <= Key.NumPad6 => e.Key - Key.NumPad1,
             _ => -1,
         };
         if (n >= 0)
@@ -650,7 +686,7 @@ public partial class SettingsWindow : Window
     }
 
     /// <summary>
-    /// Keyboard shortcuts (Ctrl+Z, Ctrl+F, Ctrl+1..7, Esc) only reach the window while something in it has
+    /// Keyboard shortcuts (Ctrl+Z, Ctrl+F, Ctrl+1..6, Esc) only reach the window while something in it has
     /// keyboard focus. Nothing does when the window opens, after a button is pressed through UI Automation
     /// (which doesn't focus it), or after the focused element was hidden (page switch) or disabled (Undo with
     /// nothing left, a busy restore). Put focus on the selected page in the navigation list then.
@@ -707,13 +743,13 @@ public partial class SettingsWindow : Window
         }
     }
 
-    // ---------- enabled states, master switches ----------
+    // ---------- enabled states ----------
 
     private void UpdateDependents()
     {
         try
         {
-            var g = _settings.General; var sm = _settings.StartMenu; var tb = _settings.Taskbar;
+            var sm = _settings.StartMenu; var tb = _settings.Taskbar;
             StartBody.IsEnabled = sm.Enabled;
             StartOffNote.Visibility = sm.Enabled ? Visibility.Collapsed : Visibility.Visible;
             RowRecentCount.IsEnabled = sm.ShowRecentPrograms;
@@ -723,9 +759,6 @@ public partial class SettingsWindow : Window
             RowMiddleMute.IsEnabled = tb.WheelVolume != WheelVolumeMode.Off;
             RowTint.IsEnabled = tb.Appearance != TaskbarAppearance.Default;
             UpdateAppearanceStatus();
-            SetCategory(TaskbarBody, TaskbarOffNote, g.ManageTaskbar, "taskbar");
-            SetCategory(ExplorerBody, ExplorerOffNote, g.ManageExplorer, "Explorer");
-            SetCategory(ExtrasBody, ExtrasOffNote, g.ManageExtras, "Windows extras");
         }
         catch (Exception ex) { Log.Error("UpdateDependents failed", ex); }
     }
@@ -749,18 +782,6 @@ public partial class SettingsWindow : Window
         if (_closed) return;
         if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(new Action(OnTaskbarStyleStatusChanged)); return; }
         try { UpdateAppearanceStatus(); } catch (Exception ex) { Log.Error("Updating the taskbar style status failed", ex); }
-    }
-
-    private void SetCategory(UIElement body, TextBlock note, bool categoryOn, string what)
-    {
-        string? text = !_settings.General.ManageTweaks
-            ? $"Manage Windows tweaks is off (Advanced page), so EzShell isn't changing any {what} settings right now."
-            : !categoryOn
-                ? $"EzShell is leaving {what} settings alone, so these switches have no effect until you turn the switch above back on."
-                : null;
-        body.IsEnabled = text == null;
-        note.Text = text ?? "";
-        note.Visibility = text == null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     // ---------- right column ----------
@@ -993,21 +1014,7 @@ public partial class SettingsWindow : Window
     private static Color Blend(Color a, Color b, double t) => Color.FromRgb(
         (byte)(a.R + (b.R - a.R) * t), (byte)(a.G + (b.G - a.G) * t), (byte)(a.B + (b.B - a.B) * t));
 
-    // ---------- Windows extras ----------
-
-    /// <summary>Block all leaves OneDrive alone (it stops OneDrive starting, so files stop syncing); Allow all includes it.</summary>
-    private void SetAllExtras(bool value)
-    {
-        var c = _settings.Cleanup;
-        c.DisableStartSuggestions = c.DisableTips = c.DisableLockScreenTips = c.DisableSettingsSuggestions =
-            c.DisableWelcomeExperience = c.DisableExplorerAds = c.DisableStartAccountNotifications = value;
-        if (!value) c.DisableOneDrivePrompts = false;
-        Rebind();
-        ScheduleSave();
-    }
-
-    private void ExtrasOff_Click(object sender, RoutedEventArgs e) => SetAllExtras(false);
-    private void ExtrasOn_Click(object sender, RoutedEventArgs e) => SetAllExtras(true);
+    // ---------- taskbar tint ----------
 
     private void TintBox_TextChanged(object sender, TextChangedEventArgs e) => UpdateSwatch();
 
@@ -1035,12 +1042,11 @@ public partial class SettingsWindow : Window
     /// <summary>Returns a user-facing problem with the settings, or null when they are safe to save and apply.</summary>
     private static string? Validate(AppSettings s)
     {
-        if (s.General == null || s.StartMenu == null || s.Taskbar == null || s.Explorer == null || s.Cleanup == null)
+        if (s.General == null || s.StartMenu == null || s.Taskbar == null || s.Explorer == null)
             return "A settings section is missing.";
         var sm = s.StartMenu; var tb = s.Taskbar;
         if (!Enum.IsDefined(sm.WinKeyOpens) || !Enum.IsDefined(sm.StartButtonOpens) || !Enum.IsDefined(sm.Theme)
-            || !Enum.IsDefined(sm.PowerButtonAction) || !Enum.IsDefined(sm.Size) || !Enum.IsDefined(tb.Alignment)
-            || !Enum.IsDefined(tb.Search) || !Enum.IsDefined(tb.Combine) || !Enum.IsDefined(tb.CombineOtherMonitors)
+            || !Enum.IsDefined(sm.PowerButtonAction) || !Enum.IsDefined(sm.Size)
             || !Enum.IsDefined(tb.Appearance) || !Enum.IsDefined(tb.WheelVolume))
             return "A setting has an unknown option value.";
         if (sm.RecentProgramsCount < 0 || sm.RecentProgramsCount > 30)
@@ -1049,8 +1055,6 @@ public partial class SettingsWindow : Window
             return "Every folder in the Start menu's right column needs a path.";
         if (sm.PinnedItems == null)
             return "The pinned programs list is missing.";
-        if (s.Explorer.StartLayout is < 0 or > 2)
-            return "The Windows Start layout must be 0, 1 or 2.";
         if (sm.RightColumn == null || sm.RightColumn.Values.Any(v => !Enum.IsDefined(v)))
             return "The Start menu right column has invalid entries.";
         if (!IsValidTint(tb.TintColor))
@@ -1159,24 +1163,10 @@ public partial class SettingsWindow : Window
                 s_applyAgain = false;
                 var copy = CloneOf(s_live);
                 if (copy == null) break;
-                if (!copy.General.ManageTweaks) { OpenOwner()?._applyFailures.Clear(); continue; }
                 OpenOwner()?.SetStatus("Applying...");
+                // Writes only the Explorer page values that differ from what Windows has now.
                 var result = await Track(Task.Run(() => TweakEngine.ApplyAll(copy, restartExplorerIfNeeded: false)));
                 var w = OpenOwner();
-                if (result.Refused.Count > 0 && s_live != null)
-                {
-                    // Windows refused a value: make the switch show what Windows kept (no retry, no undo step).
-                    bool hadPendingEdits = w != null && w.Snap() != w._lastSaved;
-                    if (TweakEngine.AdoptRefused(s_live))
-                    {
-                        if (w != null) w.ShowAdoptedFromWindows(hadPendingEdits);
-                        else
-                        {
-                            try { s_live.Save(); }
-                            catch (Exception ex) { Log.Error("Saving settings read back from Windows failed", ex); }
-                        }
-                    }
-                }
                 if (w != null)
                 {
                     if (result.NeedsRestart) w._pendingRestart = true;
@@ -1189,24 +1179,6 @@ public partial class SettingsWindow : Window
         }
         catch (Exception ex) { Log.Error("Apply failed", ex); }
         finally { s_applying = false; }
-    }
-
-    /// <summary>
-    /// Settings were changed to the values Windows kept after it refused a write. Saved as a correction of the
-    /// last saved state (no undo step); edits still waiting for the save timer are saved and applied as usual.
-    /// </summary>
-    private void ShowAdoptedFromWindows(bool hadPendingEdits)
-    {
-        if (_closed) return;
-        Rebind();
-        if (hadPendingEdits) { ScheduleSave(); return; }
-        try
-        {
-            _settings.Save();
-            _lastSaved = Snap();
-        }
-        catch (Exception ex) { Log.Error("Saving settings read back from Windows failed", ex); }
-        UpdateUndoState();
     }
 
     private static async Task WaitForApplyIdle()
@@ -1262,7 +1234,6 @@ public partial class SettingsWindow : Window
             CopyProps(_settings.StartMenu, old.StartMenu);
             CopyProps(_settings.Taskbar, old.Taskbar);
             CopyProps(_settings.Explorer, old.Explorer);
-            CopyProps(_settings.Cleanup, old.Cleanup);
             _settings.StartMenu.PinnedItems = pins;
             _settings.General.FirstRunCompleted = firstRun;
             return true;
@@ -1407,17 +1378,15 @@ public partial class SettingsWindow : Window
         {
             if (_busy) return;
             string id = (string)((FrameworkElement)sender).Tag;
-            string name = id switch { "win7" => "Windows 7 style", "win10" => "Windows 10 style", _ => "Proper Windows 11" };
+            string name = id == "classic" ? "Classic" : "Plain Windows 11";
             var ok = MessageBox.Show(this,
-                $"Apply the \"{name}\" preset?\n\nThis changes your Start menu, taskbar and Explorer settings. You can undo it with Undo.",
+                $"Apply the \"{name}\" preset?\n\nThis changes only EzShell's own features: the classic Start menu and taskbar volume and style. " +
+                "It doesn't change any Windows settings. You can undo it with Undo.",
                 "EzShell", MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (ok != MessageBoxResult.Yes) return;
 
             Commit();
             ApplyPreset(id);
-            // A preset is about Windows settings: make sure EzShell is allowed to change them.
-            var g = _settings.General;
-            g.ManageTweaks = g.ManageTaskbar = g.ManageExplorer = g.ManageExtras = true;
             Rebind();
             Commit();
             SetStatus($"\"{name}\" applied. Use Undo to go back.");
@@ -1426,51 +1395,24 @@ public partial class SettingsWindow : Window
         catch (Exception ex) { Log.Error("Preset failed", ex); }
     }
 
+    /// <summary>Presets only touch EzShell's own features, never a Windows value or the Explorer page.</summary>
     private void ApplyPreset(string id)
     {
-        var sm = _settings.StartMenu; var tb = _settings.Taskbar; var ex = _settings.Explorer;
-        if (id == "win11")
+        var sm = _settings.StartMenu; var tb = _settings.Taskbar;
+        if (id == "off")
         {
             sm.Enabled = false;
-            tb.Alignment = TaskbarAlignment.Center;
-            tb.ShowTaskView = true; tb.ShowWidgets = true; tb.ShowCopilot = true;
-            tb.Search = SearchButtonMode.Icon;
-            tb.Combine = CombineMode.Always; tb.CombineOtherMonitors = CombineMode.Always;
-            tb.ShowSecondsInClock = false; tb.EndTaskInMenu = false; tb.ShowOnAllDisplays = true;
+            tb.WheelVolume = WheelVolumeMode.Off;
+            tb.MiddleClickMute = false;
             tb.Appearance = TaskbarAppearance.Default;
-            ex.ClassicContextMenu = false; ex.ShowFileExtensions = false; ex.LaunchToThisPC = false;
-            ex.CompactMode = false; ex.FullPathInTitleBar = false;
-            ex.HideHomeInNavPane = false; ex.HideGalleryInNavPane = false; ex.DisableWebSearchInStart = false;
-            ex.ClassicAltTab = false; tb.WheelVolume = WheelVolumeMode.Off; tb.MiddleClickMute = false;
-            // false reverts only what EzShell changed, so a user's own choices survive.
-            var c11 = _settings.Cleanup;
-            c11.DisableStartSuggestions = c11.DisableTips = c11.DisableLockScreenTips = c11.DisableSettingsSuggestions =
-                c11.DisableWelcomeExperience = c11.DisableExplorerAds = c11.DisableStartAccountNotifications = false;
             return;
         }
 
         sm.Enabled = true;
         sm.WinKeyOpens = OpenTarget.ClassicMenu;
         sm.StartButtonOpens = OpenTarget.ClassicMenu;
-        tb.Alignment = TaskbarAlignment.Left;
-        tb.ShowTaskView = false; tb.ShowWidgets = false; tb.ShowCopilot = false;
-        if (id == "win7")
-        {
-            tb.Search = SearchButtonMode.Hidden;
-            tb.Combine = CombineMode.Never; tb.CombineOtherMonitors = CombineMode.Never;
-        }
-        else
-        {
-            tb.Search = SearchButtonMode.Icon;
-            tb.Combine = CombineMode.WhenFull; tb.CombineOtherMonitors = CombineMode.WhenFull;
-        }
         tb.WheelVolume = WheelVolumeMode.TrayArea;
-        if (id == "win7") { ex.ClassicAltTab = true; tb.MiddleClickMute = true; }
-        var cl = _settings.Cleanup;
-        cl.DisableStartSuggestions = cl.DisableTips = cl.DisableLockScreenTips = cl.DisableSettingsSuggestions =
-            cl.DisableWelcomeExperience = cl.DisableExplorerAds = cl.DisableStartAccountNotifications = true;
-        // DisableOneDrivePrompts is deliberately not part of presets: it stops OneDrive starting, so files stop syncing.
-        ex.ClassicContextMenu = true; ex.ShowFileExtensions = true; ex.LaunchToThisPC = true; ex.CompactMode = true;
+        tb.MiddleClickMute = true;
     }
 
     // ---------- reset page ----------
@@ -1494,15 +1436,19 @@ public partial class SettingsWindow : Window
                 SetStatus("Start menu options reset to EzShell's defaults. Use Undo to go back.");
                 return;
             }
-
-            var (category, page) = tag switch
+            if (tag == "taskbar")
             {
-                "taskbar" => (TweakCategory.Taskbar, "Taskbar"),
-                "explorer" => (TweakCategory.Explorer, "Explorer"),
-                _ => (TweakCategory.Extras, "Windows extras"),
-            };
+                // Only EzShell's own taskbar features live here; Windows' taskbar settings are not touched.
+                Commit();
+                CopyProps(_settings.Taskbar, new TaskbarSettings());
+                Rebind();
+                Commit();
+                SetStatus("Taskbar options reset to EzShell's defaults. Use Undo to go back.");
+                return;
+            }
+
             var ok = MessageBox.Show(this,
-                $"Reset the {page} page?\n\nEzShell puts back the Windows values it changed on this page (it backed them up before changing them), " +
+                "Reset the Explorer page?\n\nEzShell puts back the Windows values it changed on this page (it saved them before changing them), " +
                 "then shows what Windows uses now. Explorer may restart, which closes open File Explorer windows.",
                 "EzShell", MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (ok != MessageBoxResult.Yes || _busy) return;
@@ -1510,43 +1456,25 @@ public partial class SettingsWindow : Window
             Commit();
             var scratch = CloneSettings();
             if (scratch == null) return;
+            int restored = 0;
             SetBusy(true);
             try
             {
                 await WaitForApplyIdle();
                 await Track(Task.Run(() =>
                 {
-                    TweakEngine.RestoreCategory(category, restartExplorerIfNeeded: true);
+                    restored = TweakEngine.RestoreTweaks(restartExplorerIfNeeded: true);
                     TweakEngine.CaptureCurrentState(scratch);
                 }));
             }
             finally { SetBusy(false); }
 
-            switch (category)
-            {
-                case TweakCategory.Taskbar:
-                    CopyProps(_settings.Taskbar, scratch.Taskbar);
-                    // Not registry values (EzShell's own features): back to their defaults.
-                    var fresh = new TaskbarSettings();
-                    _settings.Taskbar.Appearance = fresh.Appearance;
-                    _settings.Taskbar.TintColor = fresh.TintColor;
-                    _settings.Taskbar.WheelVolume = fresh.WheelVolume;
-                    _settings.Taskbar.MiddleClickMute = fresh.MiddleClickMute;
-                    break;
-                case TweakCategory.Explorer:
-                    CopyProps(_settings.Explorer, scratch.Explorer);
-                    _settings.General.DarkAppMode = scratch.General.DarkAppMode;
-                    _settings.General.DarkSystemMode = scratch.General.DarkSystemMode;
-                    break;
-                default:
-                    CopyProps(_settings.Cleanup, scratch.Cleanup);
-                    break;
-            }
+            AdoptWindowsState(scratch.Explorer, save: true);
             _pendingRestart = false;
-            Rebind();
-            Commit();
             UpdateInfoBar();
-            SetStatus($"{page} page reset: EzShell's changes there are undone.");
+            SetStatus(restored == 0
+                ? "Nothing to reset: EzShell hasn't changed anything on this page."
+                : "Explorer page reset: EzShell's changes there are undone.");
         }
         catch (Exception ex) { Log.Error("Reset page failed", ex); }
     }
@@ -1599,7 +1527,7 @@ public partial class SettingsWindow : Window
             }
             var imported = JsonSerializer.Deserialize<AppSettings>(text, AppSettings.JsonOptions);
             if (imported == null) throw new InvalidDataException("The file is empty.");
-            if (imported.General == null || imported.StartMenu == null || imported.Taskbar == null || imported.Explorer == null || imported.Cleanup == null)
+            if (imported.General == null || imported.StartMenu == null || imported.Taskbar == null || imported.Explorer == null)
                 throw new InvalidDataException("The file is missing a settings section.");
             imported.Normalize();
             var bad = Validate(imported);
@@ -1610,12 +1538,15 @@ public partial class SettingsWindow : Window
             imported.General.RunAtStartup = _settings.General.RunAtStartup;
             imported.General.ShowTrayIcon = _settings.General.ShowTrayIcon;
             imported.General.FirstRunCompleted = _settings.General.FirstRunCompleted;
+            // Importing is the user's choice, so the file's Explorer page values win and are applied below.
+            // A value the file leaves out (null) keeps what Windows uses now, which the switches already show.
+            foreach (var prop in typeof(ExplorerSettings).GetProperties())
+                if (prop.CanRead && prop.CanWrite && prop.GetIndexParameters().Length == 0 && prop.GetValue(imported.Explorer) == null)
+                    prop.SetValue(imported.Explorer, prop.GetValue(_settings.Explorer));
             CopyProps(_settings.General, imported.General);
             CopyProps(_settings.StartMenu, imported.StartMenu);
             CopyProps(_settings.Taskbar, imported.Taskbar);
             CopyProps(_settings.Explorer, imported.Explorer);
-            CopyProps(_settings.Cleanup, imported.Cleanup);
-            TweakEngine.CaptureMissing(_settings);
             Rebind();
             Commit();
             SetStatus("Settings imported. Use Undo to go back.");
@@ -1632,7 +1563,8 @@ public partial class SettingsWindow : Window
         try
         {
             var ok = MessageBox.Show(this,
-                "This puts every Windows setting EzShell changed back to what it was before, turns off \"Manage Windows tweaks\" and restarts Explorer.\n\nContinue?",
+                "This puts back every Windows value EzShell ever changed and restarts Explorer, which closes open File Explorer windows. " +
+                "EzShell's own features (the classic Start menu, taskbar volume and style) stay as they are.\n\nContinue?",
                 "Restore all Windows defaults", MessageBoxButton.YesNo, MessageBoxImage.Warning);
             if (ok != MessageBoxResult.Yes || _busy) return;
             Commit();
@@ -1649,18 +1581,12 @@ public partial class SettingsWindow : Window
                 }));
             }
             finally { SetBusy(false); }
-            CopyProps(_settings.Taskbar, scratch.Taskbar);
-            CopyProps(_settings.Explorer, scratch.Explorer);
-            CopyProps(_settings.Cleanup, scratch.Cleanup);
-            _settings.General.DarkAppMode = scratch.General.DarkAppMode;
-            _settings.General.DarkSystemMode = scratch.General.DarkSystemMode;
-            _settings.General.ManageTweaks = false;
+            // Show what Windows uses now; not an undo step, so Undo can't write the old values back.
+            AdoptWindowsState(scratch.Explorer, save: true);
             _pendingRestart = false;
             _applyFailures.Clear();
-            Rebind();
-            Commit();
             UpdateInfoBar();
-            SetStatus("Windows defaults restored. EzShell no longer changes Windows settings.");
+            SetStatus("Windows values restored to what they were before EzShell changed them.");
         }
         catch (Exception ex) { Log.Error("Restore failed", ex); }
     }
@@ -1671,6 +1597,22 @@ public partial class SettingsWindow : Window
     {
         try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
         catch (Exception ex) { Log.Error("Opening " + url + " failed", ex); }
+    }
+
+    /// <summary>Opens the Windows Settings page (or program plus arguments) named in the button's Tag.</summary>
+    private void OpenWindowsSettings_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not string target || target.Length == 0) return;
+        try
+        {
+            int space = target.IndexOf(' ');
+            var psi = target.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase) || space < 0
+                ? new ProcessStartInfo(target)
+                : new ProcessStartInfo(target[..space], target[(space + 1)..]);
+            psi.UseShellExecute = true;
+            Process.Start(psi);
+        }
+        catch (Exception ex) { Log.Error("Opening " + target + " failed", ex); }
     }
 
     private void OpenReleases_Click(object sender, RoutedEventArgs e) => OpenUrl(ReleasesUrl);
@@ -1688,31 +1630,18 @@ public partial class SettingsWindow : Window
 
     private string DiagnosticInfo()
     {
-        var s = _settings; var g = s.General; var sm = s.StartMenu; var tb = s.Taskbar; var c = s.Cleanup;
+        var s = _settings; var g = s.General; var sm = s.StartMenu; var tb = s.Taskbar; var ex = s.Explorer;
         static string On(bool v) => v ? "on" : "off";
+        static string Tri(bool? v) => v == null ? "unknown" : v.Value ? "on" : "off";
         string windows;
         try { windows = SystemInfo.Describe(); } catch { windows = Environment.OSVersion.ToString(); }
-        var extras = new (string Name, bool? Blocked)[]
-        {
-            ("Start suggestions", c.DisableStartSuggestions), ("tips", c.DisableTips), ("lock screen tips", c.DisableLockScreenTips),
-            ("Settings suggestions", c.DisableSettingsSuggestions), ("welcome screens", c.DisableWelcomeExperience),
-            ("Explorer ads", c.DisableExplorerAds), ("Start account notifications", c.DisableStartAccountNotifications),
-            ("OneDrive prompts", c.DisableOneDrivePrompts),
-        };
-        var notBlocked = extras.Where(x => x.Blocked != true).Select(x => x.Name).ToList();
-        string extrasLine = notBlocked.Count == 0 ? $"all {extras.Length} blocked"
-            : notBlocked.Count == extras.Length ? "none blocked"
-            : $"{extras.Length - notBlocked.Count} of {extras.Length} blocked; not blocked: {string.Join(", ", notBlocked)}";
         var sb = new StringBuilder();
         sb.AppendLine($"EzShell {AppVersion()}");
         sb.AppendLine($"Windows: {windows}");
         sb.AppendLine($".NET: {Environment.Version}");
         sb.AppendLine($"Classic Start menu: {On(sm.Enabled)} (Windows key opens: {Label(CbWinKey, sm.WinKeyOpens)}, Start button opens: {Label(CbStartBtn, sm.StartButtonOpens)}, theme: {Label(CbTheme, sm.Theme)}, size: {Label(CbSize, sm.Size)}, animations {On(sm.Animations)}, translucency {On(sm.UseTranslucency)})");
-        sb.AppendLine($"Windows tweaks: {On(g.ManageTweaks)} (taskbar {On(g.ManageTaskbar)}, Explorer {On(g.ManageExplorer)}, extras {On(g.ManageExtras)})");
-        sb.AppendLine($"Taskbar alignment: {Label(CbAlign, tb.Alignment)}, combine: {Label(CbCombine, tb.Combine)}");
         sb.AppendLine($"Taskbar style: {Label(CbAppearance, tb.Appearance)}, scroll for volume: {Label(CbWheel, tb.WheelVolume)}, middle-click mute: {On(tb.MiddleClickMute)}");
-        sb.AppendLine($"Classic context menu: {On(s.Explorer.ClassicContextMenu)}, classic Alt+Tab: {On(s.Explorer.ClassicAltTab == true)}");
-        sb.AppendLine($"Windows extras: {extrasLine}");
+        sb.AppendLine($"Explorer page: classic context menu {Tri(ex.ClassicContextMenu)}, hide Home {Tri(ex.HideHomeInNavPane)}, hide Gallery {Tri(ex.HideGalleryInNavPane)}, no web search {Tri(ex.DisableWebSearchInStart)}, classic Alt+Tab {Tri(ex.ClassicAltTab)}");
         sb.AppendLine($"Run at startup: {On(g.RunAtStartup)}, tray icon: {On(g.ShowTrayIcon)}, trim memory: {On(g.TrimMemoryWhenIdle)}");
         sb.AppendLine($"Respond to automated input: {On(g.AcceptAutomatedInput)}");
         return sb.ToString();

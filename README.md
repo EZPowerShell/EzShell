@@ -5,7 +5,7 @@
 [![Latest release](https://img.shields.io/github/v/release/EZPowerShell/EzShell?include_prereleases&label=release)](https://github.com/EZPowerShell/EzShell/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Classic Start menu, taskbar and File Explorer tweaks for Windows 11. Free and open source, in the spirit of tools like StartAllBack, and built without injecting code into Explorer.
+A classic Start menu and a few extras for Windows 11. EzShell adds what Windows 11 doesn't offer and works alongside Windows' own Settings. It doesn't replace or take over settings Windows already has. Free and open source, in the spirit of tools like StartAllBack, and built without injecting code into Explorer.
 
 > EzShell is in early testing. It only changes per-user settings and can undo them, but create a restore point before you try it.
 
@@ -13,7 +13,7 @@ Classic Start menu, taskbar and File Explorer tweaks for Windows 11. Free and op
 
 1. Open the [Releases](https://github.com/EZPowerShell/EzShell/releases) page and download `EzShell-Setup-<version>.exe` from the newest release. The **latest** pre-release is rebuilt on every change and may be less stable.
 2. Run it. No admin rights are needed: it installs per-user to `%LocalAppData%\Programs\EzShell`.
-3. The settings window opens on first launch. Pick a preset on **Welcome** (for example *Windows 7 style*) or set options page by page; changes apply as you make them.
+3. The settings window opens on first launch. Pick a preset on **Welcome** (for example *Classic*) or set options page by page. Presets only set up EzShell's own Start menu and features; they don't change other Windows settings. Changes apply as you make them.
 4. To test it, work through [TESTING.md](TESTING.md).
 
 Windows SmartScreen will warn because the installer is unsigned: choose **More info → Run anyway**. Download EzShell only from this repository; to check a download, see [SECURITY.md](SECURITY.md#checking-a-download).
@@ -23,18 +23,20 @@ Windows SmartScreen will warn because the installer is unsigned: choose **More i
 | Area | What you get |
 |---|---|
 | Start menu | Windows 7-style two-column menu: pinned and recent programs, All Programs tree, instant search, right-column folders and system links (as link, cascading menu or hidden), plus your own folders as links or cascading menus, power button with Sleep, Restart, Sign out, Lock and others. Opens from the Win key and the taskbar Start button. **Shift+Win** or **Shift+click** opens the normal Windows Start. |
-| Taskbar | Left or centre alignment; Task View, Widgets, Copilot and Search buttons; never-combine buttons; auto-hide; seconds in the clock; *End task* in the right-click menu; transparent, acrylic or blur appearance (experimental). |
-| Volume | Scroll the mouse wheel over the taskbar (or just the clock and tray area) to change the volume; middle-click the clock area to mute. |
+| Taskbar | Scroll the mouse wheel over the taskbar (or just the clock and tray area) to change the volume; middle-click the clock area to mute; transparent, acrylic or blur appearance (experimental). |
+| Explorer | Classic (full) right-click menus, hide Home or Gallery in the left pane, no web results in search. |
 | Alt+Tab | Classic icon-grid Alt+Tab. |
-| Windows extras | Block Start suggestions, tips, lock screen tips, Settings suggestions, the welcome/"finish setting up" screens, Explorer ads and account nags. Optional: stop OneDrive starting and prompting at login (files then sync only after you open OneDrive). Turning a switch off only undoes EzShell's own change. |
-| Explorer | Classic (full) right-click menus, file extensions, hidden files, open to This PC, compact view, full path in the title bar, hide Home or Gallery, no web results in search. |
-| Settings | Every feature has its own on/off switch, and each page has a master switch so EzShell can leave that area of Windows alone. Changes apply automatically, with Undo, Revert all, Reset page, search (Ctrl+F) and a live Start menu preview. Open it from the tray icon, the Start menu's **EzShell settings** link or the **EzShell Settings** shortcut. |
-| Lightweight | No timers or polling when idle unless a feature needs them; the Start menu is built on first use and frees its memory after a few idle minutes (**Advanced → Trim memory when idle**). |
-| Safety | EzShell records every original registry value before changing it. **Advanced → Restore all Windows defaults** or uninstalling puts everything back. |
+| Settings | Each feature has its own switch. Changes apply as you make them, with Undo, Revert all, Reset page, search (Ctrl+F) and a live Start menu preview. Links open the matching Windows Settings page for everything Windows already controls. Open it from the tray icon, the Start menu's **EzShell settings** link or the **EzShell Settings** shortcut. |
+| Lightweight | No timers or polling when idle unless a feature needs them. Nothing is written to Windows at startup. The Start menu is built on first use and frees its memory after a few idle minutes (**Advanced → Trim memory when idle**). |
+| Safety | EzShell records the original value before changing it. **Advanced → Restore all Windows defaults** or uninstalling puts everything back. |
+
+## Works alongside Windows
+
+EzShell changes a Windows setting only when you flip that switch in EzShell. It reads the current state from Windows each time the settings window opens, and it never changes anything back on its own. For taskbar alignment, combining buttons, auto-hide, file extensions, tips and suggestions and similar options, use Windows Settings. EzShell's settings pages link to the right Windows page.
 
 ## Not included (needs Explorer injection)
 
-Taskbar on top or the sides, taskbar labels and icon sizes, Windows 7 tray, restyled Explorer command bar and ribbon, and rounded or acrylic classic menus. StartAllBack patches Explorer's own code for these; EzShell deliberately doesn't.
+Taskbar labels and icon sizes, Windows 7 tray, restyled Explorer command bar and ribbon, and rounded or acrylic classic menus. StartAllBack patches Explorer's own code for these; EzShell deliberately doesn't. Recent versions of Windows 11 let you move the taskbar in Windows Settings.
 
 ## Troubleshooting
 
