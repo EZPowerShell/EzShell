@@ -387,6 +387,17 @@ public partial class SettingsWindow : Window
         UpdateInfoBar();
     }
 
+    /// <summary>
+    /// Closes without prompting, discarding unapplied edits. Used when the app is told to quit
+    /// (tray Exit, installer update or uninstall), where a modal prompt would block the shutdown.
+    /// </summary>
+    public void CloseDiscardingChanges()
+    {
+        try { if (!_busy) RestoreSnapshot(); } catch (Exception ex) { Log.Error("Discarding settings edits failed", ex); }
+        _closeApproved = true;
+        Close();
+    }
+
     protected override void OnClosing(CancelEventArgs e)
     {
         base.OnClosing(e);

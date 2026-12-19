@@ -249,6 +249,7 @@ public partial class App : Application
     private void ExitApp()
     {
         Log.Info("Exiting");
+        try { _settingsWindow?.CloseDiscardingChanges(); } catch (Exception ex) { Log.Error("Closing settings failed", ex); }
         _startMenu?.Dispose();
         _taskbarStyler?.Dispose();
         if (_tray != null) { _tray.Visible = false; _tray.Dispose(); }
