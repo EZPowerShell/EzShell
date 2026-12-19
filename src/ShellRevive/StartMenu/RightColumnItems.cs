@@ -74,12 +74,12 @@ internal static class RightColumnItems
             new RightItemDef("Downloads", "Downloads", 0, OpenFolder(downloads), downloads),
             new RightItemDef("Computer", "This PC", 1, () => Launcher.Explorer("shell:MyComputerFolder")),
             new RightItemDef("Network", "Network", 1, () => Launcher.Explorer("shell:NetworkPlacesFolder")),
-            new RightItemDef("ControlPanel", "Control Panel", 2, () => Launcher.Launch("control.exe")),
+            new RightItemDef("ControlPanel", "Control Panel", 2, () => Launcher.Launch(System.IO.Path.Combine(Environment.SystemDirectory, "control.exe"))),
             new RightItemDef("Settings", "Settings", 2, () => Launcher.Launch("ms-settings:")),
             new RightItemDef("DevicesAndPrinters", "Devices and Printers", 2,
                 () => Launcher.Explorer("shell:::{A8A91A66-3A7D-4424-8D24-04E180695C7A}")),
             new RightItemDef("DefaultPrograms", "Default Programs", 2,
-                () => Launcher.Launch("control.exe", "/name Microsoft.DefaultPrograms")),
+                () => Launcher.Launch(System.IO.Path.Combine(Environment.SystemDirectory, "control.exe"), "/name Microsoft.DefaultPrograms")),
             new RightItemDef("Run", "Run...", 3, () => Launcher.Explorer("shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}")),
         };
     }

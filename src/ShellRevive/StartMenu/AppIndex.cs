@@ -445,7 +445,7 @@ internal static class SettingsCatalog
     public static readonly List<AppEntry> Entries = new()
     {
         S("Settings", "ms-settings:", "preferences", "options"),
-        C("Control Panel", "control.exe", null, "settings"),
+        C("Control Panel", System.IO.Path.Combine(Environment.SystemDirectory, "control.exe"), null, "settings"),
         S("Display settings", "ms-settings:display", "screen", "resolution", "monitor", "brightness", "scale"),
         S("Sound settings", "ms-settings:sound", "audio", "volume", "speaker", "microphone"),
         S("Bluetooth & devices", "ms-settings:bluetooth", "bluetooth", "devices", "pair"),
