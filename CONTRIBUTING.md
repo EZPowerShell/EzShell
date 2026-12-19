@@ -46,7 +46,7 @@ These keep EzShell safe to install and easy to remove. A pull request that break
 - **Every feature has an off switch**, and off means EzShell leaves that part of Windows alone.
 - **Don't duplicate Windows.** If Windows Settings already has a switch for it, link to that page instead of adding a setting.
 - **Never write to Windows at startup or in the background;** only when the user changes that switch.
-- **No network access.** No telemetry, update checks or downloads.
+- **No network access** apart from the updater (`Core/Updater.cs`), which only talks to GitHub releases. No telemetry.
 - **Stay lightweight.** No timers or polling while idle unless the feature is on and needs it.
 - **No new dependencies without discussion.** EzShell uses only the .NET runtime. Open an issue before adding a NuGet package.
 - **Only your own work.** Don't submit code copied or decompiled from Windows, StartAllBack, Start11 or any other closed-source product, or assets you don't have the right to share.

@@ -62,7 +62,8 @@ public partial class SettingsWindow : Window
     private static readonly string[] PageNames =
         { "Welcome", "Start menu", "Taskbar", "Explorer", "Advanced", "About" };
 
-    private const int StartPage = 1, AboutPage = 5;
+    private const int StartPage = 1;
+    public const int AboutPage = 5;
 
     private readonly AppSettings _settings;
     private readonly DispatcherTimer _saveTimer;
@@ -118,6 +119,13 @@ public partial class SettingsWindow : Window
             new(TaskbarAppearance.Default, "Windows default"), new(TaskbarAppearance.Transparent, "Transparent"),
             new(TaskbarAppearance.Acrylic, "Acrylic"), new(TaskbarAppearance.Blur, "Blur"), new(TaskbarAppearance.Opaque, "Opaque"),
         };
+        CbChannel.ItemsSource = new Choice[]
+        {
+            new(UpdateChannel.Auto, $"Automatic ({ChannelLabel(Updater.BuildChannel).ToLowerInvariant()})"),
+            new(UpdateChannel.Stable, ChannelLabel(UpdateChannel.Stable)),
+            new(UpdateChannel.Preview, ChannelLabel(UpdateChannel.Preview)),
+            new(UpdateChannel.LatestBuild, ChannelLabel(UpdateChannel.LatestBuild)),
+        };
         CbWheel.ItemsSource = new Choice[]
         {
             new(WheelVolumeMode.Off, "Off"), new(WheelVolumeMode.Taskbar, "Anywhere on the taskbar"),
@@ -132,6 +140,8 @@ public partial class SettingsWindow : Window
         _settings.Normalize();
 
         VersionText.Text = "Version " + AppVersion();
+        Updater.StateChanged += OnUpdaterStateChanged;
+        RefreshUpdateUi();
 
         _saveTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(400) };
         _saveTimer.Tick += (_, _) => Commit();
@@ -166,7 +176,7 @@ public partial class SettingsWindow : Window
         _ready = true;
     }
 
-    private static string AppVersion() => typeof(App).Assembly.GetName().Version?.ToString(3) ?? "0.1.0";
+    private static string AppVersion() => Updater.CurrentVersion;
 
     private string Snap() => JsonSerializer.Serialize(_settings, AppSettings.JsonOptions);
 
@@ -507,7 +517,7 @@ public partial class SettingsWindow : Window
         ShowPage(Nav.SelectedIndex);
     }
 
-    private void GoToPage(int index)
+    public void GoToPage(int index)
     {
         if (index < 0 || index >= _pages.Length) return;
         if (SearchBox.Text.Length > 0) SearchBox.Text = "";
@@ -1047,7 +1057,8 @@ public partial class SettingsWindow : Window
         var sm = s.StartMenu; var tb = s.Taskbar;
         if (!Enum.IsDefined(sm.WinKeyOpens) || !Enum.IsDefined(sm.StartButtonOpens) || !Enum.IsDefined(sm.Theme)
             || !Enum.IsDefined(sm.PowerButtonAction) || !Enum.IsDefined(sm.Size)
-            || !Enum.IsDefined(tb.Appearance) || !Enum.IsDefined(tb.WheelVolume))
+            || !Enum.IsDefined(tb.Appearance) || !Enum.IsDefined(tb.WheelVolume)
+            || !Enum.IsDefined(s.General.UpdateChannel))
             return "A setting has an unknown option value.";
         if (sm.RecentProgramsCount < 0 || sm.RecentProgramsCount > 30)
             return "The number of recent programs must be between 0 and 30.";
@@ -1091,7 +1102,7 @@ public partial class SettingsWindow : Window
             {
                 _problem = "Not saved yet: " + problem;
                 UpdateInfoBar();
-                SetStatus("Waiting for a valid value...");
+                SetStatus("Waiting for a valid value…");
                 return false;
             }
             try { _settings.Save(); }
@@ -1163,7 +1174,7 @@ public partial class SettingsWindow : Window
                 s_applyAgain = false;
                 var copy = CloneOf(s_live);
                 if (copy == null) break;
-                OpenOwner()?.SetStatus("Applying...");
+                OpenOwner()?.SetStatus("Applying…");
                 // Writes only the Explorer page values that differ from what Windows has now.
                 var result = await Track(Task.Run(() => TweakEngine.ApplyAll(copy, restartExplorerIfNeeded: false)));
                 var w = OpenOwner();
@@ -1175,7 +1186,7 @@ public partial class SettingsWindow : Window
                 }
             } while (s_applyAgain); // keeps going after close too, so the last change is never left unapplied
             var owner = OpenOwner();
-            owner?.SetStatus(owner._applyFailures.Count == 0 ? "All changes saved and applied." : "Saved. Some changes couldn't be applied (see above).");
+            owner?.SetStatus(owner._applyFailures.Count == 0 ? "All changes saved and applied." : "Saved, but some changes couldn't be applied (see above).");
         }
         catch (Exception ex) { Log.Error("Apply failed", ex); }
         finally { s_applying = false; }
@@ -1205,7 +1216,7 @@ public partial class SettingsWindow : Window
     {
         _busy = busy;
         if (Content is UIElement root) root.IsEnabled = !busy;
-        if (busy) SetStatus("Working...");
+        if (busy) SetStatus("Working…");
         else EnsureKeyboardFocus();
     }
 
@@ -1213,7 +1224,7 @@ public partial class SettingsWindow : Window
     {
         if (_closed) return;
         var lines = new List<string>();
-        if (_pendingRestart) lines.Add("Some changes show only after Explorer restarts. Open File Explorer windows will close.");
+        if (_pendingRestart) lines.Add("Some changes only take effect after Explorer restarts. Any open File Explorer windows will close.");
         if (_problem != null) lines.Add(_problem);
         lines.AddRange(_applyFailures);
         InfoText.Text = string.Join("\n", lines);
@@ -1367,6 +1378,7 @@ public partial class SettingsWindow : Window
         TaskbarStyler.StatusChanged -= OnTaskbarStyleStatusChanged;
         if (ReferenceEquals(s_owner, this)) s_owner = null; // don't keep the closed window's visual tree alive
         _settings.Saved -= OnLiveSettingsSaved;
+        Updater.StateChanged -= OnUpdaterStateChanged;
         base.OnClosed(e);
     }
 
@@ -1380,8 +1392,8 @@ public partial class SettingsWindow : Window
             string id = (string)((FrameworkElement)sender).Tag;
             string name = id == "classic" ? "Classic" : "Plain Windows 11";
             var ok = MessageBox.Show(this,
-                $"Apply the \"{name}\" preset?\n\nThis changes only EzShell's own features: the classic Start menu and taskbar volume and style. " +
-                "It doesn't change any Windows settings. You can undo it with Undo.",
+                $"Apply the \"{name}\" preset?\n\nThis only changes EzShell's own features (the classic Start menu, taskbar volume and taskbar style), " +
+                "not your Windows settings. You can reverse it with Undo.",
                 "EzShell", MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (ok != MessageBoxResult.Yes) return;
 
@@ -1474,7 +1486,7 @@ public partial class SettingsWindow : Window
             UpdateInfoBar();
             SetStatus(restored == 0
                 ? "Nothing to reset: EzShell hasn't changed anything on this page."
-                : "Explorer page reset: EzShell's changes there are undone.");
+                : "Explorer page reset. EzShell's changes on that page have been undone.");
         }
         catch (Exception ex) { Log.Error("Reset page failed", ex); }
     }
@@ -1586,7 +1598,7 @@ public partial class SettingsWindow : Window
             _pendingRestart = false;
             _applyFailures.Clear();
             UpdateInfoBar();
-            SetStatus("Windows values restored to what they were before EzShell changed them.");
+            SetStatus("Windows settings restored to how they were before EzShell changed them.");
         }
         catch (Exception ex) { Log.Error("Restore failed", ex); }
     }
@@ -1616,6 +1628,80 @@ public partial class SettingsWindow : Window
     }
 
     private void OpenReleases_Click(object sender, RoutedEventArgs e) => OpenUrl(ReleasesUrl);
+
+    // ---------- updates ----------
+
+    private static string ChannelLabel(UpdateChannel c) => c switch
+    {
+        UpdateChannel.Stable => "Releases only",
+        UpdateChannel.Preview => "Releases and previews",
+        UpdateChannel.LatestBuild => "Every new build",
+        _ => c.ToString(),
+    };
+
+    private void OnUpdaterStateChanged() => Dispatcher.BeginInvoke(() => { if (!_closed) RefreshUpdateUi(); });
+
+    private void RefreshUpdateUi()
+    {
+        var status = Updater.Status;
+        var info = Updater.Available;
+        RowUpdate.Description = status switch
+        {
+            UpdateStatus.Idle => Updater.IsInstalled
+                ? "Check now to see if there's a newer version."
+                : "This copy wasn't installed with the installer, so updates open the download page instead.",
+            _ => Updater.Message,
+        };
+        bool busy = status is UpdateStatus.Checking or UpdateStatus.Downloading or UpdateStatus.Installing;
+        BtnUpdate.IsEnabled = !busy;
+        BtnUpdate.Content = status == UpdateStatus.Available && info != null
+            ? (Updater.IsInstalled ? "Install " + info.Version : "Download " + info.Version)
+            : "Check now";
+        if (status == UpdateStatus.Available) BtnUpdate.Style = (Style)FindResource("AccentButton");
+        else BtnUpdate.ClearValue(StyleProperty);
+        TokenStatus.Text = UpdateToken.IsSet ? "Token saved" : "";
+        BtnTokenRemove.IsEnabled = UpdateToken.IsSet;
+    }
+
+    private async void Update_Click(object sender, RoutedEventArgs e)
+    {
+        if (Application.Current is not App app) return;
+        try
+        {
+            if (Updater.Status == UpdateStatus.Available && Updater.Available != null)
+            {
+                Commit();
+                await app.InstallUpdateAsync();
+            }
+            else await app.CheckForUpdatesAsync(notify: false);
+        }
+        catch (Exception ex) { Log.Error("Update failed", ex); }
+    }
+
+    private async void TokenSave_Click(object sender, RoutedEventArgs e)
+    {
+        var token = TokenBox.Password.Trim();
+        if (token.Length == 0) return;
+        try
+        {
+            UpdateToken.Save(token);
+            TokenBox.Clear();
+            RefreshUpdateUi();
+            if (Application.Current is App app) await app.CheckForUpdatesAsync(notify: false);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Saving the update token failed", ex);
+            TokenStatus.Text = "Couldn't save";
+        }
+    }
+
+    private void TokenRemove_Click(object sender, RoutedEventArgs e)
+    {
+        UpdateToken.Save(null);
+        TokenBox.Clear();
+        RefreshUpdateUi();
+    }
     private void OpenRepo_Click(object sender, RoutedEventArgs e) => OpenUrl(RepoUrl);
 
     private void OpenLogs_Click(object sender, RoutedEventArgs e)
@@ -1644,6 +1730,7 @@ public partial class SettingsWindow : Window
         sb.AppendLine($"Explorer page: classic context menu {Tri(ex.ClassicContextMenu)}, hide Home {Tri(ex.HideHomeInNavPane)}, hide Gallery {Tri(ex.HideGalleryInNavPane)}, no web search {Tri(ex.DisableWebSearchInStart)}, classic Alt+Tab {Tri(ex.ClassicAltTab)}");
         sb.AppendLine($"Run at startup: {On(g.RunAtStartup)}, tray icon: {On(g.ShowTrayIcon)}, trim memory: {On(g.TrimMemoryWhenIdle)}");
         sb.AppendLine($"Respond to automated input: {On(g.AcceptAutomatedInput)}");
+        sb.AppendLine($"Updates: automatic checks {On(g.CheckForUpdates)}, channel {Label(CbChannel, g.UpdateChannel)} (this build: {Updater.BuildChannel}), installed {(Updater.IsInstalled ? "yes" : "no (portable)")}");
         return sb.ToString();
     }
 

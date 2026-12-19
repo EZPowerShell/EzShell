@@ -25,7 +25,7 @@ This is what a reviewer or a security product will see. All of it is by design.
 | Behaviour | Detail |
 |---|---|
 | Runs as you | Never asks for admin rights. The installer is per-user (`%LocalAppData%\Programs\EzShell`). |
-| No network access | No telemetry, no update check, no downloads. The only links open the GitHub pages in your browser when you click them. |
+| Network access: updates only | EzShell asks `api.github.com` for its own releases at startup and once a day (**About → Check for updates automatically** turns this off), and downloads an installer only when you choose **Install**. The installer must match the release's `SHA256SUMS.txt` before it runs silently as you. No telemetry. An optional GitHub token for a private repository is stored DPAPI-encrypted in `%AppData%\EzShell\update-token.bin`, is sent only to `api.github.com`, and is never exported. Downloads go to `%LocalAppData%\EzShell\Updates`. |
 | No code injection | EzShell doesn't inject into or patch Explorer or any other process. |
 | Global keyboard and mouse hooks | Low-level hooks (`WH_KEYBOARD_LL`, `WH_MOUSE_LL`) watch for the Win key, clicks on the Start button, and the wheel and middle button over the taskbar. Key presses aren't recorded or logged. |
 | Sends key presses | Replays Win key shortcuts it held back, and sends volume keys. |

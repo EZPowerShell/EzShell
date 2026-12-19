@@ -16,6 +16,10 @@ EzShell has been built and reviewed, but never run on a real PC. Work through th
 - [ ] Start EzShell again from the Start menu shortcut while it's already running: the settings window opens, and there's no second tray icon.
 - [ ] Install a newer build over it: the old copy closes, the new one starts, and your settings are kept.
 - [ ] Upgrading from an older build keeps your Start menu settings and shows no error about the old settings file.
+- [ ] **In-app update** (installed copy, a newer build published): **About → Check now** finds it, and about a minute after EzShell starts a tray notification announces it once. **Install** downloads it, EzShell closes, and the new version starts by itself with your settings kept. **About** then shows the new version.
+- [ ] While the repository is private: without a token, **Check now** says to add one; with a read-only token it works. **Remove** deletes it, and **Export settings** never contains it.
+- [ ] Turning off **Check for updates automatically** stops the startup and daily checks; **Check now** still works.
+- [ ] The portable zip doesn't install updates itself: **Download** opens the release page.
 
 ## 2. Classic Start menu
 - [ ] Press the Win key: the classic menu opens above the Start button. Press it again: it closes.
@@ -46,7 +50,7 @@ EzShell has been built and reviewed, but never run on a real PC. Work through th
 - [ ] Animations can be turned off.
 - [ ] Large and small icons, number of recent programs, submenus on hover and accent colour all work.
 - [ ] **Custom folders:** add one (right-click a folder in All Programs, or **Add folder…** in settings), show it as a menu and as a link, move it, remove it.
-- [ ] Turning off **Enable classic Start menu** gives Windows its own Start back immediately.
+- [ ] Turning off **Use the classic Start menu** gives Windows its own Start back immediately.
 
 ## 4. Taskbar
 - [ ] **Appearance** (experimental): transparent, acrylic, blur and opaque. Does it flicker? Does it survive Explorer restarting?

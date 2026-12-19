@@ -54,7 +54,10 @@ jobs:
           } else {
             $v = "0.1.$($env:RUN_NUMBER)"
           }
+          # The release channel the build belongs to; the in-app updater offers releases from the same channel.
+          $channel = if ($env:REF_TYPE -ne 'tag') { 'latest' } elseif ($v.Contains('-')) { 'preview' } else { 'stable' }
           "version=$v" >> $env:GITHUB_OUTPUT
+          "channel=$channel" >> $env:GITHUB_OUTPUT
           "prerelease=$($v.Contains('-').ToString().ToLower())" >> $env:GITHUB_OUTPUT
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -78,6 +81,7 @@ jobs:
         # The installer copies the whole folder ({app}); the portable zip is the same folder.
         env:
           VERSION: ${{ steps.ver.outputs.version }}
+          CHANNEL: ${{ steps.ver.outputs.channel }}
         shell: pwsh
         run: >
           dotnet publish src/EzShell/EzShell.csproj -c Release -r win-x64
@@ -87,6 +91,7 @@ jobs:
           -p:DebugType=none
           -p:ContinuousIntegrationBuild=true
           "-p:Version=$env:VERSION"
+          "-p:EzShellChannel=$env:CHANNEL"
           -o out/publish
 
       - name: Install Inno Setup if missing

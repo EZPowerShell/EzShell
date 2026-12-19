@@ -45,6 +45,11 @@
     <Using Remove="System.Drawing" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Which release channel this build belongs to (latest, preview or stable); set by the CI build.
+         The updater offers releases from the same channel unless the user picks another. -->
+    <AssemblyMetadata Include="UpdateChannel" Value="$(EzShellChannel)" Condition="'$(EzShellChannel)' != ''" />
+  </ItemGroup>
+  <ItemGroup>
     <Resource Include="Assets\EzShell.ico" />
   </ItemGroup>
 </Project>
