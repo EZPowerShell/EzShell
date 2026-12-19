@@ -25,6 +25,8 @@ internal sealed class InputHooks : IDisposable
     private const long StaleWinMs = 1500;     // no Win event for this long while "pending" => assume we lost the key-up
     private const long UiHungMs = 2000;       // UI did not handle a request in this time => let Windows handle Win
     private const long StaleMouseUpMs = 5000;
+    private const uint WatchdogMs = 5000;     // how often the hook thread checks that its hooks are still alive
+    private const int HookDeadMs = 2000;      // input newer than this that neither hook saw => hooks were removed
 
     private readonly Action<HookRequest, POINT> _post;
     private readonly StartButtonLocator _locator;
@@ -62,6 +64,9 @@ internal sealed class InputHooks : IDisposable
     private bool _swallowLUp;
     private long _swallowLUpSince;
     private int _errorCount;
+    private uint _kbSeen;          // GetTickCount of the last keyboard / mouse hook callback (watchdog)
+    private uint _mouseSeen;
+    private int _reinstallCount;
 
     public InputHooks(Action<HookRequest, POINT> post, StartButtonLocator locator)
     {
@@ -144,6 +149,7 @@ internal sealed class InputHooks : IDisposable
 
     private void HookThread(ManualResetEventSlim ready, Action<bool> setResult)
     {
+        UIntPtr timer = UIntPtr.Zero;
         try
         {
             _threadId = GetCurrentThreadId();
@@ -152,19 +158,25 @@ internal sealed class InputHooks : IDisposable
 
             _kbProc = KeyboardProc;
             _mouseProc = MouseProc;
-            IntPtr hMod = GetModuleHandle(null);
-            _kbHook = SetWindowsHookEx(WH_KEYBOARD_LL, _kbProc, hMod, 0);
-            if (_kbHook == IntPtr.Zero) Log.Warn($"SetWindowsHookEx(WH_KEYBOARD_LL) failed: {Marshal.GetLastWin32Error()}");
-            _mouseHook = SetWindowsHookEx(WH_MOUSE_LL, _mouseProc, hMod, 0);
-            if (_mouseHook == IntPtr.Zero) Log.Warn($"SetWindowsHookEx(WH_MOUSE_LL) failed: {Marshal.GetLastWin32Error()}");
+            SetHooks();
 
             bool ok = _kbHook != IntPtr.Zero || _mouseHook != IntPtr.Zero;
             setResult(ok);
             ready.Set();
             if (!ok) return;
 
+            // Windows silently removes a low-level hook whose callback once exceeded LowLevelHooksTimeout
+            // (e.g. this process was paged out or the machine was busy). Nothing tells us, so a thread
+            // timer compares the system's last-input time with the last time our hooks were called.
+            timer = SetTimer(IntPtr.Zero, UIntPtr.Zero, WatchdogMs, IntPtr.Zero);
+
             while (GetMessage(out MSG msg, IntPtr.Zero, 0, 0) > 0)
             {
+                if (msg.hwnd == IntPtr.Zero && msg.message == WM_TIMER)
+                {
+                    CheckHooksAlive();
+                    continue;
+                }
                 TranslateMessage(ref msg);
                 DispatchMessage(ref msg);
             }
@@ -176,9 +188,52 @@ internal sealed class InputHooks : IDisposable
         }
         finally
         {
+            if (timer != UIntPtr.Zero) KillTimer(IntPtr.Zero, timer);
             ReleaseInjectedWin();
-            if (_kbHook != IntPtr.Zero) { UnhookWindowsHookEx(_kbHook); _kbHook = IntPtr.Zero; }
-            if (_mouseHook != IntPtr.Zero) { UnhookWindowsHookEx(_mouseHook); _mouseHook = IntPtr.Zero; }
+            RemoveHooks();
+        }
+    }
+
+    private void SetHooks()
+    {
+        IntPtr hMod = GetModuleHandle(null);
+        _kbSeen = _mouseSeen = (uint)Environment.TickCount;
+        _kbHook = SetWindowsHookEx(WH_KEYBOARD_LL, _kbProc!, hMod, 0);
+        if (_kbHook == IntPtr.Zero) Log.Warn($"SetWindowsHookEx(WH_KEYBOARD_LL) failed: {Marshal.GetLastWin32Error()}");
+        _mouseHook = SetWindowsHookEx(WH_MOUSE_LL, _mouseProc!, hMod, 0);
+        if (_mouseHook == IntPtr.Zero) Log.Warn($"SetWindowsHookEx(WH_MOUSE_LL) failed: {Marshal.GetLastWin32Error()}");
+    }
+
+    private void RemoveHooks()
+    {
+        if (_kbHook != IntPtr.Zero) { UnhookWindowsHookEx(_kbHook); _kbHook = IntPtr.Zero; }
+        if (_mouseHook != IntPtr.Zero) { UnhookWindowsHookEx(_mouseHook); _mouseHook = IntPtr.Zero; }
+    }
+
+    /// <summary>
+    /// Hook thread, on the watchdog timer: if the user produced input that neither hook saw, the hooks
+    /// were removed by the system. Re-install them (and drop any half-finished Win key state, whose
+    /// key-up we may have missed, so the injected Win down cannot stay stuck).
+    /// </summary>
+    private void CheckHooksAlive()
+    {
+        try
+        {
+            var lii = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf<LASTINPUTINFO>() };
+            if (!GetLastInputInfo(ref lii)) return;
+            if ((int)(lii.dwTime - _kbSeen) <= HookDeadMs || (int)(lii.dwTime - _mouseSeen) <= HookDeadMs) return;
+            // Win is held (auto-repeat keeps _lastWinEventTick fresh): don't pull the rug out mid-press.
+            if (_winPending && Environment.TickCount64 - _lastWinEventTick < StaleWinMs) return;
+
+            if (_reinstallCount++ < 20) Log.Warn("Input hooks stopped receiving input (removed by Windows?); re-installing them");
+            ResetKeyState();
+            _swallowLUp = false;
+            RemoveHooks();
+            SetHooks();
+        }
+        catch (Exception ex)
+        {
+            if (_errorCount++ < 20) Log.Error("Hook watchdog failed", ex);
         }
     }
 
@@ -187,6 +242,7 @@ internal sealed class InputHooks : IDisposable
 
     private unsafe IntPtr KeyboardProc(int nCode, IntPtr wParam, IntPtr lParam)
     {
+        _kbSeen = (uint)Environment.TickCount;
         if (nCode >= 0)
         {
             try
@@ -366,6 +422,7 @@ internal sealed class InputHooks : IDisposable
 
     private unsafe IntPtr MouseProc(int nCode, IntPtr wParam, IntPtr lParam)
     {
+        _mouseSeen = (uint)Environment.TickCount;
         if (nCode >= 0)
         {
             int msg = (int)wParam;
@@ -449,30 +506,40 @@ internal sealed class InputHooks : IDisposable
     {
         try
         {
+            // An elevated ShellRevive can inject into any window. Also never treat our own window (the open
+            // classic menu) as foreign, or Win could not close the menu when we run elevated.
+            if (s_selfElevated.Value) return false;
             IntPtr fg = GetForegroundWindow();
             if (fg == IntPtr.Zero) return false;
             GetWindowThreadProcessId(fg, out uint pid);
-            if (pid == 0) return false;
+            if (pid == 0 || pid == (uint)Environment.ProcessId) return false;
             if (pid == _elevatedPid && now - _elevatedTick < 2000) return _elevatedResult;
 
             bool elevated = true; // can't open it => assume higher integrity
             IntPtr h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
             if (h != IntPtr.Zero)
             {
-                try
-                {
-                    if (OpenProcessToken(h, TOKEN_QUERY, out IntPtr tok))
-                    {
-                        try { elevated = GetTokenInformation(tok, TokenElevation, out int e, 4, out _) && e != 0; }
-                        finally { CloseHandle(tok); }
-                    }
-                }
+                try { elevated = IsTokenElevated(h); }
                 finally { CloseHandle(h); }
             }
             _elevatedPid = pid; _elevatedTick = now; _elevatedResult = elevated;
             return elevated;
         }
         catch { return false; }
+    }
+
+    private static readonly Lazy<bool> s_selfElevated = new(() =>
+    {
+        try { return IsTokenElevated(GetCurrentProcess()); }
+        catch { return false; }
+    });
+
+    /// <summary>True if the process token is elevated; true as well when the token cannot be queried.</summary>
+    private static bool IsTokenElevated(IntPtr process)
+    {
+        if (!OpenProcessToken(process, TOKEN_QUERY, out IntPtr tok)) return true;
+        try { return GetTokenInformation(tok, TokenElevation, out int e, 4, out _) && e != 0; }
+        finally { CloseHandle(tok); }
     }
 
     private bool UiLooksHung(long now)
@@ -505,7 +572,7 @@ internal sealed class InputHooks : IDisposable
         catch (Exception ex) { Log.Error("SendWindowsStartPress failed", ex); }
     }
 
-    /// <summary>Taps Alt (marked) around an action; used to unlock SetForegroundWindow.</summary>
+    /// <summary>Holds Alt (marked) around an action; used to unlock SetForegroundWindow.</summary>
     public static void WithAltTap(Action action)
     {
         try
@@ -515,7 +582,20 @@ internal sealed class InputHooks : IDisposable
         }
         finally
         {
-            try { SendInput(1, new[] { MakeKey(VK_MENU, 0x38, KEYEVENTF_KEYUP) }, Marshal.SizeOf<INPUT>()); } catch { }
+            // A lone Alt press+release activates the menu bar / ribbon key tips of whichever window has focus
+            // (the previous app when SetForegroundWindow still failed). An unassigned key in between turns it
+            // into a harmless "Alt+key" chord that no app reacts to.
+            try
+            {
+                var tail = new[]
+                {
+                    MakeKey(VK_UNASSIGNED, 0, 0),
+                    MakeKey(VK_UNASSIGNED, 0, KEYEVENTF_KEYUP),
+                    MakeKey(VK_MENU, 0x38, KEYEVENTF_KEYUP),
+                };
+                SendInput((uint)tail.Length, tail, Marshal.SizeOf<INPUT>());
+            }
+            catch { }
         }
     }
 }

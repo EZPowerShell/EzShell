@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using ShellRevive.Core;
 using static ShellRevive.StartMenu.Native;
@@ -104,7 +105,9 @@ internal static class PowerActions
 
     private static void RunShutdownExe(string args)
     {
-        using var _ = Process.Start(new ProcessStartInfo("shutdown.exe", args) { UseShellExecute = false, CreateNoWindow = true });
+        // Full path: CreateProcess would otherwise look in the app and current directories first.
+        string exe = Path.Combine(Environment.SystemDirectory, "shutdown.exe");
+        using var _ = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true });
     }
 
     private static void EnableShutdownPrivilege()

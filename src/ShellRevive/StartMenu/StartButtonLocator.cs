@@ -5,8 +5,12 @@ using static ShellRevive.StartMenu.Native;
 
 namespace ShellRevive.StartMenu;
 
-/// <summary>A taskbar window and the Start button rectangle on it (physical pixels).</summary>
-internal readonly record struct TaskbarInfo(IntPtr Hwnd, RECT StartRect, bool IsPrimary);
+/// <summary>
+/// A taskbar window and the Start button rectangle on it (physical pixels). <see cref="BarRect"/> is the
+/// taskbar's window rectangle when <see cref="StartRect"/> was measured, so the button can be followed when
+/// the taskbar moves (auto-hide slides it in and out between refreshes).
+/// </summary>
+internal readonly record struct TaskbarInfo(IntPtr Hwnd, RECT StartRect, bool IsPrimary, RECT BarRect);
 
 /// <summary>
 /// Finds the Start button on every taskbar via UI Automation and keeps the rectangles fresh on a
@@ -47,8 +51,11 @@ internal sealed class StartButtonLocator : IDisposable
         for (int i = 0; i < bars.Length; i++)
         {
             var b = bars[i];
-            if (!b.StartRect.Contains(pt)) continue;
             if (!IsWindowVisible(b.Hwnd) || !GetWindowRect(b.Hwnd, out var tr) || !tr.Contains(pt)) continue;
+            // Translate by how far the taskbar moved since the last refresh (auto-hide reveal).
+            int dx = tr.Left - b.BarRect.Left, dy = tr.Top - b.BarRect.Top;
+            var s = b.StartRect;
+            if (!new RECT(s.Left + dx, s.Top + dy, s.Right + dx, s.Bottom + dy).Contains(pt)) continue;
             if (IsFullScreenForegroundOn(pt, b.Hwnd)) continue;
             return true;
         }
@@ -79,6 +86,8 @@ internal sealed class StartButtonLocator : IDisposable
         if (!TryGetMonitorInfo(mon, out var mi)) return false;
         var m = mi.rcMonitor;
         if (r.Left > m.Left || r.Top > m.Top || r.Right < m.Right || r.Bottom < m.Bottom) return false;
+        // A maximized window covers the whole monitor when the taskbar auto-hides; it is not full screen.
+        if (IsZoomed(fg)) return false;
         // The desktop (Progman/WorkerW) covers the monitor too but is behind the taskbar.
         string cls = GetClassName(fg);
         return cls != "Progman" && cls != "WorkerW" && cls != "Shell_TrayWnd" && cls != "Shell_SecondaryTrayWnd";
@@ -91,21 +100,28 @@ internal sealed class StartButtonLocator : IDisposable
         {
             var list = new List<TaskbarInfo>();
             var seen = new HashSet<IntPtr>();
+            var previous = _taskbars;
+
+            void Add(IntPtr hwnd, bool primary)
+            {
+                seen.Add(hwnd);
+                if (TryLocate(hwnd, primary, out var r, out var bar)) { list.Add(new TaskbarInfo(hwnd, r, primary, bar)); return; }
+                // UIA can fail transiently (or report an empty rect while the taskbar is auto-hidden):
+                // keep the last good result for a taskbar that still exists instead of dropping it.
+                if (IsWindow(hwnd) && IsWindowVisible(hwnd))
+                    foreach (var p in previous)
+                        if (p.Hwnd == hwnd) { list.Add(p); break; }
+            }
 
             IntPtr tray = FindWindow("Shell_TrayWnd", null);
-            if (tray != IntPtr.Zero)
-            {
-                seen.Add(tray);
-                if (TryLocate(tray, true, out var r)) list.Add(new TaskbarInfo(tray, r, true));
-            }
+            if (tray != IntPtr.Zero) Add(tray, true);
 
             IntPtr sec = IntPtr.Zero;
             for (int guard = 0; guard < 16; guard++)
             {
                 sec = FindWindowEx(IntPtr.Zero, sec, "Shell_SecondaryTrayWnd", null);
                 if (sec == IntPtr.Zero) break;
-                seen.Add(sec);
-                if (TryLocate(sec, false, out var r)) list.Add(new TaskbarInfo(sec, r, false));
+                Add(sec, false);
             }
 
             foreach (var stale in _cache.Keys.Where(k => !seen.Contains(k)).ToList())
@@ -123,12 +139,18 @@ internal sealed class StartButtonLocator : IDisposable
         }
     }
 
-    private bool TryLocate(IntPtr taskbar, bool primary, out RECT rect)
+    private bool TryLocate(IntPtr taskbar, bool primary, out RECT rect, out RECT tr)
     {
         rect = default;
-        if (!IsWindowVisible(taskbar) || !GetWindowRect(taskbar, out var tr) || tr.IsEmpty) return false;
+        tr = default;
+        if (!IsWindowVisible(taskbar) || !GetWindowRect(taskbar, out tr) || tr.IsEmpty) return false;
 
-        if (TryUia(taskbar, out rect)) return true;
+        if (TryUia(taskbar, out rect))
+        {
+            // Re-read so BarRect and StartRect describe the same moment (the taskbar may be sliding).
+            if (GetWindowRect(taskbar, out var now) && !now.IsEmpty) tr = now;
+            return true;
+        }
 
         // Fallback: the leftmost part of a left-aligned horizontal taskbar.
         if (ReadTaskbarAlignment() == 0 && tr.Width > tr.Height)
