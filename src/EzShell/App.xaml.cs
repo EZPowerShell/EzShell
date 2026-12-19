@@ -30,6 +30,10 @@ public partial class App : Application
     private TaskbarStyler? _taskbarStyler;
     private WinForms.NotifyIcon? _tray;
     private SettingsWindow? _settingsWindow;
+    private MemoryTrimmer? _trimmer;
+    private RegisteredWaitHandle? _showWait, _exitWait;
+    private volatile bool _settingsOpen;
+    private bool _lastRunAtStartup;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -111,7 +115,9 @@ public partial class App : Application
             _settings.Save();
         }
 
-        StartupRegistration.Set(_settings.General.RunAtStartup);
+        _lastRunAtStartup = _settings.General.RunAtStartup;
+        StartupRegistration.Set(_lastRunAtStartup);
+        _trimmer = new MemoryTrimmer(() => _settings.General.TrimMemoryWhenIdle, () => _settingsOpen);
         _settings.Saved += (_, _) => OnSettingsSaved();
 
         if (_settings.General.ManageTweaks && !firstRun)
@@ -136,14 +142,19 @@ public partial class App : Application
 
         CreateTray();
         ListenForSignals();
+        _trimmer.NotifyActivity(); // startup is the allocation peak: trim once it has settled
 
         return firstRun || args.Contains("--settings");
     }
 
     private void OnSettingsSaved()
     {
-        StartupRegistration.Set(_settings.General.RunAtStartup);
-        if (_tray != null) _tray.Visible = _settings.General.ShowTrayIcon;
+        // Saved can come from any thread; only touch the registry / tray when the value really changed.
+        bool run = _settings.General.RunAtStartup;
+        if (run != _lastRunAtStartup) { _lastRunAtStartup = run; StartupRegistration.Set(run); }
+        bool tray = _settings.General.ShowTrayIcon;
+        if (_tray != null && _tray.Visible != tray) _tray.Visible = tray;
+        _trimmer?.NotifyActivity();
     }
 
     private void CreateTray()
@@ -186,17 +197,11 @@ public partial class App : Application
     {
         _showSettingsEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowSettingsEventName);
         _exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ExitEventName);
-        var thread = new Thread(() =>
-        {
-            var handles = new WaitHandle[] { _showSettingsEvent, _exitEvent };
-            while (true)
-            {
-                int i = WaitHandle.WaitAny(handles);
-                if (i == 0) Dispatcher.BeginInvoke(ShowSettings);
-                else { Dispatcher.BeginInvoke(ExitApp); return; }
-            }
-        }) { IsBackground = true, Name = "EzShell signals" };
-        thread.Start();
+        // Thread-pool waits instead of a dedicated blocked thread (no extra thread stack, zero CPU while idle).
+        _showWait = ThreadPool.RegisterWaitForSingleObject(_showSettingsEvent,
+            (_, _) => Dispatcher.BeginInvoke(ShowSettings), null, Timeout.Infinite, executeOnlyOnce: false);
+        _exitWait = ThreadPool.RegisterWaitForSingleObject(_exitEvent,
+            (_, _) => Dispatcher.BeginInvoke(ExitApp), null, Timeout.Infinite, executeOnlyOnce: true);
     }
 
     private static void SignalIfExists(string name)
@@ -232,8 +237,9 @@ public partial class App : Application
             if (_settingsWindow == null)
             {
                 var w = new SettingsWindow(_settings);
-                w.Closed += (_, _) => _settingsWindow = null;
+                w.Closed += (_, _) => { _settingsWindow = null; _settingsOpen = false; _trimmer?.NotifyActivity(); };
                 _settingsWindow = w;
+                _settingsOpen = true;
                 w.Show();
             }
             if (_settingsWindow.WindowState == WindowState.Minimized)
@@ -244,6 +250,7 @@ public partial class App : Application
         {
             Log.Error("Could not open the settings window", ex);
             _settingsWindow = null;
+            _settingsOpen = false;
             MessageBox.Show($"The settings window could not open:\n\n{ex.Message}", "EzShell",
                 MessageBoxButton.OK, MessageBoxImage.Error);
         }
@@ -256,6 +263,8 @@ public partial class App : Application
         // is a background thread that Shutdown() would kill mid-way (half-written registry, no shell).
         try { _settingsWindow?.WaitForWork(TimeSpan.FromSeconds(15)); } catch { }
         try { _settingsWindow?.CloseDiscardingChanges(); } catch (Exception ex) { Log.Error("Closing settings failed", ex); }
+        _showWait?.Unregister(null);
+        _trimmer?.Dispose();
         _startMenu?.Dispose();
         _taskbarStyler?.Dispose();
         if (_tray != null) { _tray.Visible = false; _tray.Dispose(); }

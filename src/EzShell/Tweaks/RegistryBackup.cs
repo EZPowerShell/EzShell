@@ -261,6 +261,28 @@ internal static class RegistryBackup
         }
     }
 
+    /// <summary>
+    /// Restores and forgets every entry matching the predicate (newest first); entries that fail to restore are kept.
+    /// Returns the number restored.
+    /// </summary>
+    public static int RevertMatching(Func<BackupEntry, bool> match)
+    {
+        lock (Gate)
+        {
+            var hits = Load().Entries.Where(match).ToList();
+            if (hits.Count == 0) return 0;
+            hits.Reverse();
+            int done = 0;
+            foreach (var e in hits)
+            {
+                try { RestoreEntry(e); Load().Entries.Remove(e); done++; }
+                catch (Exception ex) { Log.Error($"Restore of {e.Key}\\{e.Name} failed", ex); }
+            }
+            try { Save(); } catch (Exception ex) { Log.Error("Could not update backup.json", ex); }
+            return done;
+        }
+    }
+
     /// <summary>Drops an entry whose write never happened.</summary>
     public static void Remove(BackupEntry e)
     {

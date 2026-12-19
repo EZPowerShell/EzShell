@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO;
 
 namespace EzShell.Core;
@@ -5,13 +6,20 @@ namespace EzShell.Core;
 /// <summary>Tiny file logger: %AppData%\EzShell\ezshell.log (rotated at 1 MB).</summary>
 public static class Log
 {
+    private const long MaxBytes = 1_000_000;
     private static readonly object Gate = new();
-    private static string FilePath => Path.Combine(AppSettings.DataDir, "ezshell.log");
+    private static readonly string FilePath = Path.Combine(AppSettings.DataDir, "ezshell.log");
+    private static long _size = -1;      // tracked in memory: no FileInfo / stat per line
+    private static bool _dirReady;
 
     public static void Info(string message) => Write("INFO", message);
     public static void Warn(string message) => Write("WARN", message);
     public static void Error(string message, Exception? ex = null) =>
         Write("ERROR", ex is null ? message : $"{message}: {ex}");
+
+    /// <summary>Compiled out of Release builds entirely (arguments are not even evaluated).</summary>
+    [Conditional("DEBUG")]
+    public static void Debug(string message) => Write("DEBUG", message);
 
     private static void Write(string level, string message)
     {
@@ -19,16 +27,23 @@ public static class Log
         {
             lock (Gate)
             {
-                Directory.CreateDirectory(AppSettings.DataDir);
-                var fi = new FileInfo(FilePath);
-                if (fi.Exists && fi.Length > 1_000_000)
+                if (!_dirReady) { Directory.CreateDirectory(AppSettings.DataDir); _dirReady = true; }
+                if (_size < 0) _size = File.Exists(FilePath) ? new FileInfo(FilePath).Length : 0;
+                if (_size > MaxBytes)
+                {
                     File.Move(FilePath, FilePath + ".old", overwrite: true);
-                File.AppendAllText(FilePath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} [{level}] {message}{Environment.NewLine}");
+                    _size = 0;
+                }
+                var line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} [{level}] {message}{Environment.NewLine}";
+                File.AppendAllText(FilePath, line);
+                _size += line.Length + 8; // close enough (UTF-8 may be a bit larger for non-ASCII)
             }
         }
         catch
         {
             // Logging must never crash the app.
+            _size = -1;
+            _dirReady = false;
         }
     }
 }
