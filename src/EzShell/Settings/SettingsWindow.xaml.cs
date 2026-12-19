@@ -1394,6 +1394,7 @@ public partial class SettingsWindow : Window
         _saveTimer.Stop();
         SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
         TaskbarStyler.StatusChanged -= OnTaskbarStyleStatusChanged;
+        if (ReferenceEquals(s_owner, this)) s_owner = null; // don't keep the closed window's visual tree alive
         _settings.Saved -= OnLiveSettingsSaved;
         base.OnClosed(e);
     }
