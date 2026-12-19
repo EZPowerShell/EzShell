@@ -12,6 +12,18 @@ public enum TaskbarAlignment { Left, Center }
 public enum SearchButtonMode { Hidden, Icon, Box, IconAndLabel }
 public enum CombineMode { Always, WhenFull, Never }
 public enum TaskbarAppearance { Default, Transparent, Acrylic, Blur, Opaque }
+/// <summary>Where the mouse wheel changes the volume: nowhere, anywhere over the taskbar, or only over the tray/clock area.</summary>
+public enum WheelVolumeMode { Off, Taskbar, TrayArea }
+
+/// <summary>A user-chosen folder shown in the Start menu's right column ("Quick Launch"-style).</summary>
+public sealed class CustomFolder
+{
+    public string Path { get; set; } = "";
+    /// <summary>Display name; null/empty = the folder's own display name.</summary>
+    public string? Name { get; set; }
+    /// <summary>Link opens the folder; Menu shows its contents as a cascading menu; Hidden keeps it configured but not shown.</summary>
+    public RightItemMode Mode { get; set; } = RightItemMode.Menu;
+}
 
 /// <summary>
 /// Settings for the classic Start menu. Owned by the StartMenu feature.
@@ -37,6 +49,8 @@ public sealed class StartMenuSettings
     public bool UseTranslucency { get; set; } = true;
     /// <summary>Pinned items: full paths to .lnk/.exe files or "shell:AppsFolder\AUMID" strings.</summary>
     public List<string> PinnedItems { get; set; } = new();
+    /// <summary>Extra folders shown in the right column, below the built-in items.</summary>
+    public List<CustomFolder> CustomFolders { get; set; } = new();
     /// <summary>Right column items by id (Documents, Pictures, Music, Videos, Downloads, Computer, Network,
     /// ControlPanel, Settings, DevicesAndPrinters, DefaultPrograms, Run, UserFolder).</summary>
     public Dictionary<string, RightItemMode> RightColumn { get; set; } = new()
@@ -80,6 +94,11 @@ public sealed class TaskbarSettings
     public bool? ShowDesktopCorner { get; set; }
     /// <summary>Unread badges on taskbar buttons (TaskbarBadges).</summary>
     public bool? ShowBadges { get; set; }
+
+    /// <summary>Mouse wheel over the taskbar changes the volume (shows Windows' own volume flyout).</summary>
+    public WheelVolumeMode WheelVolume { get; set; } = WheelVolumeMode.Off;
+    /// <summary>Middle-click on the taskbar's tray/clock area toggles mute. Only when WheelVolume is not Off.</summary>
+    public bool MiddleClickMute { get; set; } = false;
 }
 
 /// <summary>Settings for File Explorer and context menu tweaks. Owned by the Tweaks feature.</summary>
@@ -105,6 +124,28 @@ public sealed class ExplorerSettings
     public bool? StartTrackApps { get; set; }
     /// <summary>Windows Start layout: 0 default, 1 more pins, 2 more recommendations (Start_Layout).</summary>
     public int? StartLayout { get; set; }
+
+    /// <summary>Classic (Windows XP/7-style icon grid) Alt+Tab. Null = leave Windows alone.</summary>
+    public bool? ClassicAltTab { get; set; }
+}
+
+/// <summary>Windows 11 "extras": ads, suggestions and tips. Null = leave Windows alone.</summary>
+public sealed class CleanupSettings
+{
+    /// <summary>Suggested apps and promotions in Start, and "recommended" tips in Start's Recommended section.</summary>
+    public bool? DisableStartSuggestions { get; set; }
+    /// <summary>"Get tips and suggestions when using Windows" notifications.</summary>
+    public bool? DisableTips { get; set; }
+    /// <summary>Lock screen "fun facts, tips, tricks" overlay.</summary>
+    public bool? DisableLockScreenTips { get; set; }
+    /// <summary>Suggested content in the Settings app.</summary>
+    public bool? DisableSettingsSuggestions { get; set; }
+    /// <summary>"Windows welcome experience" and "finish setting up your device" nags after updates.</summary>
+    public bool? DisableWelcomeExperience { get; set; }
+    /// <summary>Sync provider (OneDrive/Microsoft 365) notifications inside File Explorer.</summary>
+    public bool? DisableExplorerAds { get; set; }
+    /// <summary>Account-related notifications in Start ("back up your PC", Microsoft account prompts).</summary>
+    public bool? DisableStartAccountNotifications { get; set; }
 }
 
 public sealed class GeneralSettings
@@ -127,6 +168,7 @@ public sealed class AppSettings
     public StartMenuSettings StartMenu { get; set; } = new();
     public TaskbarSettings Taskbar { get; set; } = new();
     public ExplorerSettings Explorer { get; set; } = new();
+    public CleanupSettings Cleanup { get; set; } = new();
 
     [JsonIgnore]
     public static string DataDir { get; } = Path.Combine(
@@ -177,6 +219,12 @@ public sealed class AppSettings
         StartMenu ??= new();
         Taskbar ??= new();
         Explorer ??= new();
+        Cleanup ??= new();
+        StartMenu.CustomFolders = (StartMenu.CustomFolders ?? new())
+            .Where(f => f != null && !string.IsNullOrWhiteSpace(f.Path) && Enum.IsDefined(f.Mode))
+            .GroupBy(f => f.Path.Trim().TrimEnd('\\'), StringComparer.OrdinalIgnoreCase).Select(g => g.First())
+            .ToList();
+        if (!Enum.IsDefined(Taskbar.WheelVolume)) Taskbar.WheelVolume = WheelVolumeMode.Off;
 
         StartMenu.PinnedItems = (StartMenu.PinnedItems ?? new())
             .Where(p => !string.IsNullOrWhiteSpace(p))
