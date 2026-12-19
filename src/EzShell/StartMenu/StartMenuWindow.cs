@@ -60,6 +60,16 @@ internal sealed class StartMenuWindow : Window
 
     private MenuTheme _theme;
     private MenuMetrics M => _theme.Metrics;
+
+    /// <summary>
+    /// Menu size (DIPs) after fitting the right column (see <see cref="FitToRightColumn"/>); 0 = not fitted yet,
+    /// use the Size setting's metrics. The right column may widen up to <see cref="MaxRightWidthFactor"/> times
+    /// its normal width and the menu may grow taller than the metrics height (Position clamps it to the work area).
+    /// </summary>
+    private double _fitWidth, _fitHeight;
+    private const double MaxRightWidthFactor = 1.5;
+    private double MenuW => _fitWidth > 0 ? _fitWidth : M.MenuWidth;
+    private double MenuH => _fitHeight > 0 ? _fitHeight : M.MenuHeight;
     private MenuFactory _menus = null!;
     private IntPtr _hwnd;
     private bool _backdropFailed;
@@ -534,8 +544,9 @@ internal sealed class StartMenuWindow : Window
             var work = mi.rcWork;
             var full = mi.rcMonitor;
             double scale = GetMonitorScale(mon);
-            int w = (int)Math.Round(M.MenuWidth * scale);
-            int h = Math.Min((int)Math.Round(M.MenuHeight * scale), work.Height);
+            // Width/height fitted to the right column; never taller than the work area (the columns scroll then).
+            int w = Math.Min((int)Math.Round(MenuW * scale), work.Width);
+            int h = Math.Min((int)Math.Round(MenuH * scale), work.Height);
 
             // The locator falls back to the primary taskbar when the clicked monitor has none: its
             // Start button and edge say nothing about this monitor, so do not place relative to it.
@@ -727,6 +738,7 @@ internal sealed class StartMenuWindow : Window
         var right = BuildRightColumn();
         Grid.SetColumn(right, 1);
         layout.Children.Add(right);
+        _rightColumn = right;
 
         _slide = new TranslateTransform();
         _root = new Border
@@ -737,6 +749,7 @@ internal sealed class StartMenuWindow : Window
             RenderTransform = _slide,
         };
         Content = _root;
+        FitToRightColumn();
         // Without the acrylic backdrop a transparent window background renders black, which showed
         // through while the open animation fades the content in.
         Background = _theme.Translucent ? Brushes.Transparent : _theme.RightBackground;
@@ -745,6 +758,44 @@ internal sealed class StartMenuWindow : Window
         RebuildMainView();
         ShowView(View.Main);
         ApplyDwmIfReady();
+    }
+
+    private UIElement? _rightColumn;
+
+    /// <summary>
+    /// Sizes the menu so the right column shows all its items: the column widens (up to
+    /// <see cref="MaxRightWidthFactor"/>x) for long names, which wrap to two lines beyond that, and the menu grows
+    /// taller than the Size setting's height when the items need it. Position() keeps it inside the work area;
+    /// only then does the column scroll. Must run after the column is in the window (inherited font settings).
+    /// </summary>
+    private void FitToRightColumn()
+    {
+        double oldW = _fitWidth, oldH = _fitHeight;
+        _fitWidth = _fitHeight = 0;
+        if (_rightColumn is not { } right) return;
+        try
+        {
+            double baseRight = M.MenuWidth - M.LeftWidth;
+            double maxRight = Math.Round(baseRight * MaxRightWidthFactor);
+            // Natural width: every label on one line.
+            right.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            double rightW = Math.Clamp(Math.Ceiling(right.DesiredSize.Width), baseRight, maxRight);
+            // Height at that width (labels still too long now wrap to two lines).
+            right.Measure(new Size(rightW, double.PositiveInfinity));
+            double needH = Math.Ceiling(right.DesiredSize.Height);
+            _fitWidth = M.LeftWidth + rightW;
+            _fitHeight = Math.Max(M.MenuHeight, needH);
+            right.InvalidateMeasure();
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Fitting the Start menu to the right column failed: {ex.Message}");
+            _fitWidth = _fitHeight = 0;
+        }
+        Width = MenuW;
+        Height = MenuH;
+        // Rebuilt while open (e.g. a folder was added from the menu): move/resize now, not on the next open.
+        if (IsVisible && (oldW != _fitWidth || oldH != _fitHeight)) Position();
     }
 
     private void ApplyDwmIfReady()
@@ -1208,7 +1259,8 @@ internal sealed class StartMenuWindow : Window
     private UIElement BuildUserHeader()
     {
         double picSize = M.AccountPicture;
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(14, M.V(16), 10, M.V(10)) };
+        // DockPanel: the name gets the column's remaining width (and is trimmed only past it).
+        var panel = new DockPanel { LastChildFill = true, Margin = new Thickness(14, M.V(16), 10, M.V(10)) };
         var pic = new Border
         {
             Width = picSize,
@@ -1238,6 +1290,7 @@ internal sealed class StartMenuWindow : Window
             Log.Warn($"Account picture failed to load: {ex.Message}");
         }
         pic.MouseLeftButtonUp += (_, _) => { Launcher.Launch("ms-settings:yourinfo"); HideMenu(); };
+        DockPanel.SetDock(pic, Dock.Left);
         panel.Children.Add(pic);
         panel.Children.Add(new TextBlock
         {
@@ -1247,7 +1300,6 @@ internal sealed class StartMenuWindow : Window
             Foreground = _theme.Foreground,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxWidth = M.MenuWidth - M.LeftWidth - picSize - 36,
             Margin = new Thickness(10, 0, 0, 0),
         });
         return panel;
@@ -1265,6 +1317,7 @@ internal sealed class StartMenuWindow : Window
         int iconSize = def.IconPath != null ? SmallIcon : 0;
         var row = new MenuRow(_theme, Select, label, iconSize, asMenu ? MenuRow.ChevronRight : null,
                               padding: new Thickness(10, iconSize > 0 ? 5 : 7, 8, iconSize > 0 ? 5 : 7));
+        row.AllowTwoLines(); // long folder names wrap once the column is at its widest (FitToRightColumn)
         if (iconSize > 0) RequestIcon(row, def.IconPath, iconSize);
         _rightRows.Add(row);
         if (asMenu)

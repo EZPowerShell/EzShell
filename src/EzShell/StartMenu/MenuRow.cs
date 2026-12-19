@@ -149,6 +149,7 @@ internal sealed class MenuRow : Border
     private bool IsLabelTrimmed()
     {
         if (Label.ActualWidth <= 0) return false;
+        bool wraps = Label.TextWrapping != TextWrapping.NoWrap;
         var probe = new TextBlock
         {
             Text = Label.Text,
@@ -156,10 +157,29 @@ internal sealed class MenuRow : Border
             FontSize = Label.FontSize,
             FontWeight = Label.FontWeight,
             FontStyle = Label.FontStyle,
+            TextWrapping = Label.TextWrapping,
         };
         TextOptions.SetTextFormattingMode(probe, TextOptions.GetTextFormattingMode(Label));
+        if (wraps)
+        {
+            // Wrapped label: cut off only if the full text needs more lines than MaxHeight allows.
+            probe.Measure(new Size(Label.ActualWidth + 0.5, double.PositiveInfinity));
+            return probe.DesiredSize.Height > Label.ActualHeight + 0.5;
+        }
         probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         return probe.DesiredSize.Width > Label.ActualWidth + 0.5;
+    }
+
+    /// <summary>
+    /// Lets the label wrap onto a second line instead of being cut off at one; past two lines it still ends
+    /// in an ellipsis (with the full text in the tooltip).
+    /// </summary>
+    public void AllowTwoLines()
+    {
+        Label.TextWrapping = TextWrapping.Wrap;
+        // Segoe UI's natural line height is ~1.33 x the font size: 1.4 x 2 lets exactly two lines through
+        // (a third would need ~4 x), and one-line rows keep their usual height (no fixed LineHeight).
+        Label.MaxHeight = Math.Ceiling(Label.FontSize * 1.4 * 2);
     }
 
     public Image? Icon { get; }
