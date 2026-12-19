@@ -591,7 +591,7 @@
                             <TextBlock Text="Link opens the item, Menu shows its contents as a submenu, Hidden removes it." Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,0,0,8"/>
                             <StackPanel x:Name="RightColumnList"/>
                             <TextBlock Text="Your folders in the right column" Style="{StaticResource SectionHeader}"/>
-                            <StackPanel x:Name="CustomFolderList"/>
+                            <StackPanel x:Name="CustomFolderList" Background="Transparent" MouseLeave="CustomFolderList_MouseLeave"/>
                             <Button Content="Add folder..." HorizontalAlignment="Left" Margin="0,6,0,0" Padding="14,5" Click="AddFolder_Click"/>
                         </StackPanel>
                     </StackPanel>
@@ -646,7 +646,7 @@
                             <local:SettingRow Title="Auto-hide the taskbar" Description="The taskbar slides away until you move the mouse to the screen edge.">
                                 <CheckBox IsChecked="{Binding Taskbar.AutoHide}"/>
                             </local:SettingRow>
-                            <local:SettingRow Title="Show seconds in the clock" NeedsRestart="True" Description="Uses a little more power on laptops.">
+                            <local:SettingRow Title="Show seconds in the clock" Description="Uses a little more power on laptops.">
                                 <CheckBox IsChecked="{Binding Taskbar.ShowSecondsInClock}"/>
                             </local:SettingRow>
                             <local:SettingRow Title="Show desktop corner" Description="Clicking the far-right corner of the taskbar shows the desktop.">

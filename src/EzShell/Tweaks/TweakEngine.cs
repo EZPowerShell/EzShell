@@ -284,7 +284,8 @@ public static class TweakEngine
         },
         new Tweak
         {
-            Id = "taskbar.seconds", Category = TweakCategory.Taskbar, Name = "Seconds in clock", NeedsRestart = true,
+            // Applies live (Explorer re-reads it on the WM_SETTINGCHANGE broadcast), on and off: no restart.
+            Id = "taskbar.seconds", Category = TweakCategory.Taskbar, Name = "Seconds in clock",
             Ops = s => One(Op.Dword(Adv, "ShowSecondsInSystemClock", B(s.Taskbar.ShowSecondsInClock))),
             Capture = s => s.Taskbar.ShowSecondsInClock = (RegIo.GetDword(Adv, "ShowSecondsInSystemClock") ?? 0) != 0,
         },

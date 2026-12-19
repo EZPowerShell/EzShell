@@ -3,9 +3,11 @@ using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -157,6 +159,10 @@ public partial class SettingsWindow : Window
         PreviewKeyDown += Window_PreviewKeyDown;
         KeyDown += Window_KeyDown;
         Activated += (_, _) => EnsureKeyboardFocus();
+        // handledEventsToo: buttons and toggles mark their mouse-up handled.
+        AddHandler(MouseUpEvent, new MouseButtonEventHandler(Window_MouseUp), handledEventsToo: true);
+        foreach (var pg in _pages.Append(PageSearch))
+            if (pg is ScrollViewer sv) sv.PreviewMouseWheel += Page_PreviewMouseWheel;
 
         ApplyTheme();
         Rebind();
@@ -169,6 +175,7 @@ public partial class SettingsWindow : Window
         ShowPage(Nav.SelectedIndex);
 
         SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+        _settings.Saved += OnLiveSettingsSaved;
         _ready = true;
     }
 
@@ -191,6 +198,131 @@ public partial class SettingsWindow : Window
             BuildPreview();
         }
         finally { _suppress = false; }
+    }
+
+    // ---------- changes made outside this window ----------
+
+    /// <summary>
+    /// The live settings were saved (any thread). Usually by this window (then nothing differs from the last
+    /// saved state by the time this runs), but also by the app: the taskbar alignment adopted from Windows
+    /// Settings, pins and folders changed from the Start menu. Show those values without an undo step.
+    /// Background priority: after pending input, so never between a click's button-down and button-up.
+    /// </summary>
+    private void OnLiveSettingsSaved(object? sender, EventArgs e)
+    {
+        if (_closed) return;
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, RefreshFromOutside);
+    }
+
+    private void RefreshFromOutside()
+    {
+        try
+        {
+            if (_closed || !_ready || _busy) return; // busy: the running restore/reset rebinds everything when done
+            var now = Snap();
+            if (now == _lastSaved) return;
+            RefreshControls();
+            // With an edit of the user's still waiting for the save timer (or invalid), the next save records it
+            // with an undo step as usual. Otherwise the outside change becomes part of the saved state, and the
+            // undo history and "Revert all" keep it, so they don't silently undo what was changed elsewhere.
+            if (_saveTimer.IsEnabled || _problem != null) return;
+            CarryOutsideChange(_lastSaved, now);
+            _lastSaved = now;
+            UpdateUndoState();
+        }
+        catch (Exception ex) { Log.Warn("Showing settings changed outside the window failed: " + ex.Message); }
+    }
+
+    /// <summary>Copies every setting that differs between two saved states into the undo history and the open snapshot.</summary>
+    private void CarryOutsideChange(string before, string after)
+    {
+        if (JsonNode.Parse(before) is not JsonObject a || JsonNode.Parse(after) is not JsonObject b) return;
+        var changed = new List<(string Section, string Name, string Json)>();
+        foreach (var (section, node) in b)
+        {
+            if (node is not JsonObject sb || a[section] is not JsonObject sa) continue;
+            foreach (var (name, value) in sb)
+            {
+                string json = value?.ToJsonString() ?? "null";
+                if ((sa[name]?.ToJsonString() ?? "null") != json) changed.Add((section, name, json));
+            }
+        }
+        if (changed.Count == 0) return;
+        string Patch(string state)
+        {
+            try
+            {
+                if (JsonNode.Parse(state) is not JsonObject o) return state;
+                foreach (var (section, name, json) in changed)
+                    if (o[section] is JsonObject so) so[name] = JsonNode.Parse(json);
+                // Through AppSettings, so the text matches Snap() exactly (states are compared as text).
+                var settings = o.Deserialize<AppSettings>(AppSettings.JsonOptions)?.Normalize();
+                return settings == null ? state : JsonSerializer.Serialize(settings, AppSettings.JsonOptions);
+            }
+            catch { return state; }
+        }
+        for (int i = 0; i < _history.Count; i++) _history[i] = Patch(_history[i]);
+        _openSnapshot = Patch(_openSnapshot);
+    }
+
+    /// <summary>
+    /// Re-reads bound values into the existing controls (nothing is rebuilt under the mouse). Skips a drop-down
+    /// that is open and a text box being typed in. Raises no save: _suppress is set.
+    /// </summary>
+    private void RefreshControls()
+    {
+        _suppress = true;
+        try
+        {
+            foreach (var fe in Descendants<FrameworkElement>(this))
+            {
+                if (fe is ComboBox { IsDropDownOpen: true }) continue;
+                if (fe is TextBoxBase && fe.IsKeyboardFocusWithin) continue;
+                var props = new List<DependencyProperty>();
+                var en = fe.GetLocalValueEnumerator();
+                while (en.MoveNext()) props.Add(en.Current.Property);
+                foreach (var dp in props)
+                    BindingOperations.GetBindingExpressionBase(fe, dp)?.UpdateTarget();
+            }
+            // Code-built right column: update the drop-downs in place.
+            int i = 0;
+            foreach (var child in RightColumnList.Children)
+            {
+                if (i >= RightItems.Length) break;
+                string id = RightItems[i++].Id;
+                if (child is SettingRow { Content: ComboBox { IsDropDownOpen: false } cb })
+                {
+                    var mode = _settings.StartMenu.RightColumn.TryGetValue(id, out var m) ? m : RightItemMode.Hidden;
+                    if (!Equals(cb.SelectedValue, mode)) cb.SelectedValue = mode;
+                }
+            }
+            // Folders added from the Start menu: rebuild the list unless the pointer or focus is in it.
+            if (FoldersKey() != _foldersKey)
+            {
+                if (CustomFolderList.IsMouseOver || CustomFolderList.IsKeyboardFocusWithin) _foldersStale = true;
+                else BuildCustomFolders();
+            }
+            UpdateDependents();
+            UpdateSwatch();
+            BuildPreview();
+        }
+        finally { _suppress = false; }
+    }
+
+    private string _foldersKey = "";
+    private bool _foldersStale;
+
+    private string FoldersKey() =>
+        string.Join("\n", _settings.StartMenu.CustomFolders.Select(f => $"{f.Path}|{f.Name}|{f.Mode}"));
+
+    private void CustomFolderList_MouseLeave(object sender, MouseEventArgs e)
+    {
+        if (!_foldersStale || _closed || CustomFolderList.IsKeyboardFocusWithin) return;
+        _foldersStale = false;
+        bool s = _suppress;
+        _suppress = true;
+        try { BuildCustomFolders(); BuildPreview(); }
+        finally { _suppress = s; }
     }
 
     // ---------- theme ----------
@@ -361,6 +493,40 @@ public partial class SettingsWindow : Window
         }
     }
 
+    // ---------- mouse wheel ----------
+
+    /// <summary>
+    /// Scrolls a page by the standard amount per wheel notch, whatever is under the pointer. Without this, every
+    /// notch that lands on a control in a row goes to that control first: a focused drop-down changes its value
+    /// (and marks the wheel handled), the tint text box's own scroller swallows it, so the page barely moves.
+    /// Proportional to the delta, so high-resolution wheels and touchpads (less than 120 per event) scroll smoothly
+    /// instead of a full step per event. An open drop-down list (in its own popup, with mouse capture) keeps the wheel.
+    /// </summary>
+    private void Page_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (e.Handled || sender is not ScrollViewer sv || e.Delta == 0) return;
+        if (Mouse.Captured != null) return; // an open drop-down, a dragged slider or scroll bar thumb
+        if (e.OriginalSource is Visual v && !ReferenceEquals(PresentationSource.FromVisual(v), PresentationSource.FromVisual(this)))
+            return; // over a popup (drop-down list), not the page
+        if (sv.ScrollableHeight <= 0) { e.Handled = true; return; }
+        int lines = SystemParameters.WheelScrollLines;
+        double perNotch = lines < 0 ? Math.Max(16, sv.ViewportHeight - 16) // "one screen at a time"
+            : Math.Max(1, lines) * 16.0;                                    // WPF's line height: 48 px for 3 lines
+        // ScrollToVerticalOffset takes effect at the next layout pass: notches arriving before it (a fast spin)
+        // continue from the offset already asked for instead of the stale current one.
+        long now = Environment.TickCount64;
+        double from = ReferenceEquals(_wheelViewer, sv) && now - _wheelTick < 250 ? _wheelTarget : sv.VerticalOffset;
+        _wheelTarget = Math.Clamp(from - e.Delta / 120.0 * perNotch, 0, sv.ScrollableHeight);
+        _wheelViewer = sv;
+        _wheelTick = now;
+        sv.ScrollToVerticalOffset(_wheelTarget);
+        e.Handled = true;
+    }
+
+    private ScrollViewer? _wheelViewer;
+    private double _wheelTarget;
+    private long _wheelTick;
+
     // ---------- search ----------
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -488,13 +654,24 @@ public partial class SettingsWindow : Window
     /// (which doesn't focus it), or after the focused element was hidden (page switch) or disabled (Undo with
     /// nothing left, a busy restore). Put focus on the selected page in the navigation list then.
     /// </summary>
+    /// <remarks>
+    /// Never during a click: the click that activates the window arrives right after Activated, and moving focus
+    /// between its button-down and button-up (or before a drop-down it opened has taken focus) closes that
+    /// drop-down or loses the click. So this runs at Background priority (after pending input), and while a mouse
+    /// button is down or the mouse is captured it waits for the button to be released.
+    /// </remarks>
     private void EnsureKeyboardFocus()
     {
-        Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
         {
             try
             {
                 if (_closed || !IsActive) return;
+                if (MouseBusy())
+                {
+                    _focusAfterClick = true; // see Window_PreviewMouseUp
+                    return;
+                }
                 var f = Keyboard.FocusedElement;
                 bool lost = f == null || ReferenceEquals(f, this)
                     || f is UIElement u && (!u.IsVisible || !u.IsEnabled);
@@ -504,6 +681,19 @@ public partial class SettingsWindow : Window
             }
             catch (Exception ex) { Log.Warn("Restoring keyboard focus failed: " + ex.Message); }
         });
+    }
+
+    private bool _focusAfterClick;
+
+    private static bool MouseBusy() =>
+        Mouse.Captured != null || Mouse.LeftButton == MouseButtonState.Pressed
+        || Mouse.RightButton == MouseButtonState.Pressed || Mouse.MiddleButton == MouseButtonState.Pressed;
+
+    private void Window_MouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_focusAfterClick) return;
+        _focusAfterClick = false;
+        EnsureKeyboardFocus(); // only acts if the click itself left nothing focused
     }
 
     // Bubbling: an open ComboBox or the search box handles Esc first.
@@ -576,6 +766,8 @@ public partial class SettingsWindow : Window
 
     private void BuildCustomFolders()
     {
+        _foldersKey = FoldersKey();
+        _foldersStale = false;
         CustomFolderList.Children.Clear();
         var list = _settings.StartMenu.CustomFolders;
         for (int i = 0; i < list.Count; i++)
@@ -1178,6 +1370,7 @@ public partial class SettingsWindow : Window
         _closed = true;
         _saveTimer.Stop();
         SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+        _settings.Saved -= OnLiveSettingsSaved;
         base.OnClosed(e);
     }
 
@@ -1489,15 +1682,20 @@ public partial class SettingsWindow : Window
         sb.AppendLine($"EzShell {AppVersion()}");
         sb.AppendLine($"Windows: {windows}");
         sb.AppendLine($".NET: {Environment.Version}");
-        sb.AppendLine($"Classic Start menu: {On(sm.Enabled)} (Win key: {sm.WinKeyOpens}, Start button: {sm.StartButtonOpens}, theme {sm.Theme}, size {sm.Size}, animations {On(sm.Animations)}, translucency {On(sm.UseTranslucency)})");
+        sb.AppendLine($"Classic Start menu: {On(sm.Enabled)} (Windows key opens: {Label(CbWinKey, sm.WinKeyOpens)}, Start button opens: {Label(CbStartBtn, sm.StartButtonOpens)}, theme: {Label(CbTheme, sm.Theme)}, size: {Label(CbSize, sm.Size)}, animations {On(sm.Animations)}, translucency {On(sm.UseTranslucency)})");
         sb.AppendLine($"Windows tweaks: {On(g.ManageTweaks)} (taskbar {On(g.ManageTaskbar)}, Explorer {On(g.ManageExplorer)}, extras {On(g.ManageExtras)})");
-        sb.AppendLine($"Taskbar style: {tb.Appearance}, wheel volume: {tb.WheelVolume}, middle-click mute: {On(tb.MiddleClickMute)}");
+        sb.AppendLine($"Taskbar alignment: {Label(CbAlign, tb.Alignment)}, combine: {Label(CbCombine, tb.Combine)}");
+        sb.AppendLine($"Taskbar style: {Label(CbAppearance, tb.Appearance)}, scroll for volume: {Label(CbWheel, tb.WheelVolume)}, middle-click mute: {On(tb.MiddleClickMute)}");
         sb.AppendLine($"Classic context menu: {On(s.Explorer.ClassicContextMenu)}, classic Alt+Tab: {On(s.Explorer.ClassicAltTab == true)}");
         sb.AppendLine($"Windows extras: {extrasLine}");
         sb.AppendLine($"Run at startup: {On(g.RunAtStartup)}, tray icon: {On(g.ShowTrayIcon)}, trim memory: {On(g.TrimMemoryWhenIdle)}");
         sb.AppendLine($"Respond to automated input: {On(g.AcceptAutomatedInput)}");
         return sb.ToString();
     }
+
+    /// <summary>The label a drop-down shows for a value (the same words the user sees), else the value's name.</summary>
+    private static string Label(ItemsControl box, object value) =>
+        (box.ItemsSource as IEnumerable<Choice>)?.FirstOrDefault(c => Equals(c.Value, value))?.Label ?? value.ToString() ?? "";
 
     private void CopyDiagnostics_Click(object sender, RoutedEventArgs e)
     {
