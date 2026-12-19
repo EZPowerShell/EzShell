@@ -31,11 +31,15 @@ internal sealed class InputHooks : IDisposable
     private const long BarCacheMs = 2000;     // how long the cached taskbar window handles are trusted
     private const long WheelResetMs = 600;    // a partial wheel delta older than this is forgotten
     private const int MaxVolumeSteps = 25;    // per posted request (a flung free-spinning wheel)
+    private const uint VerifyTimeoutMs = 600; // a held click near Start goes back to Windows if UIA takes longer
+    private const uint SlowHookMs = 200;      // a Win key handled later than this may also have reached Windows
 
     // Private thread messages for the hook thread's own loop (posted by the hooks, handled outside them).
     private const uint WM_APP_VOLUME = WM_APP + 1; // wParam = signed number of steps
     private const uint WM_APP_MUTE = WM_APP + 2;
     private const uint WM_APP_REHOOK = WM_APP + 3; // the set of wanted hooks changed
+    private const uint WM_APP_VERIFIED = WM_APP + 4; // wParam = held click number, lParam = 1: it is the Start button
+    private const uint WM_APP_SLOW = WM_APP + 5;     // wParam = how late (ms) the hook saw a Win key down
 
     private readonly Action<HookRequest, POINT> _post;
     private readonly StartButtonLocator _locator;
@@ -111,6 +115,14 @@ internal sealed class InputHooks : IDisposable
     private bool _swallowMUp;      // we swallowed a middle down on the tray: swallow its up and mute
     private long _swallowMUpSince;
     private int _injectErrors;
+    // A left click near a Start button whose position may be stale, held until UI Automation says what it hit.
+    private bool _held;
+    private bool _heldUp;          // its button-up came (and was swallowed) while it was held
+    private POINT _heldPt;
+    private int _heldSeq;
+    private UIntPtr _heldTimer;
+    private int _slowLogs;
+    private int _leakLogs;
 
     public InputHooks(Action<HookRequest, POINT> post, StartButtonLocator locator)
     {
@@ -241,7 +253,27 @@ internal sealed class InputHooks : IDisposable
             {
                 if (msg.hwnd == IntPtr.Zero && msg.message == WM_TIMER)
                 {
+                    if (_heldTimer != UIntPtr.Zero && (UIntPtr)(ulong)(long)msg.wParam == _heldTimer)
+                    {
+                        if (_held) Log.Warn("Checking a click next to the Start button took too long; passing it to Windows");
+                        ResolveHeldClick(start: false);
+                        continue;
+                    }
                     CheckHooksAlive();
+                    WarmHookPaths();
+                    continue;
+                }
+                if (msg.hwnd == IntPtr.Zero && msg.message == WM_APP_VERIFIED)
+                {
+                    if (_held && (int)(long)msg.wParam == _heldSeq) ResolveHeldClick(start: msg.lParam != IntPtr.Zero);
+                    continue;
+                }
+                if (msg.hwnd == IntPtr.Zero && msg.message == WM_APP_SLOW)
+                {
+                    if (msg.wParam == IntPtr.Zero)
+                        Log.Warn("Windows also got a Win key down the hook had swallowed (hook answered too late); released it without opening Windows Start");
+                    else if (_slowLogs++ < 10)
+                        Log.Warn($"The keyboard hook saw a Win key {(long)msg.wParam} ms late (process paged out or busy); Windows may have handled it too");
                     continue;
                 }
                 // Volume keys are injected here, outside the hook callbacks (posted by MouseProc).
@@ -272,6 +304,7 @@ internal sealed class InputHooks : IDisposable
         finally
         {
             if (timer != UIntPtr.Zero) KillTimer(IntPtr.Zero, timer);
+            DropHeldClick();
             ReleaseInjectedWin();
             RemoveHooks();
         }
@@ -318,6 +351,7 @@ internal sealed class InputHooks : IDisposable
             if (mouse && _mouseHook == IntPtr.Zero) InstallMouseHook();
             else if (!mouse && _mouseHook != IntPtr.Zero)
             {
+                DropHeldClick();
                 _swallowLUp = false;
                 _swallowMUp = false;
                 _wheelAccum = 0;
@@ -379,6 +413,7 @@ internal sealed class InputHooks : IDisposable
 
             if (_reinstallCount++ < 20) Log.Warn("Input hooks stopped receiving input (removed by Windows?); re-installing them");
             ResetKeyState();
+            DropHeldClick();
             _swallowLUp = false;
             _swallowMUp = false;
             _wheelAccum = 0;
@@ -477,6 +512,10 @@ internal sealed class InputHooks : IDisposable
             _comboInjected = false;
             _comboConsumed = false;
             _lastWinEventTick = now;
+            // Diagnostics only (logged from the message loop): a callback that ran past LowLevelHooksTimeout was
+            // skipped by Windows, so this Win down reached the shell anyway; the Win up handles that case.
+            uint late = unchecked((uint)Environment.TickCount - k.time);
+            if (late > SlowHookMs && late < 60000) PostToHookThread(WM_APP_SLOW, new IntPtr(late));
             return true;
         }
 
@@ -493,6 +532,13 @@ internal sealed class InputHooks : IDisposable
                 // Without a mouse hook, Win + click/drag is only visible as a button still held.
                 if (!consumed && _mouseHook == IntPtr.Zero && (IsKeyDown(0x01) || IsKeyDown(0x02) || IsKeyDown(0x04)))
                     consumed = true;
+                // The key state is updated after the hooks, so here it still shows what Windows did with the Win
+                // down. Down means Windows got it although we swallowed it: our callback ran past
+                // LowLevelHooksTimeout (typically the first key after the process was idle and paged out) and
+                // Windows passed the key on. The shell then reacts to a held Win (an auto-hide taskbar slides
+                // in, focus moves), and swallowing this up would leave Win stuck down. Release it as a Win+key
+                // chord, which opens nothing, and open the classic menu as asked.
+                if (IsKeyDown((int)vk)) ReleaseLeakedWin(vk);
                 if (!consumed) Post(HookRequest.ToggleFromKeyboard, default, track: true);
                 return true;
             }
@@ -570,6 +616,27 @@ internal sealed class InputHooks : IDisposable
         }
         _comboInjected = true;
         return sent >= 2;
+    }
+
+    /// <summary>
+    /// Keyboard hook, on a Win up whose down reached Windows despite being swallowed: an unassigned key in
+    /// between makes the release a harmless Win+key chord instead of a lone Win press (which would open the
+    /// Windows Start menu); then the Win up, so the key is not left logically held down.
+    /// </summary>
+    private void ReleaseLeakedWin(uint vk)
+    {
+        try
+        {
+            var inputs = new[]
+            {
+                MakeKey(VK_UNASSIGNED, 0, 0),
+                MakeKey(VK_UNASSIGNED, 0, KEYEVENTF_KEYUP),
+                MakeKey((ushort)vk, (ushort)(vk == VK_LWIN ? 0x5B : 0x5C), KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP),
+            };
+            SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+            if (_leakLogs++ < 10) PostToHookThread(WM_APP_SLOW, IntPtr.Zero);
+        }
+        catch { }
     }
 
     /// <summary>If the system believes Win is down because of our injection, release it.</summary>
@@ -670,16 +737,28 @@ internal sealed class InputHooks : IDisposable
 
         if (msg == WM_LBUTTONDOWN)
         {
+            // A second press while one is held (a quick double click): the first one is dropped (its down and
+            // up never reached anything), this one is judged on its own.
+            if (_held) DropHeldClick();
             if (_startButtonClassic && !_winPending && !fromTouchOrPen
                 && !(_shiftOpensWindows && IsKeyDown(VK_SHIFT))
-                && !UiLooksHung(now)
-                && _locator.HitTest(m.pt))
+                && !UiLooksHung(now))
             {
-                _swallowLUp = true;
-                _swallowLUpSince = now;
-                Post(HookRequest.ToggleFromMouse, m.pt, track: true);
-                return true;
+                var hit = _locator.Classify(m.pt);
+                if (hit == StartHit.Yes)
+                {
+                    _swallowLUp = true;
+                    _swallowLUpSince = now;
+                    Post(HookRequest.ToggleFromMouse, m.pt, track: true);
+                    return true;
+                }
+                if (hit == StartHit.Unsure && HoldClick(m.pt)) return true;
             }
+        }
+        else if (msg == WM_LBUTTONUP && _held)
+        {
+            _heldUp = true;
+            return true;
         }
         else if (msg == WM_LBUTTONUP && _swallowLUp)
         {
@@ -690,6 +769,94 @@ internal sealed class InputHooks : IDisposable
         if (anyDown && MenuVisible)
             Post(HookRequest.OutsideClick, m.pt, track: false);
         return false;
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Clicks next to a Start button that may have moved (hook thread only)
+
+    /// <summary>
+    /// Mouse hook: swallows the press and asks UI Automation (thread pool) whether it is on the Start button.
+    /// The answer, or a timeout, comes back through this thread's message loop (<see cref="ResolveHeldClick"/>).
+    /// </summary>
+    private bool HoldClick(POINT pt)
+    {
+        int seq = unchecked(_heldSeq + 1);
+        uint tid = _threadId;
+        if (tid == 0) return false;
+        if (!_locator.VerifyAsync(pt, start =>
+            {
+                try { PostThreadMessage(tid, WM_APP_VERIFIED, new IntPtr(seq), new IntPtr(start ? 1 : 0)); }
+                catch { }
+            }))
+            return false;
+        _heldSeq = seq;
+        _held = true;
+        _heldUp = false;
+        _heldPt = pt;
+        if (_heldTimer != UIntPtr.Zero) KillTimer(IntPtr.Zero, _heldTimer);
+        _heldTimer = SetTimer(IntPtr.Zero, UIntPtr.Zero, VerifyTimeoutMs, IntPtr.Zero);
+        return true;
+    }
+
+    /// <summary>Message loop: the held click was on the Start button (open the menu) or not (give it to Windows).</summary>
+    private void ResolveHeldClick(bool start)
+    {
+        if (_heldTimer != UIntPtr.Zero) { KillTimer(IntPtr.Zero, _heldTimer); _heldTimer = UIntPtr.Zero; }
+        if (!_held) return;
+        _held = false;
+        long now = Environment.TickCount64;
+        if (start)
+        {
+            if (!_heldUp) { _swallowLUp = true; _swallowLUpSince = now; }
+            Post(HookRequest.ToggleFromMouse, _heldPt, track: true);
+            return;
+        }
+        // Replay it (marked, so this hook lets it through). The button-up, if it has not come yet, passes normally.
+        try
+        {
+            var inputs = new List<INPUT>(2) { MakeMouse(MOUSEEVENTF_LEFTDOWN) };
+            if (_heldUp) inputs.Add(MakeMouse(MOUSEEVENTF_LEFTUP));
+            uint sent = SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<INPUT>());
+            if (sent != inputs.Count && _injectErrors++ < 10)
+                Log.Warn($"SendInput(click) sent {sent} of {inputs.Count} events: {Marshal.GetLastWin32Error()}");
+        }
+        catch (Exception ex) { if (_injectErrors++ < 10) Log.Error("Replaying a click failed", ex); }
+        if (MenuVisible) Post(HookRequest.OutsideClick, _heldPt, track: false);
+    }
+
+    /// <summary>Forgets a held click without replaying it (nothing reached Windows, so nothing is left pressed).</summary>
+    private void DropHeldClick()
+    {
+        if (_heldTimer != UIntPtr.Zero) { KillTimer(IntPtr.Zero, _heldTimer); _heldTimer = UIntPtr.Zero; }
+        _held = false;
+        _heldUp = false;
+    }
+
+    private static INPUT MakeMouse(uint flags) => new()
+    {
+        type = INPUT_MOUSE,
+        U = new InputUnion { mi = new MOUSEINPUT { dwFlags = flags, dwExtraInfo = Marker } },
+    };
+
+    /// <summary>
+    /// Watchdog tick (every few seconds, hook thread): runs the hooks' decision code once with an input nobody
+    /// acts on. After the idle memory trim empties the working set, this pages that code (and the window
+    /// manager calls it makes) back in within seconds, so the first real key press is not answered so late that
+    /// Windows gives up on the hook (LowLevelHooksTimeout) and handles the Win key itself.
+    /// </summary>
+    private void WarmHookPaths()
+    {
+        if (_winPending || _held || _swallowEscUp) return;
+        try
+        {
+            long now = Environment.TickCount64;
+            var k = new KBDLLHOOKSTRUCT { vkCode = VK_UNASSIGNED };
+            HandleKey(WM_KEYUP, k); // not Win, not Esc, nothing pending: only reads state
+            _ = UiLooksHung(now) | ForegroundWantsWinKey() | ForegroundIsElevated(now) | IsKeyDown(VK_CONTROL);
+            if (_mouseHook != IntPtr.Zero && _startButtonClassic)
+                _ = _locator.Classify(new POINT(int.MinValue / 2, int.MinValue / 2)); // on no taskbar
+        }
+        catch { }
     }
 
     // ------------------------------------------------------------------------------------------
@@ -717,8 +884,9 @@ internal sealed class InputHooks : IDisposable
     }
 
     /// <summary>
-    /// True when the point is on a shown taskbar (optionally: its tray/clock part), nothing full-screen
-    /// covers that monitor, and injected keys would reach their target (foreground not elevated).
+    /// True when the point is on a shown taskbar (optionally: its tray/clock part; on a secondary taskbar its
+    /// clock end), no window covers that taskbar, and injected keys would reach their target (foreground not
+    /// elevated).
     /// Uses window rectangles only: no window messages, so a hung Explorer cannot stall the hook.
     /// </summary>
     private bool IsVolumeTarget(POINT pt, long now, bool trayOnly)
@@ -726,7 +894,7 @@ internal sealed class InputHooks : IDisposable
         if (!TryTaskbarAt(pt, now, out IntPtr bar, out RECT rect)) return false;
         if (!IsBarShown(bar, rect)) return false;
         if (trayOnly && !IsInTrayArea(pt, bar, rect)) return false;
-        if (StartButtonLocator.IsFullScreenOver(pt, bar)) return false;
+        if (StartButtonLocator.IsTaskbarCovered(pt, bar)) return false;
         if (ForegroundIsElevated(now)) return false;
         return true;
     }

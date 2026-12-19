@@ -43,7 +43,10 @@ internal static class Native
     public const int VK_VOLUME_DOWN = 0xAE;
     public const int VK_VOLUME_UP = 0xAF;
 
+    public const uint INPUT_MOUSE = 0;
     public const uint INPUT_KEYBOARD = 1;
+    public const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
+    public const uint MOUSEEVENTF_LEFTUP = 0x0004;
     public const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     public const uint KEYEVENTF_KEYUP = 0x0002;
 
@@ -202,6 +205,7 @@ internal static class Native
     // ---- windows / monitors ----------------------------------------------------------------
     public const uint MONITOR_DEFAULTTONEAREST = 2;
     public const uint MONITOR_DEFAULTTOPRIMARY = 1;
+    public const uint MONITOR_DEFAULTTONULL = 0;
     public const int MDT_EFFECTIVE_DPI = 0;
     public const uint GA_ROOT = 2;
 
@@ -287,6 +291,7 @@ internal static class Native
     public const long WS_EX_TRANSPARENT = 0x00000020;
     public const long WS_EX_LAYERED = 0x00080000;
     public const uint GW_HWNDPREV = 3;
+    public const uint GW_OWNER = 4;
 
     /// <summary>Z-order walk. Reads window manager state only (no messages), so it is safe in a low-level hook.</summary>
     [DllImport("user32.dll")]
@@ -608,6 +613,8 @@ internal static class Native
     public const uint EVENT_OBJECT_CREATE = 0x8000;
     public const uint EVENT_OBJECT_DESTROY = 0x8001;
     public const uint EVENT_OBJECT_LOCATIONCHANGE = 0x800B;
+    public const uint EVENT_OBJECT_CLOAKED = 0x8017;
+    public const uint EVENT_OBJECT_UNCLOAKED = 0x8018;
     public const uint WINEVENT_OUTOFCONTEXT = 0x0000;
     public const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
     public const int OBJID_WINDOW = 0;

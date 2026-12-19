@@ -14,6 +14,20 @@ namespace EzShell.StartMenu;
 /// </summary>
 internal readonly record struct TaskbarInfo(IntPtr Hwnd, RECT StartRect, bool IsPrimary, RECT BarRect);
 
+/// <summary>What <see cref="StartButtonLocator.Classify"/> knows about a click on a taskbar.</summary>
+internal enum StartHit
+{
+    /// <summary>Not the Start button (or not a taskbar): leave the click to Windows.</summary>
+    No,
+    /// <summary>On the Start button according to up-to-date data.</summary>
+    Yes,
+    /// <summary>
+    /// On or next to where the Start button was, but the data may be stale (the taskbar changed since the last
+    /// refresh, or the data is old): ask <see cref="StartButtonLocator.VerifyAsync"/> before deciding.
+    /// </summary>
+    Unsure,
+}
+
 /// <summary>
 /// Finds the Start button on every taskbar via UI Automation. <see cref="HitTest"/> is called from the
 /// mouse hook and must stay cheap.
@@ -55,6 +69,10 @@ internal sealed class StartButtonLocator : IDisposable
     private int _errors;
     private long _lastRefreshTick = long.MinValue / 2;
     private int _lastAlignment = -1;      // RefreshCore only
+    private volatile int _alignment = -1; // copy of _lastAlignment for the hooks (no registry reads there)
+    // Bumped for every event that may have moved a Start button; a refresh that started after it clears it.
+    private int _eventSeq;
+    private int _refreshedSeq;
     private volatile bool _dropCache;     // set from any thread, applied by RefreshCore
 
     // Last SHQueryUserNotificationState result (watcher thread writes, mouse hook reads) and when it was taken.
@@ -180,19 +198,105 @@ internal sealed class StartButtonLocator : IDisposable
     }
 
     /// <summary>True when the point is on a visible Start button that is not covered by a full-screen window.</summary>
-    public bool HitTest(POINT pt)
+    public bool HitTest(POINT pt) => Classify(pt) == StartHit.Yes;
+
+    /// <summary>
+    /// Mouse hook: is the point on a Start button? Window manager reads only. A centred taskbar's Start button
+    /// slides whenever an app button comes or goes, and not every such change is announced (a UWP app such as
+    /// Settings is only cloaked when closed, its window is destroyed much later), so a click on or next to the
+    /// last known place is <see cref="StartHit.Unsure"/> while the data may be stale: the caller then holds the
+    /// click and asks <see cref="VerifyAsync"/>.
+    /// </summary>
+    public StartHit Classify(POINT pt)
     {
         var bars = _taskbars;
+        bool dirty = Volatile.Read(ref _eventSeq) != Volatile.Read(ref _refreshedSeq);
+        bool old = Environment.TickCount64 - Interlocked.Read(ref _lastRefreshTick) > PointerRefreshAgeMs;
+        bool centred = _alignment != 0; // unknown (-1) counts as centred, the Windows 11 default
         for (int i = 0; i < bars.Length; i++)
         {
             var b = bars[i];
             if (!IsWindowVisible(b.Hwnd) || !GetWindowRect(b.Hwnd, out var tr) || !tr.Contains(pt)) continue;
             // Translate by how far the taskbar moved since the last refresh (auto-hide reveal).
             int dx = tr.Left - b.BarRect.Left, dy = tr.Top - b.BarRect.Top;
-            var s = b.StartRect;
-            if (!new RECT(s.Left + dx, s.Top + dy, s.Right + dx, s.Bottom + dy).Contains(pt)) continue;
+            var s = new RECT(b.StartRect.Left + dx, b.StartRect.Top + dy, b.StartRect.Right + dx, b.StartRect.Bottom + dy);
+            bool inside = s.Contains(pt);
+            bool near = !inside && centred && (dirty || old) && IsNextTo(pt, s, tr);
+            if (!inside && !near) continue;
             if (IsFullScreenOver(pt, b.Hwnd) || IsCloaked(b.Hwnd)) continue; // cloaked: hidden for a full-screen app
+            if (near) return StartHit.Unsure;
+            return dirty && centred ? StartHit.Unsure : StartHit.Yes;
+        }
+        return StartHit.No;
+    }
+
+    /// <summary>Within about one button of the Start rectangle along the bar (where a slide can take it).</summary>
+    private static bool IsNextTo(POINT pt, RECT s, RECT bar)
+    {
+        int reach = Math.Max(s.Width, s.Height);
+        return bar.Width >= bar.Height
+            ? pt.X >= s.Left - reach && pt.X < s.Right + reach
+            : pt.Y >= s.Top - reach && pt.Y < s.Bottom + reach;
+    }
+
+    /// <summary>
+    /// Asks UI Automation, on the thread pool, whether the Start button is under <paramref name="pt"/> right now,
+    /// and calls <paramref name="done"/> (on that thread) with the answer. When the answer contradicts the cached
+    /// rectangles, the cache is dropped and refreshed. Returns false if the question could not be queued.
+    /// </summary>
+    public bool VerifyAsync(POINT pt, Action<bool> done)
+    {
+        if (!_running) return false;
+        try
+        {
+            ThreadPool.UnsafeQueueUserWorkItem(_ =>
+            {
+                bool start = false;
+                try { start = IsStartButtonAt(pt); }
+                catch (Exception ex) { if (_errors++ < 10) Log.Warn($"Checking the Start button under the pointer failed: {ex.Message}"); }
+                try { done(start); } catch { }
+            }, null);
             return true;
+        }
+        catch { return false; }
+    }
+
+    private bool IsStartButtonAt(POINT pt)
+    {
+        var bars = _taskbars;
+        var pids = new HashSet<int>();
+        bool cachedInside = false;
+        foreach (var b in bars)
+        {
+            if (GetWindowThreadProcessId(b.Hwnd, out uint pid) != 0) pids.Add((int)pid);
+            if (b.StartRect.Contains(pt)) cachedInside = true;
+        }
+        if (pids.Count == 0)
+            foreach (var h in FindTaskbarWindows())
+                if (GetWindowThreadProcessId(h, out uint pid) != 0) pids.Add((int)pid);
+
+        bool start = IsStartElement(AutomationElement.FromPoint(new System.Windows.Point(pt.X, pt.Y)), pids);
+        if (start != cachedInside)
+        {
+            // The cached rectangle (or the cached UI Automation element behind it) is out of date.
+            _dropCache = true;
+            RefreshSoon();
+        }
+        return start;
+    }
+
+    /// <summary>The element, or one of its few nearest ancestors, is a taskbar's Start button.</summary>
+    private static bool IsStartElement(AutomationElement? el, HashSet<int>? taskbarPids)
+    {
+        var walker = TreeWalker.RawViewWalker;
+        for (int depth = 0; el != null && depth < 4; depth++)
+        {
+            var cur = el.Current;
+            if (taskbarPids != null && taskbarPids.Count > 0 && !taskbarPids.Contains(cur.ProcessId)) return false;
+            if (cur.AutomationId == "StartButton") return true;
+            if (cur.ControlType == ControlType.Button && cur.Name == "Start") return true;
+            if (cur.NativeWindowHandle != 0) return false; // reached a window: not inside the Start button
+            el = walker.GetParent(el);
         }
         return false;
     }
@@ -383,6 +487,7 @@ internal sealed class StartButtonLocator : IDisposable
     {
         IntPtr h = _hwnd;
         if (h == IntPtr.Zero) return;
+        Interlocked.Increment(ref _eventSeq); // until a refresh that starts after this, clicks near Start are verified
         if (followUp) SetTimer(h, TimerFollowUp, FollowUpMs, IntPtr.Zero);
         if (_debouncePending && delayMs > 0) return; // one is already on its way
         long sinceLast = Environment.TickCount64 - Interlocked.Read(ref _lastRefreshTick);
@@ -424,6 +529,12 @@ internal sealed class StartButtonLocator : IDisposable
             if (a != IntPtr.Zero) _eventHooks.Add(a);
             if (l != IntPtr.Zero) _eventHooks.Add(l);
         }
+        // A closed UWP app (Settings, Store, ...) is only cloaked; its window and the shell hook's
+        // HSHELL_WINDOWDESTROYED come much later, yet its taskbar button goes at once and a centred Start button
+        // slides. Cloak events are rare (virtual desktop switches send a burst, which is debounced).
+        IntPtr c = SetWinEventHook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED, IntPtr.Zero, _winEventProc, 0, 0,
+                                   WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        if (c != IntPtr.Zero) _eventHooks.Add(c);
         _hookedBars = bars.ToArray();
         _hookedBarsShared = _hookedBars;
     }
@@ -443,6 +554,15 @@ internal sealed class StartButtonLocator : IDisposable
         try
         {
             if (hwnd == IntPtr.Zero || idObject == OBJID_CURSOR || idObject == OBJID_CARET) return;
+            if (eventType is EVENT_OBJECT_CLOAKED or EVENT_OBJECT_UNCLOAKED)
+            {
+                // Only app windows (the ones with taskbar buttons) on a centred taskbar matter.
+                if (idObject != OBJID_WINDOW || idChild != 0 || _alignment == 0) return;
+                if (GetAncestor(hwnd, GA_ROOT) != hwnd || GetWindow(hwnd, GW_OWNER) != IntPtr.Zero) return;
+                if ((GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64() & WS_EX_TOOLWINDOW) != 0) return;
+                ScheduleOnWatcher(DebounceMs, followUp: true);
+                return;
+            }
             IntPtr root = GetAncestor(hwnd, GA_ROOT);
             if (root == IntPtr.Zero) root = hwnd;
             IntPtr bar = IntPtr.Zero;
@@ -529,6 +649,19 @@ internal sealed class StartButtonLocator : IDisposable
         // Captionless maximized windows are how many players and games go full screen: keep treating those as such.
         if (IsZoomed(fg) && (GetWindowLongPtr(fg, GWL_STYLE).ToInt64() & WS_CAPTION) == WS_CAPTION) return false;
         return true;
+    }
+
+    /// <summary>
+    /// The taskbar at <paramref name="pt"/> is hidden (cloaked) or below a window that covers its whole monitor.
+    /// The z-order part of <see cref="IsFullScreenOver"/> only, for input aimed at a taskbar that is shown (wheel
+    /// volume): the foreground guesses there would also count a maximized caption-less window (many modern apps)
+    /// with an auto-hide taskbar slid in over it, although the pointer is plainly on the taskbar.
+    /// </summary>
+    internal static bool IsTaskbarCovered(POINT pt, IntPtr taskbar)
+    {
+        if (IsCloaked(taskbar)) return true;
+        IntPtr mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        return TryGetMonitorInfo(mon, out var mi) && IsCoveredInZOrder(taskbar, mi.rcMonitor);
     }
 
     private static bool Covers(RECT r, RECT m) =>
@@ -619,6 +752,7 @@ internal sealed class StartButtonLocator : IDisposable
     {
         try
         {
+            int seq = Volatile.Read(ref _eventSeq);
             var list = new List<TaskbarInfo>();
             var seen = new HashSet<IntPtr>();
             var previous = _taskbars;
@@ -635,6 +769,7 @@ internal sealed class StartButtonLocator : IDisposable
                 if (unnoticed && _hwnd != IntPtr.Zero) PostMessage(_hwnd, WM_APP_ALIGNMENT, IntPtr.Zero, IntPtr.Zero);
             }
             _lastAlignment = alignment;
+            _alignment = alignment;
 
             void Add(IntPtr hwnd, bool primary)
             {
@@ -656,6 +791,7 @@ internal sealed class StartButtonLocator : IDisposable
 
             _taskbars = list.ToArray();
             Interlocked.Exchange(ref _lastRefreshTick, Environment.TickCount64);
+            Volatile.Write(ref _refreshedSeq, seq);
 
             // A taskbar appeared or went away (monitor plugged in, Explorer restarted): follow its thread.
             var hooked = _hookedBarsShared;
@@ -701,7 +837,8 @@ internal sealed class StartButtonLocator : IDisposable
         {
             try
             {
-                if (!_cache.TryGetValue(taskbar, out var button))
+                bool cached = _cache.TryGetValue(taskbar, out var button);
+                if (!cached || button == null)
                 {
                     var root = AutomationElement.FromHandle(taskbar);
                     button = root.FindFirst(TreeScope.Descendants,
@@ -720,6 +857,13 @@ internal sealed class StartButtonLocator : IDisposable
                     return false;
                 }
                 rect = new RECT((int)Math.Floor(b.Left), (int)Math.Floor(b.Top), (int)Math.Ceiling(b.Right), (int)Math.Ceiling(b.Bottom));
+                if (cached && attempt == 0 && !CachedElementStillThere(taskbar, rect))
+                {
+                    // A cached element can outlive the button it described (the taskbar re-created it) and keep
+                    // reporting where it used to be: look the button up again.
+                    _cache.Remove(taskbar);
+                    continue;
+                }
                 return true;
             }
             catch (Exception ex)
@@ -730,6 +874,40 @@ internal sealed class StartButtonLocator : IDisposable
             }
         }
         return false;
+    }
+
+    /// <summary>
+    /// Thread pool: the element found at the centre of a cached Start rectangle is still the Start button. Only
+    /// checked where the point can be seen (the taskbar is not slid away and the point is on a monitor); otherwise
+    /// assumed fine.
+    /// </summary>
+    private static bool CachedElementStillThere(IntPtr taskbar, RECT r)
+    {
+        try
+        {
+            var c = new POINT(r.Left + r.Width / 2, r.Top + r.Height / 2);
+            if (!GetWindowRect(taskbar, out var tr) || !tr.Contains(c)) return true;
+            if (MonitorFromPoint(c, MONITOR_DEFAULTTONULL) == IntPtr.Zero) return true;
+            if (!IsBarOnScreen(taskbar, tr)) return true;
+            GetWindowThreadProcessId(taskbar, out uint pid);
+            var el = AutomationElement.FromPoint(new System.Windows.Point(c.X, c.Y));
+            if (el == null) return true;
+            // Something else on top (an app window, a flyout): says nothing about the cached element.
+            if (el.Current.ProcessId != (int)pid) return true;
+            return IsStartElement(el, null);
+        }
+        catch { return true; }
+    }
+
+    /// <summary>Most of the bar is on its monitor (an auto-hide taskbar that is slid away is not).</summary>
+    private static bool IsBarOnScreen(IntPtr bar, RECT rect)
+    {
+        if (!TryGetMonitorInfo(MonitorFromWindow(bar, MONITOR_DEFAULTTONEAREST), out var mi)) return true;
+        var m = mi.rcMonitor;
+        int w = Math.Min(rect.Right, m.Right) - Math.Max(rect.Left, m.Left);
+        int h = Math.Min(rect.Bottom, m.Bottom) - Math.Max(rect.Top, m.Top);
+        if (w <= 0 || h <= 0) return false;
+        return rect.Width >= rect.Height ? h * 10 >= rect.Height * 6 : w * 10 >= rect.Width * 6;
     }
 
     /// <summary>TaskbarAl: 0 = left, 1 = center (default on Windows 11 when the value is missing).</summary>
