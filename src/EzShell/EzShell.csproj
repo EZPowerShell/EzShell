@@ -20,7 +20,18 @@
     <Description>Classic Start menu, taskbar and Explorer tweaks for Windows 11</Description>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
+    <!-- Lightweight runtime: workstation non-concurrent GC (no server heaps, no background GC thread),
+         no PGO instrumentation overhead, only English satellite resources, no XML doc output. -->
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- Let the GC keep the heap tighter (0-9). 5 = moderate: smaller private bytes for a small cost in GC frequency. -->
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+  </ItemGroup>
   <ItemGroup>
     <!-- WPF and WinForms both define Application, MessageBox, Color, etc. Keep WinForms out of implicit usings. -->
     <Using Remove="System.Windows.Forms" />

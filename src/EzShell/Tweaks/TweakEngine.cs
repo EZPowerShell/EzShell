@@ -5,6 +5,9 @@ using EzShell.Core;
 
 namespace EzShell.Tweaks;
 
+/// <summary>Which GeneralSettings.Manage* switch governs a tweak (theme/dark-mode and Windows-Start tweaks count as Explorer).</summary>
+public enum TweakCategory { Taskbar, Explorer, Extras }
+
 public sealed record TweakFailure(string Id, string Name, string Message);
 
 public sealed class ApplyResult
@@ -18,6 +21,9 @@ internal sealed class Tweak
 {
     public required string Id { get; init; }
     public required string Name { get; init; }
+    public required TweakCategory Category { get; init; }
+    /// <summary>Registry values this tweak may touch that Ops can't reveal without reading the registry (for RestoreCategory).</summary>
+    public (string Key, string Name)[]? Also { get; init; }
     public bool NeedsRestart { get; init; }
     /// <summary>Desired registry state for the given settings.</summary>
     public required Func<AppSettings, List<Op>> Ops { get; init; }
@@ -73,7 +79,7 @@ public static class TweakEngine
     private static Tweak Cleanup(string id, string name, Func<AppSettings, bool?> get, Action<AppSettings, bool> set,
         bool restart, params (string Key, string Name)[] values) => new()
     {
-        Id = id, Name = name, NeedsRestart = restart,
+        Id = id, Name = name, Category = TweakCategory.Extras, NeedsRestart = restart,
         Ops = s => Group(get(s), values),
         Capture = s => set(s, AllZero(values)),
     };
@@ -136,32 +142,32 @@ public static class TweakEngine
     {
         new Tweak
         {
-            Id = "taskbar.alignment", Name = "Taskbar alignment",
+            Id = "taskbar.alignment", Category = TweakCategory.Taskbar, Name = "Taskbar alignment",
             Ops = s => One(Op.Dword(Adv, "TaskbarAl", s.Taskbar.Alignment == TaskbarAlignment.Center ? 1 : 0)),
             Capture = s => s.Taskbar.Alignment = (RegIo.GetDword(Adv, "TaskbarAl") ?? 1) == 0
                 ? TaskbarAlignment.Left : TaskbarAlignment.Center,
         },
         new Tweak
         {
-            Id = "taskbar.taskview", Name = "Task View button",
+            Id = "taskbar.taskview", Category = TweakCategory.Taskbar, Name = "Task View button",
             Ops = s => One(Op.Dword(Adv, "ShowTaskViewButton", B(s.Taskbar.ShowTaskView))),
             Capture = s => s.Taskbar.ShowTaskView = (RegIo.GetDword(Adv, "ShowTaskViewButton") ?? 1) != 0,
         },
         new Tweak
         {
-            Id = "taskbar.widgets", Name = "Widgets button",
+            Id = "taskbar.widgets", Category = TweakCategory.Taskbar, Name = "Widgets button",
             Ops = s => One(Op.Dword(Adv, "TaskbarDa", B(s.Taskbar.ShowWidgets))),
             Capture = s => s.Taskbar.ShowWidgets = (RegIo.GetDword(Adv, "TaskbarDa") ?? 1) != 0,
         },
         new Tweak
         {
-            Id = "taskbar.copilot", Name = "Copilot button",
+            Id = "taskbar.copilot", Category = TweakCategory.Taskbar, Name = "Copilot button",
             Ops = s => One(Op.Dword(Adv, "ShowCopilotButton", B(s.Taskbar.ShowCopilot))),
             Capture = s => s.Taskbar.ShowCopilot = (RegIo.GetDword(Adv, "ShowCopilotButton") ?? 1) != 0,
         },
         new Tweak
         {
-            Id = "taskbar.search", Name = "Taskbar search",
+            Id = "taskbar.search", Category = TweakCategory.Taskbar, Name = "Taskbar search",
             Ops = s => One(Op.Dword(SearchKey, "SearchboxTaskbarMode", (int)s.Taskbar.Search)),
             Capture = s =>
             {
@@ -171,7 +177,7 @@ public static class TweakEngine
         },
         new Tweak
         {
-            Id = "taskbar.combine", Name = "Combine taskbar buttons", NeedsRestart = true,
+            Id = "taskbar.combine", Category = TweakCategory.Taskbar, Name = "Combine taskbar buttons", NeedsRestart = true,
             Ops = s => new List<Op>
             {
                 Op.Dword(Adv, "TaskbarGlomLevel", (int)s.Taskbar.Combine),
@@ -187,7 +193,7 @@ public static class TweakEngine
         },
         new Tweak
         {
-            Id = "taskbar.autohide", Name = "Auto-hide taskbar",
+            Id = "taskbar.autohide", Category = TweakCategory.Taskbar, Also = new[] { (StuckRects, "Settings") }, Name = "Auto-hide taskbar",
             Ops = AutoHideOps,
             Capture = s =>
             {
@@ -198,26 +204,26 @@ public static class TweakEngine
         },
         new Tweak
         {
-            Id = "taskbar.seconds", Name = "Seconds in clock", NeedsRestart = true,
+            Id = "taskbar.seconds", Category = TweakCategory.Taskbar, Name = "Seconds in clock", NeedsRestart = true,
             Ops = s => One(Op.Dword(Adv, "ShowSecondsInSystemClock", B(s.Taskbar.ShowSecondsInClock))),
             Capture = s => s.Taskbar.ShowSecondsInClock = (RegIo.GetDword(Adv, "ShowSecondsInSystemClock") ?? 0) != 0,
         },
         new Tweak
         {
-            Id = "taskbar.endtask", Name = "End task in taskbar menu",
+            Id = "taskbar.endtask", Category = TweakCategory.Taskbar, Name = "End task in taskbar menu",
             Ops = s => One(Op.Dword(Adv + @"\TaskbarDeveloperSettings", "TaskbarEndTask", B(s.Taskbar.EndTaskInMenu))),
             Capture = s => s.Taskbar.EndTaskInMenu =
                 (RegIo.GetDword(Adv + @"\TaskbarDeveloperSettings", "TaskbarEndTask") ?? 0) != 0,
         },
         new Tweak
         {
-            Id = "taskbar.alldisplays", Name = "Taskbar on all displays", NeedsRestart = true,
+            Id = "taskbar.alldisplays", Category = TweakCategory.Taskbar, Name = "Taskbar on all displays", NeedsRestart = true,
             Ops = s => One(Op.Dword(Adv, "MMTaskbarEnabled", B(s.Taskbar.ShowOnAllDisplays))),
             Capture = s => s.Taskbar.ShowOnAllDisplays = (RegIo.GetDword(Adv, "MMTaskbarEnabled") ?? 1) != 0,
         },
         new Tweak
         {
-            Id = "explorer.classicmenu", Name = "Classic context menu", NeedsRestart = true,
+            Id = "explorer.classicmenu", Category = TweakCategory.Explorer, Name = "Classic context menu", NeedsRestart = true,
             Ops = s => s.Explorer.ClassicContextMenu
                 ? One(new Op(OpType.Set, ClassicMenuRoot + @"\InprocServer32", "", RegistryValueKind.String, "", ClassicMenuRoot))
                 : One(new Op(OpType.DeleteTree, ClassicMenuRoot, BackupRoot: ClassicMenuRoot)),
@@ -225,19 +231,19 @@ public static class TweakEngine
         },
         new Tweak
         {
-            Id = "explorer.extensions", Name = "File name extensions",
+            Id = "explorer.extensions", Category = TweakCategory.Explorer, Name = "File name extensions",
             Ops = s => One(Op.Dword(Adv, "HideFileExt", s.Explorer.ShowFileExtensions ? 0 : 1)),
             Capture = s => s.Explorer.ShowFileExtensions = (RegIo.GetDword(Adv, "HideFileExt") ?? 1) == 0,
         },
         new Tweak
         {
-            Id = "explorer.hidden", Name = "Hidden files",
+            Id = "explorer.hidden", Category = TweakCategory.Explorer, Name = "Hidden files",
             Ops = s => One(Op.Dword(Adv, "Hidden", s.Explorer.ShowHiddenFiles ? 1 : 2)),
             Capture = s => s.Explorer.ShowHiddenFiles = (RegIo.GetDword(Adv, "Hidden") ?? 2) == 1,
         },
         new Tweak
         {
-            Id = "explorer.launchto", Name = "Open Explorer to",
+            Id = "explorer.launchto", Category = TweakCategory.Explorer, Also = new[] { (Adv, "LaunchTo") }, Name = "Open Explorer to",
             // Capture maps every value except 1 to "false"; don't overwrite other choices (e.g. Downloads = 3).
             Ops = s => s.Explorer.LaunchToThisPC ? One(Op.Dword(Adv, "LaunchTo", 1))
                 : RegIo.GetDword(Adv, "LaunchTo") is int cur && cur != 1 ? new List<Op>() : One(Op.Dword(Adv, "LaunchTo", 2)),
@@ -245,31 +251,32 @@ public static class TweakEngine
         },
         new Tweak
         {
-            Id = "explorer.compact", Name = "Compact mode",
+            Id = "explorer.compact", Category = TweakCategory.Explorer, Name = "Compact mode",
             Ops = s => One(Op.Dword(Adv, "UseCompactMode", B(s.Explorer.CompactMode))),
             Capture = s => s.Explorer.CompactMode = (RegIo.GetDword(Adv, "UseCompactMode") ?? 0) != 0,
         },
         new Tweak
         {
-            Id = "explorer.fullpath", Name = "Full path in title bar",
+            Id = "explorer.fullpath", Category = TweakCategory.Explorer, Name = "Full path in title bar",
             Ops = s => One(Op.Dword(CabinetState, "FullPath", B(s.Explorer.FullPathInTitleBar))),
             Capture = s => s.Explorer.FullPathInTitleBar = (RegIo.GetDword(CabinetState, "FullPath") ?? 0) != 0,
         },
         new Tweak
         {
-            Id = "explorer.hidehome", Name = "Hide Home in navigation pane", NeedsRestart = true,
+            Id = "explorer.hidehome", Category = TweakCategory.Explorer, Name = "Hide Home in navigation pane", NeedsRestart = true,
             Ops = s => One(Pinned(HomeClsid, s.Explorer.HideHomeInNavPane)),
             Capture = s => s.Explorer.HideHomeInNavPane = RegIo.GetDword(HomeClsid, PinnedValue) == 0,
         },
         new Tweak
         {
-            Id = "explorer.hidegallery", Name = "Hide Gallery in navigation pane", NeedsRestart = true,
+            Id = "explorer.hidegallery", Category = TweakCategory.Explorer, Name = "Hide Gallery in navigation pane", NeedsRestart = true,
             Ops = s => One(Pinned(GalleryClsid, s.Explorer.HideGalleryInNavPane)),
             Capture = s => s.Explorer.HideGalleryInNavPane = RegIo.GetDword(GalleryClsid, PinnedValue) == 0,
         },
         new Tweak
         {
-            Id = "explorer.websearch", Name = "Web search in Start", NeedsRestart = true,
+            Id = "explorer.websearch", Category = TweakCategory.Explorer,
+            Also = new[] { (SearchKey, "BingSearchEnabled"), (SearchKey, "CortanaConsent") }, Name = "Web search in Start", NeedsRestart = true,
             // HKCU\Software\Policies is read-only for standard users, so use the per-user Search values.
             // When off, only remove values that are 0 (what we write); never delete a user's own non-zero value.
             Ops = s => s.Explorer.DisableWebSearchInStart
@@ -281,55 +288,55 @@ public static class TweakEngine
         },
         new Tweak
         {
-            Id = "theme.apps", Name = "App color mode",
+            Id = "theme.apps", Category = TweakCategory.Explorer, Name = "App color mode",
             Ops = s => OptBool(Personalize, "AppsUseLightTheme", s.General.DarkAppMode, invert: true),
             Capture = s => s.General.DarkAppMode = (RegIo.GetDword(Personalize, "AppsUseLightTheme") ?? 1) == 0,
         },
         new Tweak
         {
-            Id = "theme.system", Name = "Windows color mode",
+            Id = "theme.system", Category = TweakCategory.Explorer, Name = "Windows color mode",
             Ops = s => OptBool(Personalize, "SystemUsesLightTheme", s.General.DarkSystemMode, invert: true),
             Capture = s => s.General.DarkSystemMode = (RegIo.GetDword(Personalize, "SystemUsesLightTheme") ?? 1) == 0,
         },
         new Tweak
         {
-            Id = "taskbar.showdesktop", Name = "Show desktop corner",
+            Id = "taskbar.showdesktop", Category = TweakCategory.Taskbar, Name = "Show desktop corner",
             Ops = s => OptBool(Adv, "TaskbarSd", s.Taskbar.ShowDesktopCorner),
             Capture = s => s.Taskbar.ShowDesktopCorner = (RegIo.GetDword(Adv, "TaskbarSd") ?? 1) != 0,
         },
         new Tweak
         {
-            Id = "taskbar.badges", Name = "Taskbar badges",
+            Id = "taskbar.badges", Category = TweakCategory.Taskbar, Name = "Taskbar badges",
             Ops = s => OptBool(Adv, "TaskbarBadges", s.Taskbar.ShowBadges),
             Capture = s => s.Taskbar.ShowBadges = (RegIo.GetDword(Adv, "TaskbarBadges") ?? 1) != 0,
         },
         new Tweak
         {
-            Id = "explorer.recent", Name = "Recent files in Explorer",
+            Id = "explorer.recent", Category = TweakCategory.Explorer, Name = "Recent files in Explorer",
             Ops = s => OptBool(ExplorerKey, "ShowRecent", s.Explorer.ShowRecentFiles),
             Capture = s => s.Explorer.ShowRecentFiles = (RegIo.GetDword(ExplorerKey, "ShowRecent") ?? 1) != 0,
         },
         new Tweak
         {
-            Id = "explorer.frequent", Name = "Frequent folders in Explorer",
+            Id = "explorer.frequent", Category = TweakCategory.Explorer, Name = "Frequent folders in Explorer",
             Ops = s => OptBool(ExplorerKey, "ShowFrequent", s.Explorer.ShowFrequentFolders),
             Capture = s => s.Explorer.ShowFrequentFolders = (RegIo.GetDword(ExplorerKey, "ShowFrequent") ?? 1) != 0,
         },
         new Tweak
         {
-            Id = "start.trackdocs", Name = "Recent files in Windows Start",
+            Id = "start.trackdocs", Category = TweakCategory.Explorer, Name = "Recent files in Windows Start",
             Ops = s => OptBool(Adv, "Start_TrackDocs", s.Explorer.StartTrackDocs),
             Capture = s => s.Explorer.StartTrackDocs = (RegIo.GetDword(Adv, "Start_TrackDocs") ?? 1) != 0,
         },
         new Tweak
         {
-            Id = "start.trackapps", Name = "Recent apps in Windows Start",
+            Id = "start.trackapps", Category = TweakCategory.Explorer, Name = "Recent apps in Windows Start",
             Ops = s => OptBool(Adv, "Start_TrackProgs", s.Explorer.StartTrackApps),
             Capture = s => s.Explorer.StartTrackApps = (RegIo.GetDword(Adv, "Start_TrackProgs") ?? 1) != 0,
         },
         new Tweak
         {
-            Id = "explorer.classicalttab", Name = "Classic Alt+Tab", NeedsRestart = true,
+            Id = "explorer.classicalttab", Category = TweakCategory.Explorer, Name = "Classic Alt+Tab", NeedsRestart = true,
             // 1 = classic grid; absent = modern. Off deletes the value.
             Ops = s => s.Explorer.ClassicAltTab is bool b
                 ? One(b ? Op.Dword(ExplorerKey, "AltTabSettings", 1) : Op.Delete(ExplorerKey, "AltTabSettings"))
@@ -349,24 +356,24 @@ public static class TweakEngine
             (CdmKey, "SubscribedContent-338393Enabled"), (CdmKey, "SubscribedContent-353694Enabled"), (CdmKey, "SubscribedContent-353696Enabled")),
         new Tweak
         {
-            Id = "cleanup.welcome", Name = "Welcome experience",
+            Id = "cleanup.welcome", Category = TweakCategory.Extras, Name = "Welcome experience",
             Ops = s => Group(s.Cleanup.DisableWelcomeExperience, (CdmKey, "SubscribedContent-310093Enabled")),
             Capture = s => s.Cleanup.DisableWelcomeExperience =
                 AllZero((CdmKey, "SubscribedContent-310093Enabled"), (EngagementKey, "ScoobeSystemSettingEnabled")),
         },
-        new Tweak { Id = "cleanup.scoobe", Name = "Finish setting up your device", Ops = ScoobeOps },
+        new Tweak { Id = "cleanup.scoobe", Category = TweakCategory.Extras, Name = "Finish setting up your device", Ops = ScoobeOps },
         Cleanup("cleanup.explorerads", "Explorer ads", s => s.Cleanup.DisableExplorerAds,
             (s, v) => s.Cleanup.DisableExplorerAds = v, false, (Adv, "ShowSyncProviderNotifications")),
         Cleanup("cleanup.startaccount", "Start account notifications", s => s.Cleanup.DisableStartAccountNotifications,
             (s, v) => s.Cleanup.DisableStartAccountNotifications = v, false, (Adv, "Start_AccountNotifications")),
         new Tweak
         {
-            Id = "cleanup.onedrive", Name = "OneDrive prompts", Ops = OneDriveOps,
+            Id = "cleanup.onedrive", Category = TweakCategory.Extras, Name = "OneDrive prompts", Ops = OneDriveOps,
             Capture = s => s.Cleanup.DisableOneDrivePrompts = OneDriveDisabledNow(),
         },
         new Tweak
         {
-            Id = "start.layout", Name = "Windows Start layout",
+            Id = "start.layout", Category = TweakCategory.Explorer, Name = "Windows Start layout",
             Ops = s => s.Explorer.StartLayout is int l ? One(Op.Dword(Adv, "Start_Layout", Math.Clamp(l, 0, 2))) : new List<Op>(),
             Capture = s => s.Explorer.StartLayout = Math.Clamp(RegIo.GetDword(Adv, "Start_Layout") ?? 0, 0, 2),
         },
@@ -414,6 +421,15 @@ public static class TweakEngine
 
     // ---- public API ----
 
+    /// <summary>True when the global switch and the category's own switch are both on.</summary>
+    public static bool CategoryEnabled(AppSettings s, TweakCategory c) => s.General.ManageTweaks && c switch
+    {
+        TweakCategory.Taskbar => s.General.ManageTaskbar,
+        TweakCategory.Explorer => s.General.ManageExplorer,
+        TweakCategory.Extras => s.General.ManageExtras,
+        _ => false,
+    };
+
     /// <summary>Reads the current Windows state into the settings (used on first run).</summary>
     public static void CaptureCurrentState(AppSettings settings)
     {
@@ -460,6 +476,7 @@ public static class TweakEngine
             if (!settings.General.ManageTweaks) return result;
             foreach (var t in Tweaks)
             {
+                if (!CategoryEnabled(settings, t.Category)) continue; // off = leave that category alone
                 try
                 {
                     bool changed = false;
@@ -510,6 +527,84 @@ public static class TweakEngine
             }
         }
         catch (Exception ex) { Log.Error("RestoreAll failed", ex); }
+    }
+
+    /// <summary>
+    /// Reverts only the values EzShell backed up for the tweaks of one category ("Reset this page"), then restarts
+    /// Explorer only if a reverted tweak needs it (and <paramref name="restartExplorerIfNeeded"/>). Returns the
+    /// number of restored registry entries. Never throws; blocks (registry + possibly Explorer restart), so call off the UI thread.
+    /// </summary>
+    public static int RestoreCategory(TweakCategory category, bool restartExplorerIfNeeded = true)
+    {
+        try
+        {
+            bool needsRestart = false, autoHide = false;
+            int count = 0;
+            lock (Gate)
+            {
+                foreach (var t in Tweaks.Where(t => t.Category == category))
+                {
+                    var (values, trees) = KeysOf(t);
+                    int n = RegistryBackup.RevertMatching(e => e.Type == "tree"
+                        ? trees.Contains(e.Key)
+                        : values.Contains(e.Key + "\\" + e.Name));
+                    if (n == 0) continue;
+                    count += n;
+                    needsRestart |= t.NeedsRestart;
+                    autoHide |= t.Id == "taskbar.autohide";
+                }
+                if (autoHide)
+                {
+                    var b = ReadStuckRects();
+                    if (b != null) SetAutoHideLive((b[8] & 0x01) != 0);
+                }
+            }
+            Log.Info($"Restored {count} registry entries of category {category}");
+            if (count > 0)
+            {
+                NativeMethods.BroadcastSettingChange();
+                if (needsRestart && restartExplorerIfNeeded) ExplorerRestart.Restart();
+            }
+            return count;
+        }
+        catch (Exception ex) { Log.Error($"RestoreCategory({category}) failed", ex); return 0; }
+    }
+
+    /// <summary>
+    /// Every (key\name) value and tree root a tweak can touch: probes Ops with all switches on and all off,
+    /// plus the explicitly declared <see cref="Tweak.Also"/> values.
+    /// </summary>
+    private static (HashSet<string> Values, HashSet<string> Trees) KeysOf(Tweak t)
+    {
+        var values = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var trees = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var on in new[] { true, false })
+        {
+            try
+            {
+                var probe = new AppSettings();
+                SetAllToggles(probe.General, on); SetAllToggles(probe.Taskbar, on);
+                SetAllToggles(probe.Explorer, on); SetAllToggles(probe.Cleanup, on);
+                foreach (var op in t.Ops(probe))
+                {
+                    if (op.BackupRoot != null || op.Type == OpType.DeleteTree) trees.Add(op.BackupRoot ?? op.Key);
+                    else values.Add(op.Key + "\\" + op.Name);
+                }
+            }
+            catch (Exception ex) { Log.Warn($"Probing '{t.Id}' failed: {ex.Message}"); }
+        }
+        if (t.Also != null) foreach (var (k, n) in t.Also) values.Add(k + "\\" + n);
+        return (values, trees);
+    }
+
+    private static void SetAllToggles(object target, bool on)
+    {
+        foreach (var p in target.GetType().GetProperties())
+        {
+            if (!p.CanWrite) continue;
+            if (p.PropertyType == typeof(bool) || p.PropertyType == typeof(bool?)) p.SetValue(target, on);
+            else if (p.PropertyType == typeof(int?)) p.SetValue(target, on ? 0 : 1);
+        }
     }
 
     /// <summary>Applies one op; returns true if something was changed.</summary>
