@@ -82,6 +82,7 @@ public partial class SettingsWindow : Window
 
         // Settings added in newer versions may be null (never captured): fill them with the current Windows state.
         TweakEngine.CaptureMissing(_settings);
+        FillMissingRightColumn(_settings);
 
         VersionText.Text = "Version " + (typeof(App).Assembly.GetName().Version?.ToString(3) ?? "0.1.0");
 
@@ -243,10 +244,49 @@ public partial class SettingsWindow : Window
     {
         try
         {
+            if (!IsValidTint(TintBox.Text))
+            {
+                // ParseColor silently falls back to a default colour; show "invalid" instead of a misleading swatch.
+                TintSwatch.Background = Brushes.Transparent;
+                TintSwatch.BorderBrush = Brushes.Red;
+                return;
+            }
+            TintSwatch.SetResourceReference(Border.BorderBrushProperty, "ControlBorderBrush");
             TaskbarStyler.ParseColor(TintBox.Text, out byte a, out byte r, out byte g, out byte b);
             TintSwatch.Background = new SolidColorBrush(Color.FromArgb(a, r, g, b));
         }
         catch { }
+    }
+
+    private static bool IsValidTint(string? text) =>
+        text != null && System.Text.RegularExpressions.Regex.IsMatch(text.Trim(), "^#?([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$");
+
+    private static void FillMissingRightColumn(AppSettings s)
+    {
+        s.StartMenu.RightColumn ??= new Dictionary<string, RightItemMode>();
+        foreach (var kv in new StartMenuSettings().RightColumn)
+            s.StartMenu.RightColumn.TryAdd(kv.Key, kv.Value);
+    }
+
+    /// <summary>Returns a user-facing problem with the settings, or null when they are safe to save and apply.</summary>
+    private static string? Validate(AppSettings s)
+    {
+        if (s.General == null || s.StartMenu == null || s.Taskbar == null || s.Explorer == null)
+            return "A settings section is missing.";
+        var sm = s.StartMenu; var tb = s.Taskbar;
+        if (!Enum.IsDefined(sm.WinKeyOpens) || !Enum.IsDefined(sm.StartButtonOpens) || !Enum.IsDefined(sm.Theme)
+            || !Enum.IsDefined(sm.PowerButtonAction) || !Enum.IsDefined(tb.Alignment) || !Enum.IsDefined(tb.Search)
+            || !Enum.IsDefined(tb.Combine) || !Enum.IsDefined(tb.CombineOtherMonitors) || !Enum.IsDefined(tb.Appearance))
+            return "A setting has an unknown option value.";
+        if (sm.RecentProgramsCount < 0 || sm.RecentProgramsCount > 30)
+            return "The number of recent programs must be between 0 and 30.";
+        if (s.Explorer.StartLayout is < 0 or > 2)
+            return "The Windows Start layout must be 0, 1 or 2.";
+        if (sm.RightColumn == null || sm.RightColumn.Values.Any(v => !Enum.IsDefined(v)))
+            return "The Start menu right column has invalid entries.";
+        if (!IsValidTint(tb.TintColor))
+            return "The taskbar tint color must look like #AARRGGBB (or #RRGGBB).";
+        return null;
     }
 
     // ---------- apply ----------
@@ -254,7 +294,14 @@ public partial class SettingsWindow : Window
     private async Task<ApplyResult?> ApplyAsync()
     {
         if (_busy) return null;
-        _busy = true;
+        var problem = Validate(_settings);
+        if (problem != null)
+        {
+            _failures = new List<string> { "Not applied: " + problem };
+            UpdateInfoBar();
+            return null;
+        }
+        SetBusy(true);
         try
         {
             try { _settings.Save(); }
@@ -283,7 +330,14 @@ public partial class SettingsWindow : Window
             Log.Error("Apply failed", ex);
             return null;
         }
-        finally { _busy = false; }
+        finally { SetBusy(false); }
+    }
+
+    /// <summary>While a background apply/restore runs, lock the UI so edits can't race with the worker thread.</summary>
+    private void SetBusy(bool busy)
+    {
+        _busy = busy;
+        if (Content is UIElement root) root.IsEnabled = !busy;
     }
 
     private void UpdateInfoBar()
@@ -298,9 +352,15 @@ public partial class SettingsWindow : Window
 
     private async Task RestartExplorerAsync()
     {
-        await Task.Run(ExplorerRestart.Restart);
-        _pendingRestart = false;
-        UpdateInfoBar();
+        if (_busy) return;
+        SetBusy(true);
+        try
+        {
+            await Task.Run(ExplorerRestart.Restart);
+            _pendingRestart = false;
+            UpdateInfoBar();
+        }
+        finally { SetBusy(false); }
     }
 
     private async void Apply_Click(object sender, RoutedEventArgs e) => await ApplyAsync();
@@ -331,6 +391,7 @@ public partial class SettingsWindow : Window
     {
         base.OnClosing(e);
         if (_closeApproved || e.Cancel) return;
+        if (_busy) { e.Cancel = true; return; } // an apply/restart is still running on a worker thread
         try
         {
             if (Snap() == _snapshot) return;
@@ -339,7 +400,22 @@ public partial class SettingsWindow : Window
             if (answer == MessageBoxResult.Cancel) { e.Cancel = true; return; }
             if (answer == MessageBoxResult.Yes)
             {
-                _settings.Save();
+                var problem = Validate(_settings);
+                if (problem != null)
+                {
+                    MessageBox.Show(this, "Can't apply: " + problem, "ShellRevive", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    e.Cancel = true;
+                    return;
+                }
+                try { _settings.Save(); }
+                catch (Exception ex)
+                {
+                    // Don't close and silently drop the user's edits.
+                    Log.Error("Saving settings failed", ex);
+                    MessageBox.Show(this, "Couldn't save settings: " + ex.Message, "ShellRevive", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    e.Cancel = true;
+                    return;
+                }
                 if (_settings.General.ManageTweaks) TweakEngine.ApplyAll(_settings, restartExplorerIfNeeded: false);
             }
             else RestoreSnapshot();
@@ -369,6 +445,7 @@ public partial class SettingsWindow : Window
     {
         try
         {
+            if (_busy) return;
             string id = (string)((FrameworkElement)sender).Tag;
             string name = id switch { "win7" => "Windows 7 style", "win10" => "Windows 10 style", _ => "Proper Windows 11" };
             var ok = MessageBox.Show(this,
@@ -461,8 +538,23 @@ public partial class SettingsWindow : Window
         {
             var dlg = new OpenFileDialog { Title = "Import ShellRevive settings", Filter = "JSON files (*.json)|*.json" };
             if (dlg.ShowDialog(this) != true) return;
-            var imported = JsonSerializer.Deserialize<AppSettings>(System.IO.File.ReadAllText(dlg.FileName), AppSettings.JsonOptions);
+            if (_busy) return;
+            var text = System.IO.File.ReadAllText(dlg.FileName);
+            // An unrelated JSON object would otherwise deserialize to all-defaults and silently reset everything.
+            using (var doc = JsonDocument.Parse(text))
+            {
+                if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+                    !new[] { "General", "StartMenu", "Taskbar", "Explorer" }.Any(k =>
+                        doc.RootElement.EnumerateObject().Any(p => p.NameEquals(k) || string.Equals(p.Name, k, StringComparison.OrdinalIgnoreCase))))
+                    throw new InvalidDataException("This doesn't look like a ShellRevive settings file.");
+            }
+            var imported = JsonSerializer.Deserialize<AppSettings>(text, AppSettings.JsonOptions);
             if (imported == null) throw new InvalidDataException("The file is empty.");
+            if (imported.General == null || imported.StartMenu == null || imported.Taskbar == null || imported.Explorer == null)
+                throw new InvalidDataException("The file is missing a settings section.");
+            FillMissingRightColumn(imported);
+            var bad = Validate(imported);
+            if (bad != null) throw new InvalidDataException(bad);
             // Keep this machine's own startup / first-run state.
             imported.General.RunAtStartup = _settings.General.RunAtStartup;
             imported.General.ShowTrayIcon = _settings.General.ShowTrayIcon;
@@ -499,13 +591,18 @@ public partial class SettingsWindow : Window
             var ok = MessageBox.Show(this,
                 "This puts every Windows setting ShellRevive changed back to what it was before, turns off \"Manage Windows tweaks\" and restarts Explorer.\n\nContinue?",
                 "Restore all Windows defaults", MessageBoxButton.YesNo, MessageBoxImage.Warning);
-            if (ok != MessageBoxResult.Yes) return;
-            await Task.Run(TweakEngine.RestoreAll);
-            await Task.Run(() => TweakEngine.CaptureCurrentState(_settings));
-            _settings.General.ManageTweaks = false;
-            _settings.Save();
-            _pendingRestart = false;
-            _failures.Clear();
+            if (ok != MessageBoxResult.Yes || _busy) return;
+            SetBusy(true);
+            try
+            {
+                await Task.Run(TweakEngine.RestoreAll);
+                await Task.Run(() => TweakEngine.CaptureCurrentState(_settings));
+                _settings.General.ManageTweaks = false;
+                _settings.Save();
+                _pendingRestart = false;
+                _failures.Clear();
+            }
+            finally { SetBusy(false); }
             BindAll();
             UpdateInfoBar();
         }
