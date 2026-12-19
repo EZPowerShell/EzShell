@@ -1,0 +1,487 @@
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using EzShell.Core;
+
+namespace EzShell.StartMenu;
+
+internal enum AppKind { Shortcut, StoreApp, Program, Setting }
+
+/// <summary>Something the menu can launch.</summary>
+internal sealed class AppEntry
+{
+    public AppEntry(string name, string path, AppKind kind, string? arguments = null, string? iconPath = null)
+    {
+        Name = name;
+        Path = path;
+        Kind = kind;
+        Arguments = arguments;
+        IconPath = iconPath;
+        SearchName = Fold(name);
+        Words = SearchName.Split(WordSeparators, StringSplitOptions.RemoveEmptyEntries);
+        Initials = string.Concat(Words.Select(w => w[0]));
+    }
+
+    /// <summary>Lowercases and strips diacritics so "cafe" finds "Caf\u00e9".</summary>
+    public static string Fold(string s)
+    {
+        s = s.ToLowerInvariant();
+        bool ascii = true;
+        foreach (char c in s) if (c > 127) { ascii = false; break; }
+        if (ascii) return s;
+        try
+        {
+            var sb = new System.Text.StringBuilder(s.Length);
+            foreach (char c in s.Normalize(System.Text.NormalizationForm.FormD))
+                if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark)
+                    sb.Append(c);
+            return sb.ToString().Normalize(System.Text.NormalizationForm.FormC);
+        }
+        catch (ArgumentException) { return s; } // invalid surrogates
+    }
+
+    private static readonly char[] WordSeparators = { ' ', '-', '_', '.', '(', ')', '&', ',', '+', '/' };
+
+    public string Name { get; }
+    /// <summary>.lnk/.exe/.url path, "shell:AppsFolder\AUMID", or a command/URI for settings.</summary>
+    public string Path { get; }
+    public AppKind Kind { get; }
+    public string? Arguments { get; }
+    /// <summary>Path used to load the icon when <see cref="Path"/> is not parseable by the shell.</summary>
+    public string? IconPath { get; init; }
+    /// <summary>Extra lowercase keywords matched by search (settings only).</summary>
+    public string[] Keywords { get; init; } = Array.Empty<string>();
+    public string SearchName { get; }
+    public string[] Words { get; }
+    public string Initials { get; }
+
+    public string IconSource => IconPath ?? Path;
+    public bool CanPin => Kind != AppKind.Setting;
+    public bool CanRunAsAdmin => Kind is AppKind.Shortcut or AppKind.Program;
+    public bool HasFileLocation => Kind is AppKind.Shortcut or AppKind.Program;
+}
+
+/// <summary>A merged Start Menu folder (common + per-user).</summary>
+internal sealed class FolderNode
+{
+    public FolderNode(string name) { Name = name; }
+    public string Name { get; }
+    public List<string> Directories { get; } = new();
+    public List<FolderNode> Folders { get; } = new();
+    public List<AppEntry> Items { get; } = new();
+}
+
+/// <summary>Immutable result of one indexing pass.</summary>
+internal sealed class IndexSnapshot
+{
+    public static readonly IndexSnapshot Empty = new(new List<AppEntry>(), new FolderNode("Programs")) { IsLoaded = false };
+
+    public IndexSnapshot(List<AppEntry> apps, FolderNode root, IEnumerable<string>? appsFolderPaths = null)
+    {
+        Apps = apps;
+        Root = root;
+        ByPath = new Dictionary<string, AppEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var a in apps) ByPath.TryAdd(a.Path, a);
+        AppsFolderPaths = new HashSet<string>(appsFolderPaths ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>False only for the placeholder used before the first indexing pass has finished.</summary>
+    public bool IsLoaded { get; private init; } = true;
+
+    /// <summary>
+    /// Every "shell:AppsFolder\..." path seen while indexing, including the ones hidden from
+    /// <see cref="Apps"/> because a shortcut has the same name. Empty when enumeration failed.
+    /// </summary>
+    public HashSet<string> AppsFolderPaths { get; }
+
+    /// <summary>
+    /// True when the index can tell whether an AppsFolder path still exists: the first pass is done
+    /// and shell:AppsFolder enumeration returned something.
+    /// </summary>
+    public bool CanCheckAppsFolder => IsLoaded && AppsFolderPaths.Count > 0;
+
+    public List<AppEntry> Apps { get; }
+    public FolderNode Root { get; }
+    public Dictionary<string, AppEntry> ByPath { get; }
+}
+
+/// <summary>
+/// Indexes Start Menu shortcuts and shell:AppsFolder entries on a background STA thread.
+/// Re-indexes on file system changes (debounced) and every few minutes.
+/// </summary>
+internal sealed class AppIndex : IDisposable
+{
+    public const string AppsFolderPrefix = @"shell:AppsFolder\";
+    private static readonly string[] ShortcutExtensions = { ".lnk", ".url", ".appref-ms" };
+
+    private readonly AutoResetEvent _wake = new(false);
+    private readonly List<FileSystemWatcher> _watchers = new();
+    private Thread? _thread;
+    private Timer? _debounce;
+    private volatile bool _stop;
+    private volatile IndexSnapshot _snapshot = IndexSnapshot.Empty;
+
+    /// <summary>Raised on the index thread after a new snapshot is available.</summary>
+    public event Action? Updated;
+
+    public IndexSnapshot Snapshot => _snapshot;
+
+    public static string CommonPrograms => Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms);
+    public static string UserPrograms => Environment.GetFolderPath(Environment.SpecialFolder.Programs);
+
+    public void Start()
+    {
+        if (_thread != null) return;
+        _thread = new Thread(Worker) { IsBackground = true, Name = "EzShell app index", Priority = ThreadPriority.BelowNormal };
+        _thread.SetApartmentState(ApartmentState.STA);
+        _thread.Start();
+
+        _debounce = new Timer(_ => _wake.Set(), null, Timeout.Infinite, Timeout.Infinite);
+        foreach (var dir in new[] { CommonPrograms, UserPrograms })
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) continue;
+                var w = new FileSystemWatcher(dir)
+                {
+                    IncludeSubdirectories = true,
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName,
+                };
+                FileSystemEventHandler h = (_, _) => ScheduleRefresh();
+                w.Created += h;
+                w.Deleted += h;
+                w.Renamed += (_, _) => ScheduleRefresh();
+                w.InternalBufferSize = 64 * 1024;
+                // Buffer overflow (e.g. a big installer) loses events: rescan instead of staying stale.
+                w.Error += (_, e) =>
+                {
+                    Log.Warn($"Start Menu watcher error: {e.GetException().Message}");
+                    ScheduleRefresh();
+                };
+                w.EnableRaisingEvents = true;
+                _watchers.Add(w);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"Cannot watch {dir}: {ex.Message}");
+            }
+        }
+    }
+
+    public void ScheduleRefresh()
+    {
+        try { _debounce?.Change(3000, Timeout.Infinite); } catch (ObjectDisposedException) { }
+    }
+
+    public void RefreshNow() => _wake.Set();
+
+    public void Dispose()
+    {
+        _stop = true;
+        foreach (var w in _watchers)
+        {
+            try { w.EnableRaisingEvents = false; w.Dispose(); } catch { }
+        }
+        _watchers.Clear();
+        _debounce?.Dispose();
+        _debounce = null;
+        try { _wake.Set(); } catch { }
+    }
+
+    private void Worker()
+    {
+        while (!_stop)
+        {
+            try
+            {
+                var sw = Stopwatch.StartNew();
+                var snap = Build();
+                _snapshot = snap;
+                Log.Info($"App index: {snap.Apps.Count} entries in {sw.ElapsedMilliseconds} ms");
+                Updated?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Building the app index failed", ex);
+            }
+            try { _wake.WaitOne(TimeSpan.FromMinutes(5)); } catch { return; }
+        }
+    }
+
+    private static IndexSnapshot Build()
+    {
+        var root = new FolderNode("Programs");
+        foreach (var dir in new[] { CommonPrograms, UserPrograms })
+        {
+            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                ScanInto(root, dir, 0);
+        }
+        SortTree(root);
+
+        var apps = new List<AppEntry>();
+        CollectApps(root, apps);
+        var names = new HashSet<string>(apps.Select(a => a.Name), StringComparer.OrdinalIgnoreCase);
+
+        var appsFolder = EnumerateAppsFolder();
+        foreach (var app in appsFolder)
+        {
+            if (names.Add(app.Name))
+            {
+                apps.Add(app);
+                root.Items.Add(app);
+            }
+        }
+        root.Items.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase));
+        return new IndexSnapshot(apps, root, appsFolder.Select(a => a.Path));
+    }
+
+    private static void ScanInto(FolderNode node, string dir, int depth)
+    {
+        if (depth > 8) return;
+        node.Directories.Add(dir);
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(dir))
+            {
+                string ext = Path.GetExtension(file);
+                if (!ShortcutExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase)) continue;
+                string name = DisplayName(file, stripExtension: true);
+                if (node.Items.Any(i => string.Equals(i.Name, name, StringComparison.OrdinalIgnoreCase))) continue;
+                node.Items.Add(new AppEntry(name, file, AppKind.Shortcut));
+            }
+            foreach (var sub in Directory.EnumerateDirectories(dir))
+            {
+                try
+                {
+                    var attr = File.GetAttributes(sub);
+                    if ((attr & FileAttributes.Hidden) != 0) continue;
+                }
+                catch { continue; }
+                // Merge the common and per-user copies by their on-disk name (the localized names can
+                // differ if only one of them has a desktop.ini), but show the localized name.
+                string rawName = Path.GetFileName(sub);
+                string name = DisplayName(sub, stripExtension: false);
+                var child = node.Folders.FirstOrDefault(f =>
+                    string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)
+                    || f.Directories.Any(d => string.Equals(Path.GetFileName(d), rawName, StringComparison.OrdinalIgnoreCase)));
+                if (child == null)
+                {
+                    child = new FolderNode(name);
+                    node.Folders.Add(child);
+                }
+                ScanInto(child, sub, depth + 1);
+            }
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            // Skip unreadable folders.
+        }
+    }
+
+    /// <summary>
+    /// Localized shell display name of a Start Menu file or folder (desktop.ini LocalizedResourceName /
+    /// [LocalizedFileNames]), falling back to the file name.
+    /// </summary>
+    private static string DisplayName(string path, bool stripExtension)
+    {
+        string fallback = stripExtension ? Path.GetFileNameWithoutExtension(path) : Path.GetFileName(path);
+        string? name = Native.GetShellDisplayName(path);
+        if (string.IsNullOrWhiteSpace(name)) return fallback;
+        if (stripExtension)
+        {
+            // With "show file extensions" on, some types (e.g. .appref-ms) keep their extension.
+            string ext = Path.GetExtension(path);
+            if (ext.Length > 0 && name.Length > ext.Length && name.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
+                name = name.Substring(0, name.Length - ext.Length);
+        }
+        return name.Trim().Length == 0 ? fallback : name.Trim();
+    }
+
+    private static void SortTree(FolderNode node)
+    {
+        node.Items.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase));
+        node.Folders.RemoveAll(f => IsEmpty(f));
+        node.Folders.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase));
+        foreach (var f in node.Folders) SortTree(f);
+    }
+
+    private static bool IsEmpty(FolderNode f) => f.Items.Count == 0 && f.Folders.All(IsEmpty);
+
+    private static void CollectApps(FolderNode node, List<AppEntry> into)
+    {
+        into.AddRange(node.Items);
+        foreach (var f in node.Folders) CollectApps(f, into);
+    }
+
+    /// <summary>Lists shell:AppsFolder (Store apps and registered desktop apps). Must run on an STA thread.</summary>
+    private static List<AppEntry> EnumerateAppsFolder()
+    {
+        var result = new List<AppEntry>();
+        object? shell = null;
+        dynamic? folder = null;
+        dynamic? items = null;
+        try
+        {
+            var type = Type.GetTypeFromProgID("Shell.Application");
+            if (type == null) return result;
+            shell = Activator.CreateInstance(type);
+            if (shell == null) return result;
+            dynamic sh = shell;
+            folder = sh.NameSpace("shell:::{4234d49b-0245-4df3-b780-3893943456e1}");
+            if (folder == null) folder = sh.NameSpace("shell:AppsFolder");
+            if (folder == null) return result;
+            items = folder.Items();
+            int count = items.Count;
+            for (int i = 0; i < count; i++)
+            {
+                dynamic? item = null;
+                try
+                {
+                    item = items.Item(i);
+                    if (item == null) continue;
+                    string? name = item.Name as string;
+                    string? path = item.Path as string;
+                    if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(path)) continue;
+                    if (path.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
+                    result.Add(new AppEntry(name, AppsFolderPrefix + path, AppKind.StoreApp));
+                }
+                catch
+                {
+                    // Skip odd items.
+                }
+                finally
+                {
+                    ReleaseCom(item);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Enumerating shell:AppsFolder failed: {ex.Message}");
+        }
+        finally
+        {
+            ReleaseCom(items);
+            ReleaseCom(folder);
+            ReleaseCom(shell);
+        }
+        return result;
+    }
+
+    private static void ReleaseCom(object? o)
+    {
+        try { if (o != null && Marshal.IsComObject(o)) Marshal.FinalReleaseComObject(o); } catch { }
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Search
+
+    /// <summary>Ranked substring / word-prefix / initials search over apps and a few settings.</summary>
+    public static List<AppEntry> Search(IndexSnapshot snap, string query, RecentPrograms recents, int max, bool settings)
+    {
+        string q = AppEntry.Fold(query.Trim());
+        if (q.Length == 0) return new List<AppEntry>();
+        string[] tokens = q.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        IEnumerable<AppEntry> source = settings ? SettingsCatalog.Entries : snap.Apps;
+
+        var scored = new List<(AppEntry e, int s)>();
+        foreach (var e in source)
+        {
+            int s = Score(e, q, tokens);
+            if (s <= 0) continue;
+            if (!settings)
+            {
+                s += Math.Min(recents.CountFor(e.Path) * 10, 100);
+                if (!q.Contains("uninstall") && e.SearchName.Contains("uninstall")) s -= 250;
+            }
+            if (s > 0) scored.Add((e, s));
+        }
+        return scored
+            .OrderByDescending(x => x.s)
+            .ThenBy(x => x.e.Name.Length)
+            .ThenBy(x => x.e.Name, StringComparer.CurrentCultureIgnoreCase)
+            .Select(x => x.e)
+            .DistinctBy(e => e.Name.ToLowerInvariant())
+            .Take(max)
+            .ToList();
+    }
+
+    private static int Score(AppEntry e, string q, string[] tokens)
+    {
+        string n = e.SearchName;
+        if (n == q) return 1000;
+        if (n.StartsWith(q, StringComparison.Ordinal)) return 900;
+        if (e.Words.Any(w => w.StartsWith(q, StringComparison.Ordinal))) return 700;
+        if (tokens.Length > 1 && tokens.All(t => e.Words.Any(w => w.StartsWith(t, StringComparison.Ordinal)))) return 650;
+        if (q.Length >= 2 && !q.Contains(' ') && e.Initials.StartsWith(q, StringComparison.Ordinal)) return 600;
+        if (e.Keywords.Any(k => k.StartsWith(q, StringComparison.Ordinal))) return 550;
+        if (n.Contains(q, StringComparison.Ordinal)) return 400;
+        if (e.Keywords.Any(k => k.Contains(q, StringComparison.Ordinal))) return 300;
+        return 0;
+    }
+}
+
+/// <summary>A small catalog of Settings / Control Panel destinations for search.</summary>
+internal static class SettingsCatalog
+{
+    private static readonly string Sys = Environment.SystemDirectory;
+    private const string SettingsIcon = @"shell:AppsFolder\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
+
+    private static AppEntry S(string name, string uri, params string[] kw) =>
+        new(name, uri, AppKind.Setting, iconPath: SettingsIcon) { Keywords = kw };
+
+    private static AppEntry C(string name, string exe, string? args, params string[] kw) =>
+        new(name, exe, AppKind.Setting, args, ResolveIcon(exe)) { Keywords = kw };
+
+    /// <summary>regedit.exe lives in %windir%, not System32; fall back to it so the icon is found.</summary>
+    private static string ResolveIcon(string exe)
+    {
+        string inSys = Path.Combine(Sys, exe.EndsWith(".msc", StringComparison.OrdinalIgnoreCase) ? "mmc.exe" : exe);
+        if (File.Exists(inSys) || exe.EndsWith(".cpl", StringComparison.OrdinalIgnoreCase)) return inSys;
+        string inWin = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), exe);
+        return File.Exists(inWin) ? inWin : inSys;
+    }
+
+    public static readonly List<AppEntry> Entries = new()
+    {
+        S("Settings", "ms-settings:", "preferences", "options"),
+        C("Control Panel", System.IO.Path.Combine(Environment.SystemDirectory, "control.exe"), null, "settings"),
+        S("Display settings", "ms-settings:display", "screen", "resolution", "monitor", "brightness", "scale"),
+        S("Sound settings", "ms-settings:sound", "audio", "volume", "speaker", "microphone"),
+        S("Bluetooth & devices", "ms-settings:bluetooth", "bluetooth", "devices", "pair"),
+        S("Network & internet", "ms-settings:network", "wifi", "wi-fi", "ethernet", "internet", "vpn"),
+        S("Wi-Fi settings", "ms-settings:network-wifi", "wifi", "wireless"),
+        S("Personalization", "ms-settings:personalization", "theme", "colors", "dark", "light"),
+        S("Background", "ms-settings:personalization-background", "wallpaper", "desktop"),
+        S("Installed apps", "ms-settings:appsfeatures", "uninstall", "programs", "apps", "remove"),
+        S("Default apps", "ms-settings:defaultapps", "default", "browser", "associations"),
+        S("Startup apps", "ms-settings:startupapps", "startup", "autostart"),
+        S("Windows Update", "ms-settings:windowsupdate", "update", "upgrade", "patch"),
+        S("Date & time", "ms-settings:dateandtime", "clock", "timezone", "time zone"),
+        S("Language & region", "ms-settings:regionlanguage", "language", "keyboard", "locale"),
+        S("Mouse settings", "ms-settings:mousetouchpad", "mouse", "pointer", "cursor"),
+        S("Touchpad settings", "ms-settings:devices-touchpad", "touchpad", "trackpad"),
+        S("Printers & scanners", "ms-settings:printers", "printer", "scanner"),
+        S("Power & battery", "ms-settings:powersleep", "power", "sleep", "battery", "energy"),
+        S("Storage", "ms-settings:storagesense", "disk", "space", "cleanup"),
+        S("Notifications", "ms-settings:notifications", "notification", "alerts", "focus"),
+        S("Accounts", "ms-settings:yourinfo", "account", "user", "profile", "picture"),
+        S("Sign-in options", "ms-settings:signinoptions", "password", "pin", "hello", "login"),
+        S("Privacy & security", "ms-settings:privacy", "privacy", "permissions"),
+        S("Windows Security", "windowsdefender:", "antivirus", "defender", "firewall", "virus"),
+        S("About this PC", "ms-settings:about", "about", "system", "specs", "rename", "pc name"),
+        S("Taskbar settings", "ms-settings:taskbar", "taskbar"),
+        S("Multitasking", "ms-settings:multitasking", "snap", "virtual desktops", "alt tab"),
+        S("Optional features", "ms-settings:optionalfeatures", "features", "optional"),
+        C("Device Manager", "devmgmt.msc", null, "drivers", "hardware", "devices"),
+        C("Disk Management", "diskmgmt.msc", null, "partition", "format", "volume"),
+        C("Task Manager", "taskmgr.exe", null, "processes", "performance", "kill"),
+        C("Environment variables", "rundll32.exe", "sysdm.cpl,EditEnvironmentVariables", "path", "env", "variables"),
+        C("System properties", "SystemPropertiesAdvanced.exe", null, "advanced", "performance", "virtual memory"),
+        C("Programs and Features", "appwiz.cpl", null, "uninstall", "programs", "add remove"),
+        C("Network Connections", "ncpa.cpl", null, "adapter", "network adapters", "ip"),
+        C("Services", "services.msc", null, "service"),
+        C("Event Viewer", "eventvwr.msc", null, "logs", "events"),
+        C("Registry Editor", "regedit.exe", null, "registry", "regedit"),
+    };
+}

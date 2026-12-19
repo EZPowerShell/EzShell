@@ -37,7 +37,7 @@ jobs:
 
       - name: Publish (self-contained, single file)
         run: >
-          dotnet publish src/ShellRevive/ShellRevive.csproj -c Release -r win-x64
+          dotnet publish src/EzShell/EzShell.csproj -c Release -r win-x64
           --self-contained true
           -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true
@@ -55,13 +55,13 @@ jobs:
       - name: Build installer
         shell: pwsh
         run: |
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DMyAppVersion=${{ steps.ver.outputs.version }}" "/DPublishDir=..\out\publish" installer\ShellRevive.iss
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DMyAppVersion=${{ steps.ver.outputs.version }}" "/DPublishDir=..\out\publish" installer\EzShell.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Compress-Archive -Path out/publish/* -DestinationPath "installer/Output/ShellRevive-portable-${{ steps.ver.outputs.version }}.zip"
+          Compress-Archive -Path out/publish/* -DestinationPath "installer/Output/EzShell-portable-${{ steps.ver.outputs.version }}.zip"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ShellRevive-${{ steps.ver.outputs.version }}
+          name: EzShell-${{ steps.ver.outputs.version }}
           path: installer/Output/*
 
       - name: Publish "latest" pre-release (main branch)
@@ -73,11 +73,11 @@ jobs:
           gh release delete latest --yes --cleanup-tag 2>$null
           gh release create latest installer/Output/* --prerelease --target ${{ github.sha }} `
             --title "Latest build (${{ steps.ver.outputs.version }})" `
-            --notes "Automatic build of main at ${{ github.sha }}. Download ShellRevive-Setup-*.exe and run it."
+            --notes "Automatic build of main at ${{ github.sha }}. Download EzShell-Setup-*.exe and run it."
 
       - name: Publish tagged release
         if: github.ref_type == 'tag'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" installer/Output/* --title "ShellRevive ${{ steps.ver.outputs.version }}" --generate-notes
+        run: gh release create "${{ github.ref_name }}" installer/Output/* --title "EzShell ${{ steps.ver.outputs.version }}" --generate-notes

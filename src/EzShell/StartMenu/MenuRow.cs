@@ -1,0 +1,303 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+
+namespace EzShell.StartMenu;
+
+/// <summary>
+/// One clickable line in the menu: optional icon, text, optional chevron. Hover and keyboard
+/// selection share a single highlight managed by the owning window.
+/// </summary>
+internal sealed class MenuRow : Border
+{
+    public const string GlyphFont = "Segoe Fluent Icons, Segoe MDL2 Assets";
+    public const string ChevronRight = "";
+    public const string ChevronDown = "";
+    public const string ChevronLeft = "";
+
+    private readonly MenuTheme _theme;
+    private readonly Action<MenuRow?> _select;
+    private readonly TextBlock? _chevron;
+    private bool _pressed;
+    private bool _selected;
+
+    public MenuRow(MenuTheme theme, Action<MenuRow?> select, string text, int iconSize,
+                   string? chevron = null, bool bold = false, double fontSize = 13, Thickness? padding = null)
+    {
+        _theme = theme;
+        _select = select;
+        Background = Brushes.Transparent;
+        CornerRadius = new CornerRadius(4);
+        Margin = new Thickness(6, 1, 6, 1);
+        Padding = padding ?? (iconSize >= 32 ? new Thickness(6, 4, 8, 4) : new Thickness(8, 5, 8, 5));
+        SnapsToDevicePixels = true;
+        Focusable = false;
+
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        if (iconSize > 0)
+        {
+            Icon = new Image
+            {
+                Width = iconSize,
+                Height = iconSize,
+                Margin = new Thickness(0, 0, iconSize >= 32 ? 10 : 8, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Stretch = Stretch.Uniform,
+            };
+            RenderOptions.SetBitmapScalingMode(Icon, BitmapScalingMode.HighQuality);
+            grid.Children.Add(Icon);
+        }
+
+        Label = new TextBlock
+        {
+            Text = text,
+            FontSize = fontSize,
+            FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
+            Foreground = theme.Foreground,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(Label, 1);
+        grid.Children.Add(Label);
+
+        if (chevron != null)
+        {
+            _chevron = new TextBlock
+            {
+                Text = chevron,
+                FontFamily = new FontFamily(GlyphFont),
+                FontSize = 10,
+                Foreground = theme.SecondaryForeground,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 0, 0),
+            };
+            Grid.SetColumn(_chevron, 2);
+            grid.Children.Add(_chevron);
+        }
+
+        Child = grid;
+        ToolTipService.SetInitialShowDelay(this, 900);
+
+        // Full text as a tooltip, shown only when the label is cut off with an ellipsis.
+        ToolTip = MakeToolTip(theme, text, auto: true);
+        ToolTipOpening += OnToolTipOpening;
+    }
+
+    /// <summary>
+    /// While true, mouse enter/leave events do not move the highlight. Set during keyboard navigation so
+    /// that rows scrolling under a resting mouse pointer do not steal the selection; cleared by the window
+    /// as soon as the pointer really moves.
+    /// </summary>
+    public static bool HoverSuppressed { get; set; }
+
+    private const string AutoToolTipTag = "SR.AutoToolTip";
+
+    /// <summary>A tooltip that follows the menu theme (the default WPF tooltip is always light).</summary>
+    public static ToolTip MakeToolTip(MenuTheme theme, object content, bool auto = false)
+    {
+        var tip = new ToolTip
+        {
+            Content = content,
+            Background = theme.MenuBackground,
+            Foreground = theme.Foreground,
+            BorderBrush = theme.MenuBorder,
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(8, 4, 8, 5),
+            FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"),
+            FontSize = 12,
+            HasDropShadow = false,
+            Tag = auto ? AutoToolTipTag : null,
+        };
+        try
+        {
+            if (MenuFactory.Styles?["SR.ToolTip"] is Style st) tip.Style = st;
+        }
+        catch { }
+        return tip;
+    }
+
+    private void OnToolTipOpening(object sender, ToolTipEventArgs e)
+    {
+        try
+        {
+            if (ToolTip is not ToolTip tip || !Equals(tip.Tag, AutoToolTipTag)) return; // caller-provided tooltip
+            if (string.IsNullOrEmpty(Label.Text) || !IsLabelTrimmed())
+            {
+                e.Handled = true; // nothing is hidden: no tooltip
+                return;
+            }
+            tip.Content = Label.Text;
+        }
+        catch
+        {
+            e.Handled = true;
+        }
+    }
+
+    private bool IsLabelTrimmed()
+    {
+        if (Label.ActualWidth <= 0) return false;
+        var probe = new TextBlock
+        {
+            Text = Label.Text,
+            FontFamily = Label.FontFamily,
+            FontSize = Label.FontSize,
+            FontWeight = Label.FontWeight,
+            FontStyle = Label.FontStyle,
+        };
+        TextOptions.SetTextFormattingMode(probe, TextOptions.GetTextFormattingMode(Label));
+        probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return probe.DesiredSize.Width > Label.ActualWidth + 0.5;
+    }
+
+    public Image? Icon { get; }
+    public TextBlock Label { get; }
+
+    /// <summary>Runs on click / Enter.</summary>
+    public Action? Invoked { get; set; }
+    /// <summary>Builds the right-click menu (null = none).</summary>
+    public Func<ContextMenu?>? ContextMenuFactory { get; set; }
+    /// <summary>Optional payload (AppEntry, folder state...).</summary>
+    public object? Payload { get; set; }
+    /// <summary>Indentation level in the All Programs tree.</summary>
+    public int Depth { get; set; }
+    /// <summary>Called when the mouse rests on the row (used for hover-opened submenus).</summary>
+    public Action? Hovered { get; set; }
+    public Action? HoverEnded { get; set; }
+    /// <summary>Opens this row's submenu with its first entry focused (keyboard: Right / Enter / Space).</summary>
+    public Action? OpenSubmenuFromKeyboard { get; set; }
+    /// <summary>Shell path the icon was loaded from, so icons can be reloaded at another DPI.</summary>
+    public string? IconPath { get; set; }
+    /// <summary>Logical (DIP) size of the icon.</summary>
+    public int IconLogicalSize { get; set; }
+    /// <summary>True for a pinned item whose target no longer exists (drawn greyed out).</summary>
+    public bool IsUnavailable { get; private set; }
+
+    /// <summary>Greys the row out and replaces the tooltip with <paramref name="tip"/>.</summary>
+    public void MarkUnavailable(string tip)
+    {
+        IsUnavailable = true;
+        Label.Foreground = _theme.SecondaryForeground;
+        if (Icon != null) Icon.Opacity = 0.4;
+        ToolTip = MakeToolTip(_theme, tip);
+        ToolTipService.SetInitialShowDelay(this, 300);
+    }
+
+    /// <summary>Shows the row's tooltip right away for a few seconds (e.g. after trying to launch it).</summary>
+    public void FlashToolTip()
+    {
+        try
+        {
+            if (ToolTip is not ToolTip tip) return;
+            tip.PlacementTarget = this;
+            tip.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            tip.IsOpen = true;
+            var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                try { tip.IsOpen = false; } catch { }
+            };
+            timer.Start();
+        }
+        catch { }
+    }
+
+    public void SetChevron(string glyph)
+    {
+        if (_chevron != null) _chevron.Text = glyph;
+    }
+
+    public bool IsSelected
+    {
+        get => _selected;
+        set
+        {
+            _selected = value;
+            Background = value ? _theme.Hover : Brushes.Transparent;
+        }
+    }
+
+    protected override void OnMouseEnter(MouseEventArgs e)
+    {
+        base.OnMouseEnter(e);
+        if (HoverSuppressed) return;
+        _select(this);
+        Hovered?.Invoke();
+    }
+
+    protected override void OnMouseLeave(MouseEventArgs e)
+    {
+        base.OnMouseLeave(e);
+        _pressed = false;
+        HoverEnded?.Invoke();
+        if (HoverSuppressed) return;
+        if (_selected) _select(null);
+    }
+
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        base.OnMouseLeftButtonDown(e);
+        _pressed = true;
+        e.Handled = true;
+    }
+
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        base.OnMouseLeftButtonUp(e);
+        if (!_pressed) return;
+        _pressed = false;
+        e.Handled = true;
+        Invoked?.Invoke();
+    }
+
+    protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
+    {
+        base.OnMouseRightButtonUp(e);
+        e.Handled = true;
+        ShowContextMenu();
+    }
+
+    /// <summary>
+    /// Opens the right-click menu. From the keyboard (Apps key, Shift+F10) it opens next to the row
+    /// with the first item highlighted, instead of wherever the mouse pointer happens to be.
+    /// </summary>
+    public void ShowContextMenu(bool fromKeyboard = false)
+    {
+        var menu = ContextMenuFactory?.Invoke();
+        if (menu == null) return;
+        menu.PlacementTarget = this;
+        if (fromKeyboard)
+        {
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.HorizontalOffset = Math.Min(40, Math.Max(0, ActualWidth / 4));
+            menu.VerticalOffset = -2;
+            menu.Opened += (_, _) => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(() =>
+            {
+                try
+                {
+                    if (!menu.IsOpen) return;
+                    foreach (var item in menu.Items)
+                    {
+                        if (item is MenuItem mi && mi.IsEnabled && mi.Visibility == Visibility.Visible)
+                        {
+                            mi.Focus();
+                            break;
+                        }
+                    }
+                }
+                catch { }
+            }));
+        }
+        else
+        {
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
+        }
+        menu.IsOpen = true;
+    }
+}
