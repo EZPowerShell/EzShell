@@ -61,6 +61,8 @@ internal sealed class StartMenuWindow : Window
     private Border _leftHost = null!;
     private ScrollViewer _mainScroll = null!, _allScroll = null!, _searchScroll = null!;
     private StackPanel _mainPanel = null!, _allPanel = null!, _searchPanel = null!;
+    private StackPanel? _rightPanel;
+    private bool _pickingFolder;
     private MenuRow _toggleRow = null!;
     private Border _toggleSeparator = null!;
     private TextBox _search = null!;
@@ -497,8 +499,8 @@ internal sealed class StartMenuWindow : Window
     {
         try
         {
-            foreach (var panel in new Panel[] { _mainPanel, _allPanel, _searchPanel })
-                RefreshIcons(panel);
+            foreach (var panel in new Panel?[] { _mainPanel, _allPanel, _searchPanel, _rightPanel })
+                if (panel != null) RefreshIcons(panel);
         }
         catch (Exception ex)
         {
@@ -585,7 +587,10 @@ internal sealed class StartMenuWindow : Window
     {
         _theme = MenuTheme.Create(_settings.StartMenu, WantTranslucent());
         _menus?.CloseAll();
-        _menus = new MenuFactory(_theme, _icons, path => { Launcher.Launch(path); HideMenu(); });
+        _menus = new MenuFactory(_theme, _icons, path => { Launcher.Launch(path); HideMenu(); })
+        {
+            AddFolderToStartMenu = AddCustomFolder,
+        };
 
         Resources.MergedDictionaries.Clear();
         if (MenuFactory.Styles != null) Resources.MergedDictionaries.Add(MenuFactory.Styles);
@@ -765,6 +770,8 @@ internal sealed class StartMenuWindow : Window
             lastGroup = def.Group;
             items.Children.Add(BuildRightRow(def, mode == RightItemMode.Menu && def.SupportsMenu));
         }
+        AddCustomFolderRows(items, s);
+        _rightPanel = items;
         var scroll = MakeScroll(items);
         scroll.Padding = new Thickness(0);
         Grid.SetRow(scroll, 1);
@@ -773,7 +780,217 @@ internal sealed class StartMenuWindow : Window
         var power = BuildPowerButton();
         Grid.SetRow(power, 2);
         grid.Children.Add(power);
+
+        // Right-click on the empty part of the column (rows handle their own right clicks).
+        grid.MouseRightButtonUp += (_, e) =>
+        {
+            try
+            {
+                if (e.Handled) return;
+                e.Handled = true;
+                var m = _menus.Create();
+                m.Items.Add(_menus.Item("Add folder to Start menu...", PickFolderToAdd));
+                m.PlacementTarget = grid;
+                m.Placement = PlacementMode.MousePoint;
+                m.IsOpen = true;
+            }
+            catch (Exception ex) { Log.Error("Opening the right column menu failed", ex); }
+        };
         return grid;
+    }
+
+    // ---- Custom folders (right column) -----------------------------------------------------
+
+    /// <summary>Adds the user's folders (Mode Link/Menu) below the built-in items, after a separator.</summary>
+    private void AddCustomFolderRows(StackPanel items, StartMenuSettings s)
+    {
+        bool separated = false;
+        foreach (var cf in s.CustomFolders ?? new List<CustomFolder>())
+        {
+            try
+            {
+                if (cf == null || cf.Mode == RightItemMode.Hidden || string.IsNullOrWhiteSpace(cf.Path)) continue;
+                string path = ExpandFolderPath(cf.Path);
+                if (IsFolderMissing(path)) continue; // like the built-in folder items: no dead entries
+                string label = !string.IsNullOrWhiteSpace(cf.Name) ? cf.Name!.Trim() : FolderDisplayName(path);
+                var def = new RightItemDef("Custom:" + path, label, int.MaxValue,
+                                           () => Launcher.OpenFolder(path), () => path, iconPath: path);
+                if (!separated && items.Children.Count > 0) items.Children.Add(MakeSeparator());
+                separated = true;
+                var entry = cf;
+                items.Children.Add(BuildRightRow(def, cf.Mode == RightItemMode.Menu,
+                                                 contextMenu: () => BuildCustomFolderContextMenu(entry, def)));
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"Custom Start menu folder '{cf?.Path}' could not be shown: {ex.Message}");
+            }
+        }
+    }
+
+    private ContextMenu BuildCustomFolderContextMenu(CustomFolder cf, RightItemDef def)
+    {
+        var m = _menus.Create();
+        m.Items.Add(_menus.Item("Open", () => { RunSafely(def.Label, def.Open); HideMenu(); }, bold: true));
+        m.Items.Add(new Separator());
+        m.Items.Add(cf.Mode == RightItemMode.Menu
+            ? _menus.Item("Show as link", () => SetCustomFolderMode(cf.Path, RightItemMode.Link))
+            : _menus.Item("Show as menu", () => SetCustomFolderMode(cf.Path, RightItemMode.Menu)));
+        m.Items.Add(_menus.Item("Remove from Start menu", () => RemoveCustomFolder(cf.Path)));
+        m.Items.Add(new Separator());
+        m.Items.Add(_menus.Item("Add folder to Start menu...", PickFolderToAdd));
+        return m;
+    }
+
+    private static string ExpandFolderPath(string path)
+    {
+        try { return Environment.ExpandEnvironmentVariables(path.Trim()); }
+        catch { return path.Trim(); }
+    }
+
+    /// <summary>Same identity as AppSettings.Normalize uses to drop duplicates.</summary>
+    private static string CustomFolderKey(string path) => path.Trim().TrimEnd('\\');
+
+    private static bool SameFolder(string? a, string? b) =>
+        a != null && b != null && string.Equals(CustomFolderKey(a), CustomFolderKey(b), StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// True when the folder is known to be gone. Network locations count as present: Directory.Exists on
+    /// an unreachable share can block the UI thread for a long time.
+    /// </summary>
+    private static bool IsFolderMissing(string path)
+    {
+        try
+        {
+            if (!Path.IsPathRooted(path)) return true;
+            if (path.StartsWith(@"\\", StringComparison.Ordinal)) return false;
+            string? root = Path.GetPathRoot(path);
+            if (string.IsNullOrEmpty(root)) return true;
+            var type = new DriveInfo(root).DriveType;
+            if (type is DriveType.Network or DriveType.Unknown) return false;
+            if (type == DriveType.NoRootDirectory) return true;
+            return !Directory.Exists(path);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string FolderDisplayName(string path)
+    {
+        bool local = false;
+        try
+        {
+            if (!path.StartsWith(@"\\", StringComparison.Ordinal) && Path.GetPathRoot(path) is { Length: > 0 } root)
+                local = new DriveInfo(root).DriveType is not (DriveType.Network or DriveType.Unknown);
+        }
+        catch { }
+        // SHGetFileInfo honours desktop.ini names ("Local Disk (C:)", localized folders) but may touch the disk.
+        string? name = local ? GetShellDisplayName(path) : null;
+        if (!string.IsNullOrWhiteSpace(name)) return name!;
+        string trimmed = path.TrimEnd('\\');
+        string leaf = Path.GetFileName(trimmed);
+        return string.IsNullOrEmpty(leaf) ? path : leaf;
+    }
+
+    /// <summary>Adds a folder to the right column (Menu mode), or shows it again if it was hidden.</summary>
+    private void AddCustomFolder(string dir)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(dir)) return;
+            var list = _settings.StartMenu.CustomFolders ??= new List<CustomFolder>();
+            var existing = list.FirstOrDefault(f => f != null && SameFolder(f.Path, dir));
+            if (existing != null)
+            {
+                if (existing.Mode != RightItemMode.Hidden) return; // already shown
+                existing.Mode = RightItemMode.Menu;
+            }
+            else
+            {
+                list.Add(new CustomFolder { Path = dir, Mode = RightItemMode.Menu });
+            }
+            _settings.Save(); // raises Saved -> controller -> ApplySettings (rebuilds the right column)
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"Adding '{dir}' to the Start menu failed", ex);
+        }
+    }
+
+    private void RemoveCustomFolder(string path)
+    {
+        try
+        {
+            var list = _settings.StartMenu.CustomFolders;
+            if (list == null || list.RemoveAll(f => f != null && SameFolder(f.Path, path)) == 0) return;
+            _settings.Save();
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"Removing '{path}' from the Start menu failed", ex);
+        }
+    }
+
+    private void SetCustomFolderMode(string path, RightItemMode mode)
+    {
+        try
+        {
+            bool changed = false;
+            foreach (var f in _settings.StartMenu.CustomFolders ?? new List<CustomFolder>())
+            {
+                if (f == null || !SameFolder(f.Path, path) || f.Mode == mode) continue;
+                f.Mode = mode;
+                changed = true;
+            }
+            if (changed) _settings.Save();
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"Changing how '{path}' is shown failed", ex);
+        }
+    }
+
+    /// <summary>
+    /// Asks for a folder and adds it. The menu is hidden first: it is topmost, closes when it loses
+    /// activation, and would otherwise sit on top of the dialog or fight it for the foreground.
+    /// </summary>
+    private void PickFolderToAdd()
+    {
+        if (_pickingFolder) return;
+        HideMenu();
+        // Let the context menu that invoked this finish closing before a modal loop starts. Our process
+        // just received the click, so the dialog is still allowed to take the foreground.
+        Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
+        {
+            if (_pickingFolder) return;
+            _pickingFolder = true;
+            try
+            {
+                var dlg = new Microsoft.Win32.OpenFolderDialog
+                {
+                    Title = "Add folder to Start menu",
+                    Multiselect = false,
+                };
+                try
+                {
+                    var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                    if (!string.IsNullOrEmpty(home)) dlg.InitialDirectory = home;
+                }
+                catch { }
+                if (dlg.ShowDialog() == true && !string.IsNullOrWhiteSpace(dlg.FolderName))
+                    AddCustomFolder(dlg.FolderName);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("The folder picker failed", ex);
+            }
+            finally
+            {
+                _pickingFolder = false;
+            }
+        }));
     }
 
     private UIElement BuildUserHeader()
@@ -829,11 +1046,13 @@ internal sealed class StartMenuWindow : Window
         catch { return true; }
     }
 
-    private MenuRow BuildRightRow(RightItemDef def, bool asMenu)
+    private MenuRow BuildRightRow(RightItemDef def, bool asMenu, Func<ContextMenu>? contextMenu = null)
     {
         string label = def.Id == "UserFolder" ? "Personal folder" : def.Label;
-        var row = new MenuRow(_theme, Select, label, 0, asMenu ? MenuRow.ChevronRight : null,
-                              padding: new Thickness(10, 7, 8, 7));
+        int iconSize = def.IconPath != null ? 16 : 0;
+        var row = new MenuRow(_theme, Select, label, iconSize, asMenu ? MenuRow.ChevronRight : null,
+                              padding: new Thickness(10, iconSize > 0 ? 5 : 7, 8, iconSize > 0 ? 5 : 7));
+        if (iconSize > 0) RequestIcon(row, def.IconPath, iconSize);
         _rightRows.Add(row);
         if (asMenu)
         {
@@ -849,12 +1068,12 @@ internal sealed class StartMenuWindow : Window
         {
             row.Invoked = () => { RunSafely(def.Label, def.Open); HideMenu(); };
         }
-        row.ContextMenuFactory = () =>
+        row.ContextMenuFactory = contextMenu ?? (() =>
         {
             var m = _menus.Create();
             m.Items.Add(_menus.Item("Open", () => { RunSafely(def.Label, def.Open); HideMenu(); }, bold: true));
             return m;
-        };
+        });
         return row;
     }
 
@@ -1293,6 +1512,18 @@ internal sealed class StartMenuWindow : Window
                         string d = dir;
                         bool common = d.StartsWith(AppIndex.CommonPrograms, StringComparison.OrdinalIgnoreCase);
                         m.Items.Add(_menus.Item(common ? "Open all users folder" : "Open folder", () => { Launcher.OpenFolder(d); HideMenu(); }));
+                    }
+                    if (state.Node.Directories.Count > 0)
+                    {
+                        m.Items.Add(new Separator());
+                        bool several = state.Node.Directories.Count > 1;
+                        foreach (var dir in state.Node.Directories)
+                        {
+                            string d = dir;
+                            bool common = d.StartsWith(AppIndex.CommonPrograms, StringComparison.OrdinalIgnoreCase);
+                            m.Items.Add(_menus.Item(several && common ? "Add all users folder to Start menu" : "Add folder to Start menu",
+                                                    () => AddCustomFolder(d)));
+                        }
                     }
                     return m;
                 };
