@@ -67,3 +67,17 @@ begin
     Exec(ExistingExe, '--exit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Result := '';
 end;
+
+// After uninstalling, offer to delete settings, logs and the tweak backup in %AppData%\ShellRevive.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  DataDir: String;
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    DataDir := ExpandConstant('{userappdata}\ShellRevive');
+    if DirExists(DataDir) and not UninstallSilent() then
+      if MsgBox('Also delete your ShellRevive settings and logs?', mbConfirmation, MB_YESNO) = IDYES then
+        DelTree(DataDir, True, True, True);
+  end;
+end;

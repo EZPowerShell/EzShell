@@ -42,6 +42,7 @@ public partial class App : Application
         if (args.Contains("--exit"))
         {
             SignalIfExists(ExitEventName);
+            WaitForRunningInstanceToExit();
             Shutdown();
             return;
         }
@@ -49,6 +50,7 @@ public partial class App : Application
         if (args.Contains("--restore"))
         {
             SignalIfExists(ExitEventName);
+            WaitForRunningInstanceToExit();
             try
             {
                 TweakEngine.RestoreAll();
@@ -71,7 +73,7 @@ public partial class App : Application
             return;
         }
 
-        Log.Info($"ShellRevive {typeof(App).Assembly.GetName().Version} starting");
+        Log.Info($"ShellRevive {typeof(App).Assembly.GetName().Version} starting on {SystemInfo.Describe()}");
         _settings = AppSettings.Load();
 
         bool firstRun = !_settings.General.FirstRunCompleted;
@@ -171,9 +173,24 @@ public partial class App : Application
         {
             ev.Set();
             ev.Dispose();
-            // Give the running instance a moment to unhook and quit.
-            Thread.Sleep(1500);
         }
+    }
+
+    /// <summary>
+    /// Waits (up to 8 s) until the running instance has really quit: its single-instance mutex disappears
+    /// when the process exits. The installer and uninstaller rely on this so the exe isn't locked and the
+    /// tweaks aren't restored while the old instance could still re-apply them.
+    /// </summary>
+    private static void WaitForRunningInstanceToExit()
+    {
+        var deadline = Environment.TickCount64 + 8000;
+        while (Environment.TickCount64 < deadline)
+        {
+            if (!Mutex.TryOpenExisting(MutexName, out var m)) return;
+            m.Dispose();
+            Thread.Sleep(100);
+        }
+        Log.Warn("Running instance did not exit within 8 s");
     }
 
     public void ShowSettings()

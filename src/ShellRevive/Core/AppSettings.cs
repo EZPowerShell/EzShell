@@ -133,14 +133,22 @@ public sealed class AppSettings
         catch (Exception ex)
         {
             Log.Error("Failed to load settings; using defaults", ex);
+            // Keep the unreadable file for inspection instead of silently overwriting it on the next Save().
+            try { File.Copy(FilePath, FilePath + ".bad", overwrite: true); } catch { }
         }
+        // A missing or unreadable file is treated as a first run: the current Windows state is captured,
+        // so nothing gets changed to defaults behind the user's back.
         return new AppSettings();
     }
 
     public void Save()
     {
         Directory.CreateDirectory(DataDir);
-        File.WriteAllText(FilePath, JsonSerializer.Serialize(this, JsonOptions));
+        // Write to a temp file and swap it in, so a crash or power loss mid-write can't corrupt settings.json.
+        var tmp = FilePath + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOptions));
+        if (File.Exists(FilePath)) File.Replace(tmp, FilePath, null, ignoreMetadataErrors: true);
+        else File.Move(tmp, FilePath);
         Saved?.Invoke(this, EventArgs.Empty);
     }
 }
