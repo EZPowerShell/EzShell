@@ -183,8 +183,13 @@ public sealed class AppSettings
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
         var defaults = new StartMenuSettings().RightColumn;
+        // Rebuild by hand: keys differing only in case would make the copy constructor throw (and Load would
+        // then fall back to a first run), and undefined numeric enum values would make every Apply fail validation.
         var rc = StartMenu.RightColumn ?? new();
-        StartMenu.RightColumn = new Dictionary<string, RightItemMode>(rc, StringComparer.OrdinalIgnoreCase);
+        var dict = new Dictionary<string, RightItemMode>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (k, v) in rc)
+            if (!string.IsNullOrWhiteSpace(k) && Enum.IsDefined(v)) dict[k] = v;
+        StartMenu.RightColumn = dict;
         foreach (var (id, mode) in defaults)
             StartMenu.RightColumn.TryAdd(id, mode);
         StartMenu.RecentProgramsCount = Math.Clamp(StartMenu.RecentProgramsCount, 0, 30);

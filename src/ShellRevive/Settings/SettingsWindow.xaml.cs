@@ -82,7 +82,7 @@ public partial class SettingsWindow : Window
 
         // Settings added in newer versions may be null (never captured): fill them with the current Windows state.
         TweakEngine.CaptureMissing(_settings);
-        FillMissingRightColumn(_settings);
+        _settings.Normalize();
 
         VersionText.Text = "Version " + (typeof(App).Assembly.GetName().Version?.ToString(3) ?? "0.1.0");
 
@@ -261,13 +261,6 @@ public partial class SettingsWindow : Window
     private static bool IsValidTint(string? text) =>
         text != null && System.Text.RegularExpressions.Regex.IsMatch(text.Trim(), "^#?([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$");
 
-    private static void FillMissingRightColumn(AppSettings s)
-    {
-        s.StartMenu.RightColumn ??= new Dictionary<string, RightItemMode>();
-        foreach (var kv in new StartMenuSettings().RightColumn)
-            s.StartMenu.RightColumn.TryAdd(kv.Key, kv.Value);
-    }
-
     /// <summary>Returns a user-facing problem with the settings, or null when they are safe to save and apply.</summary>
     private static string? Validate(AppSettings s)
     {
@@ -319,7 +312,7 @@ public partial class SettingsWindow : Window
                 UpdateInfoBar();
                 return new ApplyResult();
             }
-            var result = await Task.Run(() => TweakEngine.ApplyAll(_settings, restartExplorerIfNeeded: false));
+            var result = await Track(Task.Run(() => TweakEngine.ApplyAll(_settings, restartExplorerIfNeeded: false)));
             if (result.NeedsRestart) _pendingRestart = true;
             _failures = result.Failures.Select(f => f.Message).ToList();
             UpdateInfoBar();
@@ -356,7 +349,7 @@ public partial class SettingsWindow : Window
         SetBusy(true);
         try
         {
-            await Task.Run(ExplorerRestart.Restart);
+            await Track(Task.Run(ExplorerRestart.Restart));
             _pendingRestart = false;
             UpdateInfoBar();
         }
@@ -391,6 +384,16 @@ public partial class SettingsWindow : Window
     /// Closes without prompting, discarding unapplied edits. Used when the app is told to quit
     /// (tray Exit, installer update or uninstall), where a modal prompt would block the shutdown.
     /// </summary>
+    private Task _work = Task.CompletedTask;
+    private Task Track(Task t) { _work = t; return t; }
+    private Task<T> Track<T>(Task<T> t) { _work = t; return t; }
+
+    /// <summary>Waits (bounded) for a running apply / restore / Explorer restart so exit can't cut it in half.</summary>
+    public void WaitForWork(TimeSpan max)
+    {
+        try { _work.Wait(max); } catch { /* the task logs its own failures */ }
+    }
+
     public void CloseDiscardingChanges()
     {
         try { if (!_busy) RestoreSnapshot(); } catch (Exception ex) { Log.Error("Discarding settings edits failed", ex); }
@@ -436,7 +439,8 @@ public partial class SettingsWindow : Window
 
     private void RestoreSnapshot()
     {
-        var old = JsonSerializer.Deserialize<AppSettings>(_snapshot, AppSettings.JsonOptions);
+        // Normalize keeps the right-column dictionary's case-insensitive comparer and defaults.
+        var old = JsonSerializer.Deserialize<AppSettings>(_snapshot, AppSettings.JsonOptions)?.Normalize();
         if (old == null) return;
         CopyProps(_settings.General, old.General);
         CopyProps(_settings.StartMenu, old.StartMenu);
@@ -563,7 +567,7 @@ public partial class SettingsWindow : Window
             if (imported == null) throw new InvalidDataException("The file is empty.");
             if (imported.General == null || imported.StartMenu == null || imported.Taskbar == null || imported.Explorer == null)
                 throw new InvalidDataException("The file is missing a settings section.");
-            FillMissingRightColumn(imported);
+            imported.Normalize();
             var bad = Validate(imported);
             if (bad != null) throw new InvalidDataException(bad);
             // Keep this machine's own startup / first-run state.
@@ -606,8 +610,8 @@ public partial class SettingsWindow : Window
             SetBusy(true);
             try
             {
-                await Task.Run(TweakEngine.RestoreAll);
-                await Task.Run(() => TweakEngine.CaptureCurrentState(_settings));
+                await Track(Task.Run(TweakEngine.RestoreAll));
+                await Track(Task.Run(() => TweakEngine.CaptureCurrentState(_settings)));
                 _settings.General.ManageTweaks = false;
                 _settings.Save();
                 _pendingRestart = false;

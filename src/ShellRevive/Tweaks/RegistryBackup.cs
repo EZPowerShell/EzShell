@@ -153,12 +153,19 @@ internal static class RegistryBackup
             if (File.Exists(FilePath))
                 _file = JsonSerializer.Deserialize<BackupFile>(File.ReadAllText(FilePath), Json);
         }
-        catch (Exception ex)
+        catch (JsonException ex)
         {
-            Log.Error("Could not read backup.json", ex);
+            Log.Error("backup.json is corrupt", ex);
             // Keep the unreadable file for manual recovery instead of silently overwriting it on the next Save.
             try { File.Move(FilePath, FilePath + ".corrupt-" + DateTime.Now.ToString("yyyyMMddHHmmss"), true); }
             catch (Exception mv) { Log.Error("Could not set aside corrupt backup.json", mv); }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Briefly locked (antivirus, backup tools): don't treat a good backup as empty, or the next write
+            // would record already-tweaked values as the "originals". Fail this call; the next one retries.
+            Log.Error("Could not read backup.json", ex);
+            throw;
         }
         return _file ??= new BackupFile();
     }

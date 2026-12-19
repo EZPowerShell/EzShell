@@ -215,13 +215,21 @@ internal sealed class InputHooks : IDisposable
     /// were removed by the system. Re-install them (and drop any half-finished Win key state, whose
     /// key-up we may have missed, so the injected Win down cannot stay stuck).
     /// </summary>
+    private int _missStreak;
+
     private void CheckHooksAlive()
     {
         try
         {
             var lii = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf<LASTINPUTINFO>() };
             if (!GetLastInputInfo(ref lii)) return;
-            if ((int)(lii.dwTime - _kbSeen) <= HookDeadMs || (int)(lii.dwTime - _mouseSeen) <= HookDeadMs) return;
+            if ((int)(lii.dwTime - _kbSeen) <= HookDeadMs || (int)(lii.dwTime - _mouseSeen) <= HookDeadMs) { _missStreak = 0; return; }
+            // Low-level hooks never see input aimed at an elevated window or the secure desktop (UAC prompt,
+            // lock screen: no foreground window), while GetLastInputInfo still advances. That isn't a dead hook.
+            if (GetForegroundWindow() == IntPtr.Zero || ForegroundIsElevated(Environment.TickCount64)) { _missStreak = 0; return; }
+            // Require two consecutive misses so one unlucky sample doesn't reset state.
+            if (++_missStreak < 2) return;
+            _missStreak = 0;
             // Win is held (auto-repeat keeps _lastWinEventTick fresh): don't pull the rug out mid-press.
             if (_winPending && Environment.TickCount64 - _lastWinEventTick < StaleWinMs) return;
 

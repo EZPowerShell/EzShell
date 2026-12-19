@@ -45,7 +45,13 @@ public static class ExplorerRestart
 
             // Don't start a second shell: the old one may have survived (elevated, access denied) or
             // Windows may have relaunched it just now.
-            if (AnyExplorer(session)) { Log.Info("Explorer already running; not starting another"); return; }
+            // Check for the shell itself (its taskbar window), not just any explorer.exe: a separate folder-window
+            // process can survive the kill, and counting it would leave the user with no taskbar.
+            if (NativeMethods.FindWindow("Shell_TrayWnd", null) != IntPtr.Zero || HasNewExplorer(session, old))
+            {
+                Log.Info("Explorer shell already running; not starting another");
+                return;
+            }
 
             var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
@@ -55,17 +61,6 @@ public static class ExplorerRestart
         {
             Log.Error("Explorer restart failed", ex);
         }
-    }
-
-    private static bool AnyExplorer(int session)
-    {
-        foreach (var p in Process.GetProcessesByName("explorer"))
-        {
-            try { if (p.SessionId == session) return true; }
-            catch { }
-            finally { p.Dispose(); }
-        }
-        return false;
     }
 
     private static bool HasNewExplorer(int session, HashSet<int> old)

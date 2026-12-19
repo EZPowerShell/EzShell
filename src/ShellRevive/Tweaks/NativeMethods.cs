@@ -85,7 +85,8 @@ internal static class NativeMethods
     {
         try
         {
-            new Thread(BroadcastSettingChange) { IsBackground = true, Name = "SettingChangeBroadcast" }.Start();
+            // Foreground thread: an exit right after a save must not drop the broadcast (bounded by SMTO_ABORTIFHUNG).
+            new Thread(BroadcastSettingChange) { IsBackground = false, Name = "SettingChangeBroadcast" }.Start();
         }
         catch (Exception ex) { Core.Log.Error("Broadcast thread failed", ex); }
     }

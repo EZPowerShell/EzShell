@@ -87,7 +87,9 @@ internal sealed class StartButtonLocator : IDisposable
         var m = mi.rcMonitor;
         if (r.Left > m.Left || r.Top > m.Top || r.Right < m.Right || r.Bottom < m.Bottom) return false;
         // A maximized window covers the whole monitor when the taskbar auto-hides; it is not full screen.
-        if (IsZoomed(fg)) return false;
+        // A maximized window with a caption isn't full screen (it can cover an auto-hidden taskbar's monitor).
+        // Captionless maximized windows are how many players and games go full screen: keep treating those as such.
+        if (IsZoomed(fg) && (GetWindowLongPtr(fg, GWL_STYLE).ToInt64() & WS_CAPTION) == WS_CAPTION) return false;
         // The desktop (Progman/WorkerW) covers the monitor too but is behind the taskbar.
         string cls = GetClassName(fg);
         return cls != "Progman" && cls != "WorkerW" && cls != "Shell_TrayWnd" && cls != "Shell_SecondaryTrayWnd";

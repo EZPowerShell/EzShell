@@ -249,6 +249,9 @@ public partial class App : Application
     private void ExitApp()
     {
         Log.Info("Exiting");
+        // Let an apply / restore / Explorer restart started from the settings window finish first: its worker
+        // is a background thread that Shutdown() would kill mid-way (half-written registry, no shell).
+        try { _settingsWindow?.WaitForWork(TimeSpan.FromSeconds(15)); } catch { }
         try { _settingsWindow?.CloseDiscardingChanges(); } catch (Exception ex) { Log.Error("Closing settings failed", ex); }
         _startMenu?.Dispose();
         _taskbarStyler?.Dispose();
