@@ -65,6 +65,11 @@ internal sealed class StartMenuWindow : Window
     private bool _backdropFailed;
     private bool _allowClose;
     private bool _hiding;
+    private bool _showing;      // inside ShowMenu: activation changes there are our own doing
+    private long _shownTick;
+    private uint _shownInput;   // GetLastInputInfo time once the menu had opened
+    private int _regrabs;
+    private const long ActivationGraceMs = 1000;
     private POINT? _anchorPoint;
 
     private View _view = View.Main;
@@ -154,7 +159,7 @@ internal sealed class StartMenuWindow : Window
         };
 
         SourceInitialized += OnSourceInitialized;
-        Deactivated += (_, _) => { if (!_hiding && IsVisible) HideMenu(); };
+        Deactivated += (_, _) => OnDeactivated();
         PreviewKeyDown += OnPreviewKeyDown;
         PreviewMouseMove += OnPreviewMouseMove;
         PreviewTextInput += OnPreviewTextInput;
@@ -205,16 +210,60 @@ internal sealed class StartMenuWindow : Window
         _iconsReleased = false;
 
         if (_hwnd == IntPtr.Zero) _hwnd = new WindowInteropHelper(this).EnsureHandle();
-        Position();
-        Show();
-        Position();
-        try { SetIconScale(VisualTreeHelper.GetDpi(this).PixelsPerDip); } // what WPF actually renders at
-        catch (Exception ex) { Log.Warn($"Reading the window DPI failed: {ex.Message}"); }
-        Activate();
-        ForceForeground();
-        FocusSearch();
-        if (_settings.StartMenu.Animations) PlayOpenAnimation();
-        _visibilityChanged(true);
+        _showing = true;
+        try
+        {
+            Position();
+            Show();
+            Position();
+            try { SetIconScale(VisualTreeHelper.GetDpi(this).PixelsPerDip); } // what WPF actually renders at
+            catch (Exception ex) { Log.Warn($"Reading the window DPI failed: {ex.Message}"); }
+            // No WPF Activate() first: its plain SetForegroundWindow is refused while another app has the
+            // foreground, and a refused call flashes the caller, which slides an auto-hide taskbar in (and the
+            // focus shuffle that follows used to close the menu again). ForceForeground uses ways that work.
+            ForceForeground();
+            FocusSearch();
+            if (_settings.StartMenu.Animations) PlayOpenAnimation();
+        }
+        finally
+        {
+            _showing = false;
+        }
+        _shownTick = Environment.TickCount64;
+        _shownInput = LastInputTime();
+        _regrabs = 0;
+        _visibilityChanged(IsVisible);
+    }
+
+    /// <summary>
+    /// Lost activation. Normally that closes the menu; but right after opening, focus can move without the user
+    /// doing anything (an auto-hide taskbar sliding in, the shell reacting to a Win key it also received, a
+    /// just-closed app handing activation on). Then the menu takes the focus back (twice at most) instead of
+    /// vanishing before it was seen. Any input since opening (click elsewhere, Alt+Tab, ...) closes it as usual.
+    /// </summary>
+    private void OnDeactivated()
+    {
+        if (_hiding || !IsVisible || _showing) return;
+        if (Environment.TickCount64 - _shownTick < ActivationGraceMs && _regrabs < 2 && LastInputTime() == _shownInput)
+        {
+            _regrabs++;
+            Log.Info("Start menu lost the focus right after opening, without user input; taking it back");
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+            {
+                if (!IsVisible || _hiding) return;
+                ForceForeground();
+                _shownInput = LastInputTime(); // our own Alt tap (if one was needed) is not user input
+                FocusSearch();
+            }));
+            return;
+        }
+        HideMenu();
+    }
+
+    private static uint LastInputTime()
+    {
+        var lii = new LASTINPUTINFO { cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<LASTINPUTINFO>() };
+        return GetLastInputInfo(ref lii) ? lii.dwTime : 0;
     }
 
     public void HideMenu()
@@ -641,8 +690,9 @@ internal sealed class StartMenuWindow : Window
         try
         {
             if (GetForegroundWindow() == _hwnd) return;
-            if (SetForegroundWindow(_hwnd) && GetForegroundWindow() == _hwnd) return;
 
+            // Sharing the foreground thread's input state first: a plain SetForegroundWindow from the background
+            // is refused and flashes (which reveals an auto-hide taskbar).
             IntPtr fg = GetForegroundWindow();
             uint fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out _) : 0;
             uint me = GetCurrentThreadId();
@@ -660,6 +710,7 @@ internal sealed class StartMenuWindow : Window
                 }
             }
             if (GetForegroundWindow() == _hwnd) return;
+            if (SetForegroundWindow(_hwnd) && GetForegroundWindow() == _hwnd) return;
 
             InputHooks.WithAltTap(() => SetForegroundWindow(_hwnd));
             if (GetForegroundWindow() != _hwnd) Log.Warn("Could not bring the Start menu to the foreground");
