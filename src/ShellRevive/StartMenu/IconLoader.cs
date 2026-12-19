@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -29,20 +30,43 @@ internal sealed class IconLoader : IDisposable
         _thread.Start();
     }
 
-    /// <summary>Physical pixels per logical pixel for new requests (set by the menu window).</summary>
-    public double Scale { get; set; } = 1.0;
+    private double _scale = 1.0;
+
+    /// <summary>
+    /// Physical pixels per logical pixel for new requests: the DPI scale of the monitor the menu is on
+    /// (set by the menu window). Icons are cached per (path, pixel size), so switching back and forth
+    /// between monitors does not reload them.
+    /// </summary>
+    public double Scale
+    {
+        get => _scale;
+        set => _scale = double.IsFinite(value) && value > 0.1 && value < 10 ? value : 1.0;
+    }
+
+    /// <summary>Remembers the latest request per Image so a slow, outdated one cannot overwrite it.</summary>
+    private static readonly DependencyProperty RequestKeyProperty = DependencyProperty.RegisterAttached(
+        "SRIconRequestKey", typeof(string), typeof(IconLoader), new PropertyMetadata(null));
 
     /// <summary>Sets <paramref name="target"/>.Source to the icon of <paramref name="path"/> when it is ready.</summary>
     public void Request(Image target, string? path, int logicalSize)
     {
         if (string.IsNullOrWhiteSpace(path)) return;
-        Request(path, logicalSize, img => { if (img != null) target.Source = img; });
+        string key = Key(path, PixelSize(logicalSize));
+        try { target.SetValue(RequestKeyProperty, key); } catch { }
+        Request(path, logicalSize, img =>
+        {
+            if (img == null) return;
+            if (target.GetValue(RequestKeyProperty) is string latest && latest != key) return; // superseded
+            target.Source = img;
+        });
     }
+
+    private int PixelSize(int logicalSize) => Math.Clamp((int)Math.Round(logicalSize * _scale), 8, 256);
 
     /// <summary>Calls <paramref name="done"/> on the UI thread with the icon (or null).</summary>
     public void Request(string path, int logicalSize, Action<ImageSource?> done)
     {
-        int px = Math.Clamp((int)Math.Round(logicalSize * Scale), 8, 256);
+        int px = PixelSize(logicalSize);
         if (_cache.TryGetValue(Key(path, px), out var cached))
         {
             done(cached);

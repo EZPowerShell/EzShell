@@ -169,6 +169,44 @@ internal sealed class MenuRow : Border
     /// <summary>Called when the mouse rests on the row (used for hover-opened submenus).</summary>
     public Action? Hovered { get; set; }
     public Action? HoverEnded { get; set; }
+    /// <summary>Opens this row's submenu with its first entry focused (keyboard: Right / Enter / Space).</summary>
+    public Action? OpenSubmenuFromKeyboard { get; set; }
+    /// <summary>Shell path the icon was loaded from, so icons can be reloaded at another DPI.</summary>
+    public string? IconPath { get; set; }
+    /// <summary>Logical (DIP) size of the icon.</summary>
+    public int IconLogicalSize { get; set; }
+    /// <summary>True for a pinned item whose target no longer exists (drawn greyed out).</summary>
+    public bool IsUnavailable { get; private set; }
+
+    /// <summary>Greys the row out and replaces the tooltip with <paramref name="tip"/>.</summary>
+    public void MarkUnavailable(string tip)
+    {
+        IsUnavailable = true;
+        Label.Foreground = _theme.SecondaryForeground;
+        if (Icon != null) Icon.Opacity = 0.4;
+        ToolTip = MakeToolTip(_theme, tip);
+        ToolTipService.SetInitialShowDelay(this, 300);
+    }
+
+    /// <summary>Shows the row's tooltip right away for a few seconds (e.g. after trying to launch it).</summary>
+    public void FlashToolTip()
+    {
+        try
+        {
+            if (ToolTip is not ToolTip tip) return;
+            tip.PlacementTarget = this;
+            tip.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            tip.IsOpen = true;
+            var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                try { tip.IsOpen = false; } catch { }
+            };
+            timer.Start();
+        }
+        catch { }
+    }
 
     public void SetChevron(string glyph)
     {

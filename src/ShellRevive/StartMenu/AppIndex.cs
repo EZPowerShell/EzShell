@@ -56,15 +56,31 @@ internal sealed class FolderNode
 /// <summary>Immutable result of one indexing pass.</summary>
 internal sealed class IndexSnapshot
 {
-    public static readonly IndexSnapshot Empty = new(new List<AppEntry>(), new FolderNode("Programs"));
+    public static readonly IndexSnapshot Empty = new(new List<AppEntry>(), new FolderNode("Programs")) { IsLoaded = false };
 
-    public IndexSnapshot(List<AppEntry> apps, FolderNode root)
+    public IndexSnapshot(List<AppEntry> apps, FolderNode root, IEnumerable<string>? appsFolderPaths = null)
     {
         Apps = apps;
         Root = root;
         ByPath = new Dictionary<string, AppEntry>(StringComparer.OrdinalIgnoreCase);
         foreach (var a in apps) ByPath.TryAdd(a.Path, a);
+        AppsFolderPaths = new HashSet<string>(appsFolderPaths ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
     }
+
+    /// <summary>False only for the placeholder used before the first indexing pass has finished.</summary>
+    public bool IsLoaded { get; private init; } = true;
+
+    /// <summary>
+    /// Every "shell:AppsFolder\..." path seen while indexing, including the ones hidden from
+    /// <see cref="Apps"/> because a shortcut has the same name. Empty when enumeration failed.
+    /// </summary>
+    public HashSet<string> AppsFolderPaths { get; }
+
+    /// <summary>
+    /// True when the index can tell whether an AppsFolder path still exists: the first pass is done
+    /// and shell:AppsFolder enumeration returned something.
+    /// </summary>
+    public bool CanCheckAppsFolder => IsLoaded && AppsFolderPaths.Count > 0;
 
     public List<AppEntry> Apps { get; }
     public FolderNode Root { get; }
@@ -182,7 +198,8 @@ internal sealed class AppIndex : IDisposable
         CollectApps(root, apps);
         var names = new HashSet<string>(apps.Select(a => a.Name), StringComparer.OrdinalIgnoreCase);
 
-        foreach (var app in EnumerateAppsFolder())
+        var appsFolder = EnumerateAppsFolder();
+        foreach (var app in appsFolder)
         {
             if (names.Add(app.Name))
             {
@@ -191,7 +208,7 @@ internal sealed class AppIndex : IDisposable
             }
         }
         root.Items.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase));
-        return new IndexSnapshot(apps, root);
+        return new IndexSnapshot(apps, root, appsFolder.Select(a => a.Path));
     }
 
     private static void ScanInto(FolderNode node, string dir, int depth)
