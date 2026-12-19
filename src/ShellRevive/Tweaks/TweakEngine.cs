@@ -161,7 +161,9 @@ public static class TweakEngine
         new Tweak
         {
             Id = "explorer.launchto", Name = "Open Explorer to",
-            Ops = s => One(Op.Dword(Adv, "LaunchTo", s.Explorer.LaunchToThisPC ? 1 : 2)),
+            // Capture maps every value except 1 to "false"; don't overwrite other choices (e.g. Downloads = 3).
+            Ops = s => s.Explorer.LaunchToThisPC ? One(Op.Dword(Adv, "LaunchTo", 1))
+                : RegIo.GetDword(Adv, "LaunchTo") is int cur && cur != 1 ? new List<Op>() : One(Op.Dword(Adv, "LaunchTo", 2)),
             Capture = s => s.Explorer.LaunchToThisPC = (RegIo.GetDword(Adv, "LaunchTo") ?? 2) == 1,
         },
         new Tweak
@@ -192,9 +194,11 @@ public static class TweakEngine
         {
             Id = "explorer.websearch", Name = "Web search in Start", NeedsRestart = true,
             // HKCU\Software\Policies is read-only for standard users, so use the per-user Search values.
+            // When off, only remove values that are 0 (what we write); never delete a user's own non-zero value.
             Ops = s => s.Explorer.DisableWebSearchInStart
                 ? new List<Op> { Op.Dword(SearchKey, "BingSearchEnabled", 0), Op.Dword(SearchKey, "CortanaConsent", 0) }
-                : new List<Op> { Op.Delete(SearchKey, "BingSearchEnabled"), Op.Delete(SearchKey, "CortanaConsent") },
+                : new[] { "BingSearchEnabled", "CortanaConsent" }
+                    .Where(n => RegIo.GetDword(SearchKey, n) == 0).Select(n => Op.Delete(SearchKey, n)).ToList(),
             Capture = s => s.Explorer.DisableWebSearchInStart =
                 RegIo.GetDword(SearchKey, "BingSearchEnabled") == 0,
         },
@@ -367,8 +371,10 @@ public static class TweakEngine
                 }
             }
 
-            if (result.Changed.Count > 0) NativeMethods.BroadcastSettingChange();
         }
+
+        // Outside the lock and off this thread: the broadcast can block for seconds on hung windows.
+        if (result.Changed.Count > 0) NativeMethods.BroadcastSettingChangeAsync();
 
         if (result.NeedsRestart && restartExplorerIfNeeded) ExplorerRestart.Restart();
         return result;

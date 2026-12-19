@@ -61,7 +61,7 @@ public sealed class TaskbarStyler : IDisposable
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (_taskbarCreated != 0 && (uint)msg == _taskbarCreated)
+        if (!_disposed && _taskbarCreated != 0 && (uint)msg == _taskbarCreated)
         {
             // Explorer restarted: old handles are dead. Re-apply quickly for a few seconds while the new taskbar settles.
             _fastTicks = 20;
@@ -77,7 +77,13 @@ public sealed class TaskbarStyler : IDisposable
         ApplyToAll();
     }
 
-    private void OnSaved(object? sender, EventArgs e) => Safe(Refresh);
+    // Saved can be raised from any thread; the DispatcherTimer and window handling belong to the UI thread.
+    private void OnSaved(object? sender, EventArgs e)
+    {
+        var d = _timer.Dispatcher;
+        if (d.CheckAccess()) Safe(Refresh);
+        else d.BeginInvoke(new Action(() => Safe(Refresh)));
+    }
 
     private bool WantsStyle => _settings.General.ManageTweaks && _settings.Taskbar.Appearance != TaskbarAppearance.Default;
 
@@ -191,6 +197,7 @@ public sealed class TaskbarStyler : IDisposable
     public void Dispose()
     {
         if (_disposed) return;
+        _disposed = true;
         _timer.Stop();
         _settings.Saved -= OnSaved;
         if (_msgWindow != null) { Safe(() => { _msgWindow.RemoveHook(WndProc); _msgWindow.Dispose(); }); _msgWindow = null; }
@@ -199,6 +206,5 @@ public sealed class TaskbarStyler : IDisposable
             Safe(() => { foreach (var h in TaskbarHandles()) SetAccent(h, ACCENT_DISABLED, 0, 0); });
             _active = false;
         }
-        _disposed = true;
     }
 }
