@@ -60,9 +60,11 @@
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
+                                <!-- The implicit TextBlock style (Wrap) doesn't reach inside a ControlTemplate, so the text here sets
+                                     TextWrapping itself; without it, long descriptions were cut off with no way to read the rest. -->
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                     <WrapPanel>
-                                        <TextBlock Text="{TemplateBinding Title}" FontSize="14" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                        <TextBlock Text="{TemplateBinding Title}" FontSize="14" Margin="0,0,8,0" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                         <Border x:Name="RestartBadge" Visibility="Collapsed" BorderBrush="{DynamicResource AccentTextBrush}"
                                                 BorderThickness="1" CornerRadius="8" Padding="7,0,7,1" VerticalAlignment="Center"
                                                 ToolTip="Takes effect after Explorer restarts. When that's needed, a Restart Explorer button appears at the bottom of the window.">
@@ -70,9 +72,9 @@
                                         </Border>
                                     </WrapPanel>
                                     <TextBlock Text="{TemplateBinding Description}" Visibility="{TemplateBinding DescriptionVisibility}"
-                                               Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,2,0,0"/>
+                                               Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="CompatNote" Visibility="Collapsed" Foreground="{DynamicResource SubtleBrush}"
-                                               FontSize="11" Margin="0,3,0,0">
+                                               FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap">
                                         <Run Text="&#xE7BA;" FontFamily="{DynamicResource IconFont}"/>
                                         <Run Text="Might not work on every version of Windows."/>
                                     </TextBlock>

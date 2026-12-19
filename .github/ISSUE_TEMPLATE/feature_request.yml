@@ -5,7 +5,33 @@ body:
   - type: markdown
     attributes:
       value: |
-        EzShell doesn't inject code into Explorer, so some things can't be done: taskbar on the top or sides, taskbar labels and icon sizes, the Windows 7 tray, and a restyled Explorer command bar. See "Not included" in the README.
+        Before you start:
+        - EzShell doesn't inject code into Explorer, so some things can't be done: taskbar on the top or sides, taskbar labels and icon sizes, the Windows 7 tray, and a restyled Explorer command bar. See "Not included" in the README.
+        - EzShell doesn't add switches that Windows Settings already has. It links to the Windows page instead.
+
+        Describe what you'd see and do, not how to code it. One feature per issue. Fields marked optional can be left empty.
+  - type: input
+    id: summary
+    attributes:
+      label: Summary
+      description: One sentence describing the change.
+      placeholder: Show jump lists (recent files) next to programs in the Start menu
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Start menu
+        - Taskbar (volume, style)
+        - Explorer (right-click menus, navigation pane, search)
+        - Alt+Tab
+        - Settings window
+        - Installer, updates or uninstall
+        - Something new
+    validations:
+      required: true
   - type: textarea
     id: problem
     attributes:
@@ -14,16 +40,46 @@ body:
     validations:
       required: true
   - type: textarea
-    id: idea
+    id: behaviour
     attributes:
       label: How should it work?
-      description: What you'd see and do. A screenshot of the behaviour in another Windows version or tool helps.
+      description: |
+        What you'd see and do, step by step. If it needs a setting, say which settings page it belongs on, what it's called, and whether it should be on or off by default.
+        A screenshot of the behaviour in another Windows version or tool helps.
+    validations:
+      required: true
+  - type: dropdown
+    id: windows-has-it
+    attributes:
+      label: Does Windows Settings already have a switch for this?
+      options:
+        - "No"
+        - "Yes (EzShell should link to it instead)"
+        - I don't know
     validations:
       required: true
   - type: textarea
+    id: done
+    attributes:
+      label: Done when (optional)
+      description: A list a tester can tick off to confirm it works, including what happens when the feature is off.
+      placeholder: |
+        - [ ] Hovering a program with recent files shows an arrow; clicking it lists the files
+        - [ ] Turning the setting off hides the arrows
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Not part of this (optional)
+      description: Related things this request does not cover, so the change stays small.
+  - type: textarea
+    id: notes
+    attributes:
+      label: Technical notes (optional)
+      description: Registry values, Windows APIs, or files you know are involved. Leave empty if you don't know.
+  - type: textarea
     id: alternatives
     attributes:
-      label: Workarounds you use today
+      label: Workarounds you use today (optional)
   - type: checkboxes
     id: checks
     attributes:
