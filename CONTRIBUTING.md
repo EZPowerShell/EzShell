@@ -19,8 +19,8 @@ You need Windows 10 or 11, the [.NET 8 SDK](https://dotnet.microsoft.com/downloa
 # Build and run
 dotnet run --project src/EzShell
 
-# Build the single-file exe and the installer, as CI does
-dotnet publish src/EzShell/EzShell.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o out/publish
+# Build the app folder and the installer, as CI does
+dotnet publish src/EzShell/EzShell.csproj -c Release -r win-x64 --self-contained -p:PublishReadyToRun=true -o out/publish
 & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\EzShell.iss
 ```
 

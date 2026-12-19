@@ -61,18 +61,28 @@ jobs:
         with:
           dotnet-version: 8.0.x
 
-      - name: Publish (self-contained, single file)
-        # No EnableCompressionInSingleFile: compressed bundles are unpacked into private memory at startup
-        # (hundreds of MB for WPF + WinForms). Uncompressed ones are mapped from the exe and shared/pageable.
-        # The installer compresses the exe anyway, so the download barely grows.
+      - name: Publish (self-contained folder, ReadyToRun)
+        # Memory, not download size, decides the layout (the installer and the zip compress either way):
+        # - Not single-file. Windows cannot LoadLibrary an assembly that lives inside the bundle, so the runtime
+        #   maps or copies each bundled ReadyToRun image into private, pagefile-backed memory (copy-on-write
+        #   views are charged in full). With WPF + WinForms that was ~145 MB of private bytes at startup, which
+        #   no working-set trim can give back. From a folder, every assembly and native DLL is a normal
+        #   SEC_IMAGE mapping: shared, pageable, and only the few pages that get relocated/written are private.
+        #   (Compressed single-file was worse still: the whole bundle unpacked into private memory.)
+        # - Self-contained rather than framework-dependent: no ".NET Desktop Runtime required" step for users.
+        #   Framework-dependent would be just as light per process (also image-mapped) and could share pages
+        #   with other .NET apps, but adds an install dependency; switch only if the installer checks for it.
+        # - ReadyToRun (app assembly; the framework is already R2R): less JIT at startup and on first menu
+        #   open, and precompiled code is image-backed instead of private JIT code heap. Not composite: one
+        #   huge framework image doesn't lower private bytes and makes the install much bigger.
+        # The installer copies the whole folder ({app}); the portable zip is the same folder.
         env:
           VERSION: ${{ steps.ver.outputs.version }}
         shell: pwsh
         run: >
           dotnet publish src/EzShell/EzShell.csproj -c Release -r win-x64
           --self-contained true
-          -p:PublishSingleFile=true
-          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:PublishSingleFile=false
           -p:PublishReadyToRun=true
           -p:DebugType=none
           -p:ContinuousIntegrationBuild=true

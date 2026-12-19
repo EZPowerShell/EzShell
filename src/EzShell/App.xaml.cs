@@ -296,7 +296,15 @@ public partial class App : Application
             if (_settingsWindow == null)
             {
                 var w = new SettingsWindow(_settings);
-                w.Closed += (_, _) => { _settingsWindow = null; _settingsOpen = false; _trimmer?.NotifyActivity(); };
+                w.Closed += (_, _) =>
+                {
+                    _settingsWindow = null;
+                    _settingsOpen = false;
+                    // WPF makes the first window it sees Application.MainWindow (the settings window on a first
+                    // run or --settings start); drop that reference too, so the closed window can be collected.
+                    if (ReferenceEquals(MainWindow, w)) MainWindow = null;
+                    _trimmer?.NotifyActivity();
+                };
                 _settingsWindow = w;
                 _settingsOpen = true;
                 w.Show();

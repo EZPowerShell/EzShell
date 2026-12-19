@@ -58,12 +58,54 @@ public sealed class MemoryTrimmer : IDisposable
                 if (_busy()) return; // re-armed by NotifyActivity when the settings window / Start menu closes
                 _lastTrimTicks = DateTime.UtcNow.Ticks;
             }
-            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-            GC.Collect(2, GCCollectionMode.Optimized, blocking: false, compacting: true);
-            SetProcessWorkingSetSize(GetCurrentProcess(), (IntPtr)(-1), (IntPtr)(-1));
-            Log.Debug("Memory trimmed");
+            long before = PrivateBytes();
+            Trim();
+            Log.Info($"Memory trimmed: private bytes {before / 1048576} -> {PrivateBytes() / 1048576} MB, GC heap {GC.GetTotalMemory(false) / 1048576} MB");
         }
         catch (Exception ex) { Log.Warn("Memory trim failed: " + ex.Message); }
+    }
+
+    /// <summary>
+    /// Releases committed memory, not just the working set (which only moves pages to the pagefile and leaves
+    /// private bytes unchanged):
+    /// 1. A full collection, then finalizers: dropped icons (WIC bitmaps), released menu/settings visuals, COM
+    ///    wrappers and GDI handles free their native memory only when their finalizers/SafeHandles run.
+    /// 2. An aggressive, blocking, compacting full collection: collects what the finalizers released and makes
+    ///    the GC decommit its free regions and shrink gen0 back to its minimum, instead of keeping them for
+    ///    reuse. (The old Optimized + non-blocking call was allowed to skip the collection entirely.)
+    /// 3. Compact the native heaps so large free blocks are decommitted.
+    /// 4. Empty the working set (the cheap part; pages come back on demand).
+    /// Runs on a thread-pool thread while nothing is open, so the pause (tens of ms) is not noticed.
+    /// </summary>
+    private static void Trim()
+    {
+        GC.Collect(2, GCCollectionMode.Forced, blocking: true);
+        GC.WaitForPendingFinalizers();
+        GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+        CompactNativeHeaps();
+        SetProcessWorkingSetSize(GetCurrentProcess(), (IntPtr)(-1), (IntPtr)(-1));
+    }
+
+    private static long PrivateBytes()
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.GetCurrentProcess();
+            return p.PrivateMemorySize64;
+        }
+        catch { return 0; }
+    }
+
+    private static void CompactNativeHeaps()
+    {
+        try
+        {
+            var heaps = new IntPtr[64];
+            int n = GetProcessHeaps(heaps.Length, heaps);
+            for (int i = 0; i < Math.Min(n, heaps.Length); i++) HeapCompact(heaps[i], 0);
+        }
+        catch (Exception ex) { Log.Debug("HeapCompact failed: " + ex.Message); }
     }
 
     public void Dispose()
@@ -82,4 +124,10 @@ public sealed class MemoryTrimmer : IDisposable
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetProcessWorkingSetSize(IntPtr process, IntPtr min, IntPtr max);
+
+    [DllImport("kernel32.dll")]
+    private static extern int GetProcessHeaps(int numberOfHeaps, [Out] IntPtr[] processHeaps);
+
+    [DllImport("kernel32.dll")]
+    private static extern UIntPtr HeapCompact(IntPtr heap, uint flags);
 }
