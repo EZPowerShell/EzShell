@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/EZPowerShell/EzShell/security/advisories/new
+    about: Report vulnerabilities privately. Please don't open a public issue.
+  - name: Test checklist
+    url: https://github.com/EZPowerShell/EzShell/blob/main/TESTING.md
+    about: What to check when testing a build, and what to include when something fails.

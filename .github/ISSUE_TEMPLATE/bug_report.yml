@@ -1,0 +1,78 @@
+name: Bug report
+description: Something doesn't work, or Windows behaves differently after installing EzShell.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. For a security problem, stop here and [report it privately](https://github.com/EZPowerShell/EzShell/security/advisories/new) instead.
+
+        If Windows is hard to use right now: right-click the EzShell tray icon and choose **Exit EzShell**. To undo every change, open **Advanced → Restore all Windows defaults**, or uninstall.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead. Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Turn on …
+        2. Press …
+        3. See …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: EzShell version
+      description: Shown in Settings → About.
+      placeholder: 0.1.123
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version and build
+      description: Settings → System → About, or run `winver`.
+      placeholder: Windows 11 24H2 (build 26100.2605)
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Start menu
+        - Taskbar
+        - Explorer
+        - Alt+Tab
+        - Volume
+        - Windows extras
+        - Settings window
+        - Installer or updating
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Your setup
+      description: Anything unusual, such as several monitors, display scaling, taskbar auto-hide, or other shell tools (StartAllBack, Start11, ExplorerPatcher, Windhawk, PowerToys).
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Attach `%AppData%\EzShell\ezshell.log` (Advanced → Open log folder). Look through it first; it's public once posted.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I'm on the newest build from the Releases page.
+          required: true
+        - label: I searched existing issues and didn't find this one.
+          required: true

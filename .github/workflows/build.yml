@@ -1,5 +1,9 @@
 name: Build
 
+# Builds the exe and installer for every push and pull request.
+# Pushes to main also replace the rolling "latest" pre-release; version tags create a draft release.
+# See RELEASING.md.
+
 on:
   push:
     branches: [main]
@@ -7,38 +11,63 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Jobs that publish ask for more below. Everything else, including pull requests, is read-only.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      prerelease: ${{ steps.ver.outputs.prerelease }}
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: 1
       DOTNET_NOLOGO: 1
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          dotnet-version: 8.0.x
+          persist-credentials: false
+          # Tags need history to check they point at a commit on main.
+          fetch-depth: ${{ github.ref_type == 'tag' && '0' || '1' }}
 
       - name: Compute version
         id: ver
         shell: pwsh
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
-          if ("${{ github.ref_type }}" -eq "tag") { $v = "${{ github.ref_name }}".TrimStart('v') }
-          else { $v = "0.1.${{ github.run_number }}" }
+          if ($env:REF_TYPE -eq 'tag') {
+            # vX.Y.Z is a stable release; vX.Y.Z-beta.N or -rc.N is a preview.
+            if ($env:REF_NAME -notmatch '^v(\d+\.\d+\.\d+)(-(beta|rc)\.\d+)?$') {
+              throw "Tag '$($env:REF_NAME)' is not vX.Y.Z, vX.Y.Z-beta.N or vX.Y.Z-rc.N"
+            }
+            git merge-base --is-ancestor HEAD origin/main
+            if ($LASTEXITCODE -ne 0) { throw "Tag '$($env:REF_NAME)' is not on main" }
+            $v = $env:REF_NAME.Substring(1)
+          } else {
+            $v = "0.1.$($env:RUN_NUMBER)"
+          }
           "version=$v" >> $env:GITHUB_OUTPUT
+          "prerelease=$($v.Contains('-').ToString().ToLower())" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 8.0.x
 
       - name: Publish (self-contained, single file)
         # No EnableCompressionInSingleFile: compressed bundles are unpacked into private memory at startup
         # (hundreds of MB for WPF + WinForms). Uncompressed ones are mapped from the exe and shared/pageable.
         # The installer compresses the exe anyway, so the download barely grows.
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        shell: pwsh
         run: >
           dotnet publish src/EzShell/EzShell.csproj -c Release -r win-x64
           --self-contained true
@@ -46,7 +75,8 @@ jobs:
           -p:IncludeNativeLibrariesForSelfExtract=true
           -p:PublishReadyToRun=true
           -p:DebugType=none
-          -p:Version=${{ steps.ver.outputs.version }}
+          -p:ContinuousIntegrationBuild=true
+          "-p:Version=$env:VERSION"
           -o out/publish
 
       - name: Install Inno Setup if missing
@@ -55,32 +85,95 @@ jobs:
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
 
-      - name: Build installer
+      - name: Build installer and portable zip
         shell: pwsh
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DMyAppVersion=${{ steps.ver.outputs.version }}" "/DPublishDir=..\out\publish" installer\EzShell.iss
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$env:VERSION" "/DPublishDir=..\out\publish" installer\EzShell.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Compress-Archive -Path out/publish/* -DestinationPath "installer/Output/EzShell-portable-${{ steps.ver.outputs.version }}.zip"
+          Compress-Archive -Path out/publish/* -DestinationPath "installer/Output/EzShell-portable-$env:VERSION.zip"
 
-      - uses: actions/upload-artifact@v4
+      - name: Write SHA256SUMS.txt
+        shell: pwsh
+        working-directory: installer/Output
+        run: |
+          Get-ChildItem -File | Sort-Object Name | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Set-Content SHA256SUMS.txt -Encoding ascii
+          Get-Content SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: EzShell-${{ steps.ver.outputs.version }}
           path: installer/Output/*
+          if-no-files-found: error
 
-      - name: Publish "latest" pre-release (main branch)
-        if: github.ref == 'refs/heads/main'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
+  # Rolling pre-release of main, replaced on every push.
+  publish-latest:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: EzShell-${{ needs.build.outputs.version }}
+          path: dist
+
+      # Attestations need a public repository.
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: ${{ !github.event.repository.private }}
+        with:
+          subject-path: |
+            dist/*.exe
+            dist/*.zip
+
+      - name: Replace the "latest" pre-release
         run: |
-          gh release delete latest --yes --cleanup-tag 2>$null
-          gh release create latest installer/Output/* --prerelease --target ${{ github.sha }} `
-            --title "Latest build (${{ steps.ver.outputs.version }})" `
-            --notes "Automatic build of main at ${{ github.sha }}. Download EzShell-Setup-*.exe and run it."
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest dist/* --prerelease --target "$GITHUB_SHA" \
+            --title "Latest build ($VERSION)" \
+            --notes "Automatic build of main at $GITHUB_SHA. It may be less stable than a numbered release. Download EzShell-Setup-$VERSION.exe and run it."
 
-      - name: Publish tagged release
-        if: github.ref_type == 'tag'
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" installer/Output/* --title "EzShell ${{ steps.ver.outputs.version }}" --generate-notes
+  # Version tags: a draft release that a maintainer reviews and publishes.
+  publish-release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    # Add required reviewers to this environment to require approval before anything is published.
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.build.outputs.version }}
+      PRERELEASE: ${{ needs.build.outputs.prerelease }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: EzShell-${{ needs.build.outputs.version }}
+          path: dist
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: ${{ !github.event.repository.private }}
+        with:
+          subject-path: |
+            dist/*.exe
+            dist/*.zip
+
+      - name: Create draft release
+        run: |
+          flags=(--draft --verify-tag --generate-notes --title "EzShell $VERSION")
+          if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" dist/* "${flags[@]}"

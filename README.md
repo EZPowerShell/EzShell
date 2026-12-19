@@ -1,15 +1,22 @@
 # EzShell
 
-Classic Start menu, taskbar and File Explorer tweaks for Windows 11 — an open re-implementation of the ideas behind StartAllBack, built without injecting code into Explorer.
+[![Build](https://github.com/EZPowerShell/EzShell/actions/workflows/build.yml/badge.svg)](https://github.com/EZPowerShell/EzShell/actions/workflows/build.yml)
+[![CodeQL](https://github.com/EZPowerShell/EzShell/actions/workflows/codeql.yml/badge.svg)](https://github.com/EZPowerShell/EzShell/actions/workflows/codeql.yml)
+[![Latest release](https://img.shields.io/github/v/release/EZPowerShell/EzShell?include_prereleases&label=release)](https://github.com/EZPowerShell/EzShell/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+Classic Start menu, taskbar and File Explorer tweaks for Windows 11. Free and open source, in the spirit of tools like StartAllBack, and built without injecting code into Explorer.
+
+> EzShell is in early testing. It only changes per-user settings and can undo them, but create a restore point before you try it.
 
 ## Install
 
-1. Open the **Releases** page and download `EzShell-Setup-<version>.exe` from the **latest** pre-release (or the newest build artifact under **Actions**).
+1. Open the [Releases](https://github.com/EZPowerShell/EzShell/releases) page and download `EzShell-Setup-<version>.exe` from the newest release. The **latest** pre-release is rebuilt on every change and may be less stable.
 2. Run it. No admin rights are needed: it installs per-user to `%LocalAppData%\Programs\EzShell`.
 3. The settings window opens on first launch. Pick a preset on **Welcome** (for example *Windows 7 style*) or set options page by page; changes apply as you make them.
 4. To test it, work through [TESTING.md](TESTING.md).
 
-Windows SmartScreen will warn because the installer is unsigned: choose **More info → Run anyway**.
+Windows SmartScreen will warn because the installer is unsigned: choose **More info → Run anyway**. Download EzShell only from this repository; to check a download, see [SECURITY.md](SECURITY.md#checking-a-download).
 
 ## Features
 
@@ -35,11 +42,30 @@ Taskbar on top or the sides, taskbar labels and icon sizes, Windows 7 tray, rest
 - If the Win key or Start button stops opening the menu, right-click the tray icon and choose **Exit EzShell**: Windows' own Start comes back at once.
 - To uninstall, go to **Settings → Apps → Installed apps → EzShell → Uninstall**.
 
+## Privacy and security
+
+- EzShell never connects to the internet: no telemetry, no update check, no account.
+- It runs as you, never asks for admin rights, and writes to the registry only under `HKEY_CURRENT_USER`.
+- It uses global keyboard and mouse hooks to catch the Win key, Start button clicks and the wheel over the taskbar. Key presses aren't recorded.
+- Some tweaks restart Explorer to take effect.
+
+[SECURITY.md](SECURITY.md) lists everything EzShell does on your PC and how to report a vulnerability privately.
+
+## Contributing
+
+Testing on real PCs is the most useful help right now: work through [TESTING.md](TESTING.md) and [report what fails](https://github.com/EZPowerShell/EzShell/issues/new/choose). For code, read [CONTRIBUTING.md](CONTRIBUTING.md) first. Everyone taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
 ## Building
 
-The GitHub Actions workflow in `.github/workflows/build.yml` builds the installer on every push to `main`. To build locally on Windows (needs the .NET 8 SDK and Inno Setup 6):
+GitHub Actions builds the installer on every push and pull request ([RELEASING.md](RELEASING.md) describes the release channels). To build locally on Windows (needs the .NET 8 SDK and Inno Setup 6):
 
 ```powershell
 dotnet publish src/EzShell/EzShell.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o out/publish
 & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\EzShell.iss
 ```
+
+## License
+
+[MIT](LICENSE). EzShell is provided as is, with no warranty.
+
+EzShell is an independent project. It is not affiliated with, endorsed by or derived from StartAllBack or Microsoft. Windows is a trademark of the Microsoft group of companies; other names belong to their owners. The self-contained build includes the [.NET runtime](https://github.com/dotnet/runtime) (MIT License), and the installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php).

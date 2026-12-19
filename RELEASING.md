@@ -1,0 +1,53 @@
+# Releasing EzShell
+
+For maintainers. Everything is built by [`.github/workflows/build.yml`](.github/workflows/build.yml); nothing is built or uploaded by hand.
+
+## Channels
+
+| Channel | How it's made | Version | Where it appears |
+|---|---|---|---|
+| Latest build | Every push to `main` | `0.1.<run number>` | The **latest** pre-release, replaced each time |
+| Preview | Tag `vX.Y.Z-beta.N` (or `-rc.N`) | `X.Y.Z-beta.N` | A pre-release |
+| Stable | Tag `vX.Y.Z` | `X.Y.Z` | A normal release, shown as **Latest** |
+
+Versions follow [Semantic Versioning](https://semver.org). While EzShell is `0.x`: raise the minor number for new features or changed behaviour, and the patch number for fixes only.
+
+## Making a release
+
+1. Check `main` is green and the newest **latest** build passes the sections of [TESTING.md](TESTING.md) affected since the last release. For a stable release, run the whole checklist.
+2. Tag the commit and push the tag:
+
+   ```powershell
+   git switch main
+   git pull
+   git tag -a v0.2.0 -m "EzShell 0.2.0"
+   git push origin v0.2.0
+   ```
+
+3. The workflow checks the tag, builds, and creates a **draft** release with the installer, the portable zip, `SHA256SUMS.txt` and a build provenance attestation.
+4. Open the draft on the Releases page. Edit the generated notes: put what users will notice first, and list known problems. Then choose **Publish release**.
+
+Release notes are generated from merged pull request titles, grouped by label as set in [`.github/release.yml`](.github/release.yml). Label pull requests before tagging.
+
+## If a release is bad
+
+Don't delete or replace a published release: people may already have verified its checksums. Mark it as a pre-release so it's no longer **Latest**, add a warning at the top of its notes, and publish a fixed patch release.
+
+Tags are protected and can't be moved or deleted. A wrong tag that never produced a published release can be removed by an admin after deleting its draft.
+
+## Security fixes
+
+Fix in a private fork from the security advisory (**Security → Advisories → the advisory → Start a temporary private fork**), merge, tag a patch release, then publish the advisory. See [SECURITY.md](SECURITY.md).
+
+## Code signing
+
+Builds aren't signed yet, so SmartScreen warns on install. Two options used by similar projects:
+
+- **[SignPath Foundation](https://signpath.org)**: free for open-source projects (Open-Shell uses it). Needs an OSI licence, builds on GitHub-hosted runners, two-factor sign-in for maintainers, a manual approval per release, and a "Code signing policy" section in the README. Apply once EzShell has a public release.
+- **Azure Artifact Signing** (was Trusted Signing): paid monthly (ShareX and EarTrumpet use it). Individuals must be in the US or Canada.
+
+Either way: sign `EzShell.exe` before the installer is built and the installer after, in the `build` job, then remove the SmartScreen note from the README.
+
+## winget
+
+Not set up yet. The first version must be submitted by hand to [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs) (`wingetcreate new`) after the first stable release; later versions can be submitted by a workflow step running `wingetcreate update` when a release is published.
