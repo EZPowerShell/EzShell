@@ -59,9 +59,12 @@ public static class TweakEngine
     private static Op Pinned(string clsid, bool hide) =>
         hide ? Op.Dword(clsid, PinnedValue, 0) : Op.Delete(clsid, PinnedValue);
 
-    /// <summary>DWORD ops for a "disable" group: true writes 0 (disabled), false writes 1; null = unmanaged.</summary>
+    /// <summary>
+    /// DWORD ops for a "disable" group: true writes 0 (disabled); false reverts only values EzShell itself set
+    /// (writing 1 would re-enable things the user had turned off on their own); null = unmanaged.
+    /// </summary>
     private static List<Op> Group(bool? disable, params (string Key, string Name)[] values) =>
-        disable is bool d ? values.Select(v => Op.Dword(v.Key, v.Name, d ? 0 : 1)).ToList() : new List<Op>();
+        disable is bool d ? values.Select(v => d ? Op.Dword(v.Key, v.Name, 0) : Op.Revert(v.Key, v.Name)).ToList() : new List<Op>();
 
     /// <summary>A group counts as disabled only if every value is present and 0.</summary>
     private static bool AllZero(params (string Key, string Name)[] values) =>
@@ -91,12 +94,13 @@ public static class TweakEngine
         if (OneDriveInstalledForUser())
         {
             // Task Manager's own mechanism: the Run entry stays, only the "approved" flag changes.
-            // When turning off, only touch the flag if it exists (never invent one).
-            if (d || RegIo.TryRead(StartupApprovedRun, "OneDrive", out _, out _))
-                ops.Add(new Op(OpType.Set, StartupApprovedRun, "OneDrive", RegistryValueKind.Binary, StartupApprovedData(d)));
+            // Turning off only reverts our own change: if the user disabled OneDrive in Task Manager
+            // themselves, it must stay disabled.
+            ops.Add(d ? new Op(OpType.Set, StartupApprovedRun, "OneDrive", RegistryValueKind.Binary, StartupApprovedData(true))
+                      : Op.Revert(StartupApprovedRun, "OneDrive"));
         }
-        ops.Add(Op.Dword(OneDriveToast, "Enabled", d ? 0 : 1));
-        ops.Add(Op.Dword(AccountNotifKey, "EnableAccountNotifications", d ? 0 : 1));
+        ops.Add(d ? Op.Dword(OneDriveToast, "Enabled", 0) : Op.Revert(OneDriveToast, "Enabled"));
+        ops.Add(d ? Op.Dword(AccountNotifKey, "EnableAccountNotifications", 0) : Op.Revert(AccountNotifKey, "EnableAccountNotifications"));
         return ops;
     }
 
@@ -119,7 +123,7 @@ public static class TweakEngine
         var a = s.Cleanup.DisableWelcomeExperience; var b = s.Cleanup.DisableOneDrivePrompts;
         if (a == null && b == null) return new List<Op>();
         bool off = a == true || b == true;
-        return One(Op.Dword(EngagementKey, "ScoobeSystemSettingEnabled", off ? 0 : 1));
+        return One(off ? Op.Dword(EngagementKey, "ScoobeSystemSettingEnabled", 0) : Op.Revert(EngagementKey, "ScoobeSystemSettingEnabled"));
     }
 
     private static readonly List<Tweak> Tweaks = BuildTweaks();
@@ -527,6 +531,8 @@ public static class TweakEngine
                 catch { if (entry != null) RegistryBackup.Remove(entry); throw; }
                 return true;
             }
+            case OpType.Revert:
+                return RegistryBackup.RevertValue(op.Key, op.Name);
             case OpType.DeleteTree:
             {
                 if (!RegIo.KeyExists(op.Key)) return false;

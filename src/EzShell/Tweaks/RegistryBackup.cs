@@ -5,7 +5,8 @@ using EzShell.Core;
 
 namespace EzShell.Tweaks;
 
-internal enum OpType { Set, DeleteValue, DeleteTree }
+/// <summary>Revert = put back the value's original state if (and only if) EzShell changed it; otherwise leave it alone.</summary>
+internal enum OpType { Set, DeleteValue, DeleteTree, Revert }
 
 /// <summary>One desired registry change. All keys are relative to HKCU.</summary>
 internal sealed record Op(OpType Type, string Key, string Name = "", RegistryValueKind Kind = RegistryValueKind.DWord,
@@ -13,6 +14,7 @@ internal sealed record Op(OpType Type, string Key, string Name = "", RegistryVal
 {
     public static Op Dword(string key, string name, int value) => new(OpType.Set, key, name, RegistryValueKind.DWord, value);
     public static Op Delete(string key, string name) => new(OpType.DeleteValue, key, name);
+    public static Op Revert(string key, string name) => new(OpType.Revert, key, name);
     public static Op Tree(string key) => new(OpType.DeleteTree, key);
 }
 
@@ -242,6 +244,23 @@ internal static class RegistryBackup
     }
 
     /// <summary>Drops an entry whose write never happened.</summary>
+    /// <summary>
+    /// Restores one value to its recorded original and forgets the record. Returns false (and touches nothing)
+    /// when EzShell never changed that value, so a choice the user made themselves is never overridden.
+    /// </summary>
+    public static bool RevertValue(string key, string name)
+    {
+        lock (Gate)
+        {
+            var e = Find("value", key, name);
+            if (e == null) return false;
+            RestoreEntry(e);
+            Load().Entries.Remove(e);
+            Save();
+            return true;
+        }
+    }
+
     public static void Remove(BackupEntry e)
     {
         lock (Gate)
