@@ -54,6 +54,83 @@ public static class TweakEngine
 
     private static readonly object Gate = new();
 
+    // ---- Taskbar alignment changed outside EzShell ----------------------------------------------------
+    // EzShell remembers the TaskbarAl value it last wrote (or saw) in a small file. If Windows has a different
+    // value, someone else changed it (Windows Settings, a script) and EzShell adopts it into its settings
+    // instead of reverting the user's choice on the next ApplyAll (startup, or any change in EzShell's
+    // settings window). Without the marker (first run of this version) nothing is adopted.
+    private static string AlignMarkerPath => System.IO.Path.Combine(AppSettings.DataDir, "taskbar-alignment.applied");
+    private static TaskbarAlignment? s_pendingAdoption;
+
+    /// <summary>
+    /// Raised (any thread) when EzShell took the taskbar alignment from Windows because it was changed outside
+    /// EzShell. The owner of the live settings should call <see cref="TakePendingAlignment"/> on its thread and save.
+    /// </summary>
+    public static event Action? ExternalAlignmentAdopted;
+
+    /// <summary>The alignment adopted from Windows that the live settings still need to store, or null. Clears it.</summary>
+    public static TaskbarAlignment? TakePendingAlignment()
+    {
+        lock (Gate)
+        {
+            var a = s_pendingAdoption;
+            s_pendingAdoption = null;
+            return a;
+        }
+    }
+
+    /// <summary>
+    /// Called when TaskbarAl changed (any thread): if EzShell manages the taskbar and the change was not EzShell's
+    /// own, remembers it for the live settings and raises <see cref="ExternalAlignmentAdopted"/>.
+    /// </summary>
+    public static void CheckExternalAlignment(AppSettings settings)
+    {
+        if (!CategoryEnabled(settings, TweakCategory.Taskbar)) return;
+        TaskbarAlignment? a;
+        lock (Gate) a = TakeExternalAlignmentLocked();
+        if (a != null) RaiseAdopted();
+    }
+
+    private static TaskbarAlignment? TakeExternalAlignmentLocked()
+    {
+        int cur = RegIo.GetDword(Adv, "TaskbarAl") ?? 1;
+        int? mark = ReadAlignMarker();
+        if (mark == null || mark == cur) return null;
+        WriteAlignMarker(cur);
+        var a = cur == 0 ? TaskbarAlignment.Left : TaskbarAlignment.Center;
+        s_pendingAdoption = a;
+        Log.Info($"Taskbar alignment was changed outside EzShell (now {a}); EzShell's setting follows it");
+        return a;
+    }
+
+    private static void RaiseAdopted()
+    {
+        try { ExternalAlignmentAdopted?.Invoke(); }
+        catch (Exception ex) { Log.Error("Alignment adoption handler failed", ex); }
+    }
+
+    private static int? ReadAlignMarker()
+    {
+        try
+        {
+            var p = AlignMarkerPath;
+            if (System.IO.File.Exists(p) && int.TryParse(System.IO.File.ReadAllText(p).Trim(), out int v)) return v;
+        }
+        catch (Exception ex) { Log.Warn($"Reading the alignment marker failed: {ex.Message}"); }
+        return null;
+    }
+
+    private static void WriteAlignMarker(int value)
+    {
+        try
+        {
+            if (ReadAlignMarker() == value) return;
+            System.IO.Directory.CreateDirectory(AppSettings.DataDir);
+            System.IO.File.WriteAllText(AlignMarkerPath, value.ToString());
+        }
+        catch (Exception ex) { Log.Warn($"Writing the alignment marker failed: {ex.Message}"); }
+    }
+
     private static int B(bool v) => v ? 1 : 0;
 
     private static List<Op> One(Op op) => new() { op };
@@ -474,9 +551,16 @@ public static class TweakEngine
     public static ApplyResult ApplyAll(AppSettings settings, bool restartExplorerIfNeeded)
     {
         var result = new ApplyResult();
+        bool adopted = false;
         lock (Gate)
         {
             if (!settings.General.ManageTweaks) return result;
+            // Alignment changed in Windows Settings (while EzShell was running or not): keep the user's choice.
+            if (CategoryEnabled(settings, TweakCategory.Taskbar) && TakeExternalAlignmentLocked() is { } ext)
+            {
+                settings.Taskbar.Alignment = ext;
+                adopted = true;
+            }
             foreach (var t in Tweaks)
             {
                 if (!CategoryEnabled(settings, t.Category)) continue; // off = leave that category alone
@@ -485,6 +569,8 @@ public static class TweakEngine
                     bool changed = false;
                     foreach (var op in t.Ops(settings))
                         changed |= ApplyOp(op);
+                    if (t.Id == "taskbar.alignment")
+                        WriteAlignMarker(RegIo.GetDword(Adv, "TaskbarAl") ?? 1); // what EzShell wrote / agreed with
                     if (changed)
                     {
                         result.Changed.Add(t.Id);
@@ -507,6 +593,8 @@ public static class TweakEngine
             }
 
         }
+
+        if (adopted) RaiseAdopted();
 
         // Outside the lock and off this thread: the broadcast can block for seconds on hung windows.
         if (result.Changed.Count > 0) NativeMethods.BroadcastSettingChangeAsync();
