@@ -1,0 +1,33 @@
+name: Feature request
+description: Suggest a new feature or a change to an existing one.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        EzShell doesn't inject code into Explorer, so some things can't be done: taskbar on the top or sides, taskbar labels and icon sizes, the Windows 7 tray, and a restyled Explorer command bar. See "Not included" in the README.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do?
+      description: The problem you're trying to solve, or what you miss from an older Windows.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How should it work?
+      description: What you'd see and do. A screenshot of the behaviour in another Windows version or tool helps.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Workarounds you use today
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and didn't find this one.
+          required: true
