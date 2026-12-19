@@ -75,18 +75,29 @@ EzShell has been built and reviewed, but never run on a real PC. Work through th
 - [ ] If you had already disabled OneDrive in Task Manager before installing, it stays disabled after EzShell's first run.
 
 ## 7. Settings window
+- [ ] Opens from the tray icon, from the **EzShell Settings** shortcut, and from the **EzShell settings** link at the bottom of the classic Start menu.
 - [ ] Every page opens without errors; light and dark themes both look right.
 - [ ] Every option has an on/off control or a choice.
+- [ ] Changes apply by themselves about half a second after you change something (no Apply button), and the window never freezes.
+- [ ] **Undo** (and **Ctrl+Z**) steps back through your changes; **Revert all** goes back to how things were when you opened the window.
+- [ ] Switching off a page's master switch (for example **Let EzShell manage taskbar settings**) greys out the rest of that page, and EzShell stops changing those settings.
+- [ ] Settings that need it show an **Explorer restart** badge, and the **Restart Explorer now** button works (the taskbar comes back).
+- [ ] **Reset page** on Taskbar, Explorer and Windows extras puts only that page's Windows settings back; on Start menu it resets the menu options but keeps your pins and folders.
+- [ ] The search box (**Ctrl+F**) finds options on other pages and jumps to them.
+- [ ] The Start menu preview on the Start menu page follows your show/hide, size and theme choices.
 - [ ] The **Windows 7 style**, **Windows 10 style** and **Proper Windows 11** presets each apply cleanly.
-- [ ] Changing an option that needs an Explorer restart offers a restart, and the restart works (the taskbar comes back).
-- [ ] Settings search finds options across pages.
 - [ ] Export settings, change something, import: it comes back. Importing a random `.json` is refused politely.
 - [ ] **Restore all Windows defaults** puts everything back the way it was before EzShell.
-- [ ] The window remembers its size, position and last page.
+- [ ] Close and reopen: the window remembers its size, position and last page. Unplug a second monitor: it still opens on screen.
+- [ ] Keyboard: **Tab** and the arrow keys move through the page list, **Ctrl+1** to **Ctrl+7** switch pages, **Esc** closes.
+- [ ] **About**: version and Windows build are shown; **Copy diagnostic info** copies text you can paste into a bug report.
 
 ## 8. Lightweight
 - [ ] In Task Manager (**Details** tab, EzShell.exe): note memory after start ______ MB, after opening the menu a few times ______ MB, and after ~5 idle minutes ______ MB.
 - [ ] CPU shows 0% when you're not using the menu (watch for a minute), including with a taskbar appearance option on.
+- [ ] With **Trim memory when idle** on (Advanced), memory drops a couple of minutes after you close the menu; turning it off keeps it steady.
+- [ ] After the menu has been closed for a few minutes, the next open is still quick and shows all icons.
+- [ ] With a centred taskbar, open and close a few apps, then click Start straight away: the classic menu still opens (the Start button moved).
 - [ ] Opening the menu feels instant, including the first time after it's been idle.
 - [ ] Battery/laptop: no noticeable extra battery drain over a day.
 
