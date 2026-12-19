@@ -38,6 +38,16 @@ public partial class App : Application
     private RegisteredWaitHandle? _showWait, _exitWait;
     private volatile bool _settingsOpen;
     private bool _lastRunAtStartup;
+    private DispatcherTimer? _updateTimer;
+    private WinForms.ToolStripMenuItem? _updateMenuItem;
+    private UpdateChannel _lastUpdateChannel;
+    private bool _lastCheckForUpdates;
+    private string? _notifiedVersion;      // the update the tray balloon already announced (once per version)
+    private bool _balloonIsUpdate;         // what clicking the current balloon does
+
+    /// <summary>First check this long after startup (sign-in is busy enough), then once a day.</summary>
+    private static readonly TimeSpan FirstUpdateCheck = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan UpdateCheckInterval = TimeSpan.FromHours(24);
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -140,6 +150,7 @@ public partial class App : Application
         catch (Exception ex) { Log.Error("StartMenuController failed to start", ex); }
 
         CreateTray();
+        StartUpdateChecks();
         ListenForSignals();
         _trimmer.NotifyActivity(); // startup is the allocation peak: trim once it has settled
 
@@ -153,7 +164,65 @@ public partial class App : Application
         if (run != _lastRunAtStartup) { _lastRunAtStartup = run; StartupRegistration.Set(run); }
         bool tray = _settings.General.ShowTrayIcon;
         if (_tray != null && _tray.Visible != tray) _tray.Visible = tray;
+        // A different channel, or checks just turned on: look now rather than at the next daily check.
+        var channel = _settings.General.EffectiveUpdateChannel;
+        bool check = _settings.General.CheckForUpdates;
+        bool channelChanged = channel != _lastUpdateChannel, turnedOn = check && !_lastCheckForUpdates;
+        _lastUpdateChannel = channel;
+        _lastCheckForUpdates = check;
+        if (turnedOn || (channelChanged && (check || Updater.LastChecked != null)))
+            Dispatcher.BeginInvoke(() => _ = CheckForUpdatesAsync(notify: false));
         _trimmer?.NotifyActivity();
+    }
+
+    // ---------- updates ----------
+
+    private void StartUpdateChecks()
+    {
+        _lastUpdateChannel = _settings.General.EffectiveUpdateChannel;
+        _lastCheckForUpdates = _settings.General.CheckForUpdates;
+        Updater.StateChanged += () => Dispatcher.BeginInvoke(UpdateTrayUpdateItem);
+        _updateTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = FirstUpdateCheck };
+        _updateTimer.Tick += (_, _) =>
+        {
+            _updateTimer.Interval = UpdateCheckInterval;
+            if (_settings.General.CheckForUpdates) _ = CheckForUpdatesAsync(notify: true);
+        };
+        _updateTimer.Start();
+    }
+
+    /// <summary>Checks for an update; with <paramref name="notify"/>, a tray balloon announces a new one (once per version).</summary>
+    public async Task CheckForUpdatesAsync(bool notify)
+    {
+        var found = await Updater.CheckAsync(_settings.General.EffectiveUpdateChannel);
+        if (!notify || found == null || found.Version == _notifiedVersion || _tray is not { Visible: true }) return;
+        _notifiedVersion = found.Version;
+        _balloonIsUpdate = true;
+        _tray.ShowBalloonTip(10_000, $"EzShell {found.Version} is available",
+            Updater.IsInstalled ? "Click here to install it. EzShell will restart by itself." : "Click here to open the download page.",
+            WinForms.ToolTipIcon.Info);
+    }
+
+    /// <summary>Downloads, verifies and installs the update found by the last check. EzShell closes when the installer starts.</summary>
+    public async Task InstallUpdateAsync()
+    {
+        var info = Updater.Available;
+        if (info == null) return;
+        if (!Updater.IsInstalled) { Updater.OpenReleasePage(info); return; }
+        bool started = await Updater.DownloadAndInstallAsync(info);
+        if (!started && _tray is { Visible: true })
+        {
+            _balloonIsUpdate = false;
+            _tray.ShowBalloonTip(10_000, "EzShell couldn't update", Updater.Message, WinForms.ToolTipIcon.Warning);
+        }
+    }
+
+    private void UpdateTrayUpdateItem()
+    {
+        if (_updateMenuItem == null) return;
+        var info = Updater.Status == UpdateStatus.Available ? Updater.Available : null;
+        _updateMenuItem.Visible = info != null;
+        if (info != null) _updateMenuItem.Text = $"Install EzShell {info.Version}";
     }
 
     private void CreateTray()
@@ -162,6 +231,8 @@ public partial class App : Application
         menu.Items.Add("Open Start menu", null, (_, _) => _startMenu?.Toggle());
         menu.Items.Add("Settings…", null, (_, _) => ShowSettings());
         menu.Items.Add("Restart Explorer", null, (_, _) => ExplorerRestart.Restart());
+        _updateMenuItem = new WinForms.ToolStripMenuItem("Install update", null, (_, _) => _ = InstallUpdateAsync()) { Visible = false };
+        menu.Items.Add(_updateMenuItem);
         menu.Items.Add(new WinForms.ToolStripSeparator());
         menu.Items.Add("Exit EzShell", null, (_, _) => ExitApp());
 
@@ -172,6 +243,11 @@ public partial class App : Application
             Visible = _settings.General.ShowTrayIcon,
         };
         _tray.MouseClick += (_, a) => { if (a.Button == WinForms.MouseButtons.Left) ShowSettings(); };
+        _tray.BalloonTipClicked += (_, _) =>
+        {
+            if (_balloonIsUpdate) _ = InstallUpdateAsync();
+            else ShowSettings(SettingsWindow.AboutPage);
+        };
         UpdateTrayIcon();
 
         // A display scale change or a moved primary taskbar changes the tray's icon size: reload the frame.
@@ -246,7 +322,7 @@ public partial class App : Application
         _exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ExitEventName);
         // Thread-pool waits instead of a dedicated blocked thread (no extra thread stack, zero CPU while idle).
         _showWait = ThreadPool.RegisterWaitForSingleObject(_showSettingsEvent,
-            (_, _) => Dispatcher.BeginInvoke(ShowSettings), null, Timeout.Infinite, executeOnlyOnce: false);
+            (_, _) => Dispatcher.BeginInvoke(() => ShowSettings()), null, Timeout.Infinite, executeOnlyOnce: false);
         _exitWait = ThreadPool.RegisterWaitForSingleObject(_exitEvent,
             (_, _) => Dispatcher.BeginInvoke(ExitApp), null, Timeout.Infinite, executeOnlyOnce: true);
     }
@@ -277,7 +353,8 @@ public partial class App : Application
         Log.Warn("Running instance did not exit within 8 s");
     }
 
-    public void ShowSettings()
+    /// <summary>Opens (or brings forward) the settings window, optionally on <paramref name="page"/>.</summary>
+    public void ShowSettings(int? page = null)
     {
         try
         {
@@ -297,6 +374,7 @@ public partial class App : Application
                 _settingsOpen = true;
                 w.Show();
             }
+            if (page != null) _settingsWindow.GoToPage(page.Value);
             if (_settingsWindow.WindowState == WindowState.Minimized)
                 _settingsWindow.WindowState = WindowState.Normal;
             _settingsWindow.Activate();
@@ -319,6 +397,7 @@ public partial class App : Application
         try { SettingsWindow.WaitForWork(TimeSpan.FromSeconds(15)); } catch { }
         try { _settingsWindow?.CloseDiscardingChanges(); } catch (Exception ex) { Log.Error("Closing settings failed", ex); }
         _showWait?.Unregister(null);
+        _updateTimer?.Stop();
         _trimmer?.Dispose();
         _startMenu?.Dispose();
         _taskbarStyler?.Dispose();

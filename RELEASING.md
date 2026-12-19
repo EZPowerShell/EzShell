@@ -10,6 +10,8 @@ For maintainers. Everything is built by [`.github/workflows/build.yml`](.github/
 | Preview | Tag `vX.Y.Z-beta.N` (or `-rc.N`) | `X.Y.Z-beta.N` | A pre-release |
 | Stable | Tag `vX.Y.Z` | `X.Y.Z` | A normal release, shown as **Latest** |
 
+Each build records its channel (`-p:EzShellChannel=latest|preview|stable`). The in-app updater offers releases from the same channel unless the user picks another in **About → Which versions to get**. It needs the release's `EzShell-Setup-<version>.exe` and `SHA256SUMS.txt`, so don't rename or remove either. While the repository is private, the updater only works for people who add a read-only GitHub token in **About → GitHub token**.
+
 Versions follow [Semantic Versioning](https://semver.org). While EzShell is `0.x`: raise the minor number for new features or changed behaviour, and the patch number for fixes only.
 
 ## Making a release

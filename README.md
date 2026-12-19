@@ -13,7 +13,7 @@ A classic Start menu and a few extras for Windows 11. EzShell adds what Windows 
 
 1. Open the [Releases](https://github.com/EZPowerShell/EzShell/releases) page and download `EzShell-Setup-<version>.exe` from the newest release. The **latest** pre-release is rebuilt on every change and may be less stable.
 2. Run it. No admin rights are needed: it installs per-user to `%LocalAppData%\Programs\EzShell`.
-3. The settings window opens on first launch. Pick a preset on **Welcome** (for example *Classic*) or set options page by page. Presets only set up EzShell's own Start menu and features; they don't change other Windows settings. Changes apply as you make them.
+3. The settings window opens on first launch. Later versions install from inside EzShell (**About → Updates**), so you only download the installer once. Pick a preset on **Welcome** (for example *Classic*) or set options page by page. Presets only set up EzShell's own Start menu and features; they don't change other Windows settings. Changes apply as you make them.
 4. To test it, work through [TESTING.md](TESTING.md).
 
 Windows SmartScreen will warn because the installer is unsigned: choose **More info → Run anyway**. Download EzShell only from this repository; to check a download, see [SECURITY.md](SECURITY.md#checking-a-download).
@@ -46,7 +46,7 @@ Taskbar labels and icon sizes, Windows 7 tray, restyled Explorer command bar and
 
 ## Privacy and security
 
-- EzShell never connects to the internet: no telemetry, no update check, no account.
+- The only thing EzShell connects to is GitHub, to check for and download updates of itself (at startup and once a day; turn it off in **About → Check for updates automatically**). No telemetry, no account. Updates are checked against the release's published SHA-256 checksums before they install.
 - It runs as you, never asks for admin rights, and writes to the registry only under `HKEY_CURRENT_USER`.
 - It uses global keyboard and mouse hooks to catch the Win key, Start button clicks and the wheel over the taskbar. Key presses aren't recorded.
 - Some tweaks restart Explorer to take effect.
