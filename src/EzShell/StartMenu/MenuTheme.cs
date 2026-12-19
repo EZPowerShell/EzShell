@@ -84,8 +84,10 @@ internal sealed class MenuTheme
     public static MenuTheme Create(StartMenuSettings s, bool translucent)
     {
         var (dark, accent) = ReadInputs(s);
-        // Mostly opaque tint over the acrylic: still readable if the backdrop silently fails to render.
-        byte a = !translucent ? (byte)0xFF : dark ? (byte)0xD0 : (byte)0xE0;
+        // Tint over the blurred backdrop. At 0xD0/0xE0 (81-88% opaque) the menu read as a solid colour, so
+        // the translucent option looked like it did nothing; this lets the blurred desktop show through while
+        // text stays readable (the backdrop blurs and the tint evens out what is behind).
+        byte a = !translucent ? (byte)0xFF : dark ? (byte)0xA8 : (byte)0xB8;
 
         Color left = dark ? Color.FromArgb(a, 0x2B, 0x2B, 0x2B) : Color.FromArgb(a, 0xFA, 0xFA, 0xFA);
         Color right = dark ? Color.FromArgb(a, 0x1E, 0x1E, 0x1E) : Color.FromArgb(a, 0xE9, 0xEB, 0xEE);

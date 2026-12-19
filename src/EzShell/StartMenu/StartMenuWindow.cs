@@ -446,7 +446,7 @@ internal sealed class StartMenuWindow : Window
 
     private bool WantTranslucent() =>
         _settings.StartMenu.UseTranslucency && !_backdropFailed
-        && Environment.OSVersion.Version.Build >= 22621
+        && Environment.OSVersion.Version.Build >= 17763
         && MenuTheme.ReadTransparencyEnabled();
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -487,11 +487,15 @@ internal sealed class StartMenuWindow : Window
                 if (src?.CompositionTarget != null) src.CompositionTarget.BackgroundColor = Colors.Transparent;
                 var margins = new MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 };
                 int hr1 = DwmExtendFrameIntoClientArea(_hwnd, ref margins);
-                int backdrop = DWMSBT_TRANSIENTWINDOW;
-                int hr2 = DwmSetWindowAttribute(_hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
-                if (hr1 != 0 || hr2 != 0)
+                // DWMWA_SYSTEMBACKDROP_TYPE (acrylic "transient window") is accepted for this borderless
+                // popup but never drawn, so the menu looked solid. The accent-policy blur does render on
+                // popups; keep the system backdrop off so the two never stack.
+                int none = DWMSBT_NONE;
+                DwmSetWindowAttribute(_hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref none, sizeof(int));
+                bool blurred = Backdrop.EnableAcrylic(_hwnd, _theme.IsDark);
+                if (hr1 != 0 || !blurred)
                 {
-                    Log.Warn($"Acrylic backdrop unavailable (0x{hr1:X8}, 0x{hr2:X8}); using a solid background");
+                    Log.Warn($"Acrylic backdrop unavailable (0x{hr1:X8}, accent {blurred}); using a solid background");
                     _backdropFailed = true;
                     if (_built) BuildUi();
                     else _theme = MenuTheme.Create(_settings.StartMenu, WantTranslucent());
@@ -502,6 +506,7 @@ internal sealed class StartMenuWindow : Window
             {
                 int none = DWMSBT_NONE;
                 DwmSetWindowAttribute(_hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref none, sizeof(int));
+                Backdrop.Disable(_hwnd);
                 // Undo what a translucent theme set up earlier (Windows transparency switched off while
                 // running), else the extended glass frame and transparent surface stay in place.
                 var margins = new MARGINS { Left = 0, Right = 0, Top = 0, Bottom = 0 };
@@ -817,15 +822,28 @@ internal sealed class StartMenuWindow : Window
         _searchHost = host;
         Grid.SetRow(host, 3);
 
-        _search = new TextBox
+        // The box's frame is a separate Border and the TextBox sits inside it with a plain margin, no
+        // Padding: the template used to apply Padding as the content host's Margin while the TextBox also
+        // honours Padding itself, so the 30px indent was applied twice and the caret (and typed text)
+        // started in the middle of the "Search programs" hint. Now caret, typed text and hint share x=32.
+        host.Children.Add(new Border
         {
             Background = _theme.SearchBackground,
+            BorderBrush = _theme.SearchBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(4),
+            IsHitTestVisible = false,
+        });
+
+        _search = new TextBox
+        {
+            Background = Brushes.Transparent,
             Foreground = _theme.Foreground,
             CaretBrush = _theme.Foreground,
             SelectionBrush = _theme.AccentBrush,
-            BorderBrush = _theme.SearchBorder,
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(30, 0, 8, 0),
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(0),
+            Margin = new Thickness(30, 1, 8, 1),
             VerticalContentAlignment = VerticalAlignment.Center,
             FontSize = M.FontSize,
         };
