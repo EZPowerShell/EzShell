@@ -14,6 +14,7 @@ public enum CombineMode { Always, WhenFull, Never }
 public enum TaskbarAppearance { Default, Transparent, Acrylic, Blur, Opaque }
 /// <summary>Where the mouse wheel changes the volume: nowhere, anywhere over the taskbar, or only over the tray/clock area.</summary>
 public enum WheelVolumeMode { Off, Taskbar, TrayArea }
+public enum MenuSize { Compact, Normal, Large }
 
 /// <summary>A user-chosen folder shown in the Start menu's right column ("Quick Launch"-style).</summary>
 public sealed class CustomFolder
@@ -51,6 +52,21 @@ public sealed class StartMenuSettings
     public List<string> PinnedItems { get; set; } = new();
     /// <summary>Extra folders shown in the right column, below the built-in items.</summary>
     public List<CustomFolder> CustomFolders { get; set; } = new();
+
+    // ---- Parts of the menu that can each be switched off ----
+    public bool ShowPinned { get; set; } = true;
+    public bool ShowSearchBox { get; set; } = true;
+    /// <summary>Search results include Settings and Control Panel pages, not only apps.</summary>
+    public bool SearchIncludesSettings { get; set; } = true;
+    public bool ShowAllPrograms { get; set; } = true;
+    /// <summary>Account picture and name at the top of the right column.</summary>
+    public bool ShowUserHeader { get; set; } = true;
+    public bool ShowPowerButton { get; set; } = true;
+    /// <summary>An "EzShell settings" entry at the bottom of the right column.</summary>
+    public bool ShowEzShellSettingsLink { get; set; } = true;
+    /// <summary>Open/close animation.</summary>
+    public bool Animations { get; set; } = true;
+    public MenuSize Size { get; set; } = MenuSize.Normal;
     /// <summary>Right column items by id (Documents, Pictures, Music, Videos, Downloads, Computer, Network,
     /// ControlPanel, Settings, DevicesAndPrinters, DefaultPrograms, Run, UserFolder).</summary>
     public Dictionary<string, RightItemMode> RightColumn { get; set; } = new()
@@ -156,6 +172,13 @@ public sealed class GeneralSettings
     public bool ShowTrayIcon { get; set; } = true;
     /// <summary>When false, tweaks are not touched (only the Start menu runs).</summary>
     public bool ManageTweaks { get; set; } = true;
+    // Per-category switches (only matter while ManageTweaks is on). Off = EzShell leaves that whole
+    // category alone: nothing is written, and what EzShell changed stays as it is until "Restore".
+    public bool ManageTaskbar { get; set; } = true;
+    public bool ManageExplorer { get; set; } = true;
+    public bool ManageExtras { get; set; } = true;
+    /// <summary>Give memory back to Windows when EzShell is idle (Start menu closed).</summary>
+    public bool TrimMemoryWhenIdle { get; set; } = true;
     public bool FirstRunCompleted { get; set; } = false;
     // Nullable: null = "not captured yet, leave Windows alone" (older settings files).
     /// <summary>Windows apps use the dark theme (AppsUseLightTheme == 0).</summary>
@@ -227,6 +250,7 @@ public sealed class AppSettings
             .GroupBy(f => f.Path.Trim().TrimEnd('\\'), StringComparer.OrdinalIgnoreCase).Select(g => g.First())
             .ToList();
         if (!Enum.IsDefined(Taskbar.WheelVolume)) Taskbar.WheelVolume = WheelVolumeMode.Off;
+        if (!Enum.IsDefined(StartMenu.Size)) StartMenu.Size = MenuSize.Normal;
 
         StartMenu.PinnedItems = (StartMenu.PinnedItems ?? new())
             .Where(p => !string.IsNullOrWhiteSpace(p))
