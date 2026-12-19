@@ -812,13 +812,17 @@ internal sealed class StartMenuWindow : Window
                 if (cf == null || cf.Mode == RightItemMode.Hidden || string.IsNullOrWhiteSpace(cf.Path)) continue;
                 string path = ExpandFolderPath(cf.Path);
                 if (IsFolderMissing(path)) continue; // like the built-in folder items: no dead entries
-                string label = !string.IsNullOrWhiteSpace(cf.Name) ? cf.Name!.Trim() : FolderDisplayName(path);
+                // Network folders: listing (Menu mode) or asking the shell for a display name runs on the UI thread
+                // and can hang for tens of seconds on an unreachable share, so they always act as links.
+                bool network = IsNetworkFolder(path);
+                string label = !string.IsNullOrWhiteSpace(cf.Name) ? cf.Name!.Trim()
+                    : network ? (Path.GetFileName(path.TrimEnd('\\')) is { Length: > 0 } n ? n : path) : FolderDisplayName(path);
                 var def = new RightItemDef("Custom:" + path, label, int.MaxValue,
                                            () => Launcher.OpenFolder(path), () => path, iconPath: path);
                 if (!separated && items.Children.Count > 0) items.Children.Add(MakeSeparator());
                 separated = true;
                 var entry = cf;
-                items.Children.Add(BuildRightRow(def, cf.Mode == RightItemMode.Menu,
+                items.Children.Add(BuildRightRow(def, cf.Mode == RightItemMode.Menu && !network,
                                                  contextMenu: () => BuildCustomFolderContextMenu(entry, def)));
             }
             catch (Exception ex)
@@ -858,6 +862,17 @@ internal sealed class StartMenuWindow : Window
     /// True when the folder is known to be gone. Network locations count as present: Directory.Exists on
     /// an unreachable share can block the UI thread for a long time.
     /// </summary>
+    private static bool IsNetworkFolder(string path)
+    {
+        try
+        {
+            if (path.StartsWith(@"\\", StringComparison.Ordinal)) return true;
+            string? root = Path.GetPathRoot(path);
+            return !string.IsNullOrEmpty(root) && new DriveInfo(root).DriveType is DriveType.Network or DriveType.Unknown;
+        }
+        catch { return true; }
+    }
+
     private static bool IsFolderMissing(string path)
     {
         try

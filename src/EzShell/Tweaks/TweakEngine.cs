@@ -96,8 +96,12 @@ public static class TweakEngine
             // Task Manager's own mechanism: the Run entry stays, only the "approved" flag changes.
             // Turning off only reverts our own change: if the user disabled OneDrive in Task Manager
             // themselves, it must stay disabled.
-            ops.Add(d ? new Op(OpType.Set, StartupApprovedRun, "OneDrive", RegistryValueKind.Binary, StartupApprovedData(true))
-                      : Op.Revert(StartupApprovedRun, "OneDrive"));
+            if (!d)
+                ops.Add(Op.Revert(StartupApprovedRun, "OneDrive"));
+            else if (!(RegIo.TryRead(StartupApprovedRun, "OneDrive", out _, out var cur)
+                       && cur is byte[] b && b.Length > 0 && (b[0] & 1) != 0))
+                // Only write when it isn't disabled already (Task Manager stores its own timestamp; keep it).
+                ops.Add(new Op(OpType.Set, StartupApprovedRun, "OneDrive", RegistryValueKind.Binary, StartupApprovedData(true)));
         }
         ops.Add(d ? Op.Dword(OneDriveToast, "Enabled", 0) : Op.Revert(OneDriveToast, "Enabled"));
         ops.Add(d ? Op.Dword(AccountNotifKey, "EnableAccountNotifications", 0) : Op.Revert(AccountNotifKey, "EnableAccountNotifications"));

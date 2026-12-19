@@ -513,8 +513,12 @@ internal sealed class InputHooks : IDisposable
             {
                 _swallowMUp = true;
                 _swallowMUpSince = now;
+                if (MenuVisible) Post(HookRequest.OutsideClick, m.pt, track: false); // same as any other outside click
                 return true;
             }
+            // A middle-down we pass on: forget any earlier swallowed down whose up never came (elevated window,
+            // secure desktop), or this click's up would be swallowed and mute instead.
+            _swallowMUp = false;
         }
         else if (msg == WM_MBUTTONUP && _swallowMUp)
         {
@@ -658,10 +662,15 @@ internal sealed class InputHooks : IDisposable
                 return horizontal ? pt.X >= t.Left && pt.X < t.Right : pt.Y >= t.Top && pt.Y < t.Bottom;
         }
 
+        // Fallback (Windows 11's XAML tray has no usable child window): the end of the bar, capped at about the
+        // real tray's width, so app buttons on a busy centred taskbar never fall inside it.
+        uint dpi = GetDpiForWindow(bar);
+        if (dpi == 0) dpi = 96;
+        int cap = (int)(320 * dpi / 96);
         if (!horizontal)
-            return pt.Y >= rect.Bottom - rect.Height * 3 / 10;
+            return pt.Y >= rect.Bottom - Math.Min(rect.Height * 3 / 10, cap);
         bool rtl = (GetWindowLongPtr(bar, GWL_EXSTYLE).ToInt64() & WS_EX_LAYOUTRTL) != 0;
-        int part = rect.Width * 3 / 10;
+        int part = Math.Min(rect.Width * 3 / 10, cap);
         return rtl ? pt.X < rect.Left + part : pt.X >= rect.Right - part;
     }
 

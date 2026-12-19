@@ -243,7 +243,6 @@ internal static class RegistryBackup
         }
     }
 
-    /// <summary>Drops an entry whose write never happened.</summary>
     /// <summary>
     /// Restores one value to its recorded original and forgets the record. Returns false (and touches nothing)
     /// when EzShell never changed that value, so a choice the user made themselves is never overridden.
@@ -256,11 +255,13 @@ internal static class RegistryBackup
             if (e == null) return false;
             RestoreEntry(e);
             Load().Entries.Remove(e);
-            Save();
+            // The registry is already restored; a failed save must not make the tweak look failed.
+            try { Save(); } catch (Exception ex) { Log.Error("Could not update backup.json", ex); }
             return true;
         }
     }
 
+    /// <summary>Drops an entry whose write never happened.</summary>
     public static void Remove(BackupEntry e)
     {
         lock (Gate)

@@ -283,9 +283,12 @@ public partial class SettingsWindow : Window
             }
             var buttons = new StackPanel { Orientation = Orientation.Horizontal };
             buttons.Children.Add(cb);
-            buttons.Children.Add(Small("\uE70E", "Move up", index > 0, () => { list.RemoveAt(index); list.Insert(index - 1, folder); }));
-            buttons.Children.Add(Small("\uE70D", "Move down", index < list.Count - 1, () => { list.RemoveAt(index); list.Insert(index + 1, folder); }));
-            buttons.Children.Add(Small("\uE74D", "Remove", true, () => list.RemoveAt(index)));
+            // Look the folder up at click time: the open Start menu can change this list meanwhile.
+            buttons.Children.Add(Small("\uE70E", "Move up", index > 0, () =>
+                { int i = list.IndexOf(folder); if (i > 0) { list.RemoveAt(i); list.Insert(i - 1, folder); } }));
+            buttons.Children.Add(Small("\uE70D", "Move down", index < list.Count - 1, () =>
+                { int i = list.IndexOf(folder); if (i >= 0 && i < list.Count - 1) { list.RemoveAt(i); list.Insert(i + 1, folder); } }));
+            buttons.Children.Add(Small("\uE74D", "Remove", true, () => list.Remove(folder)));
             string title = string.IsNullOrWhiteSpace(folder.Name) ? folder.Path : folder.Name!;
             CustomFolderList.Children.Add(new SettingRow
             {
@@ -598,7 +601,11 @@ public partial class SettingsWindow : Window
             ex.ClassicContextMenu = false; ex.ShowFileExtensions = false; ex.LaunchToThisPC = false;
             ex.CompactMode = false; ex.FullPathInTitleBar = false;
             ex.HideHomeInNavPane = false; ex.HideGalleryInNavPane = false; ex.DisableWebSearchInStart = false;
-            ex.ClassicAltTab = false; tb.WheelVolume = WheelVolumeMode.Off;
+            ex.ClassicAltTab = false; tb.WheelVolume = WheelVolumeMode.Off; tb.MiddleClickMute = false;
+            // false reverts only what EzShell changed, so a user's own choices survive.
+            var c11 = _settings.Cleanup;
+            c11.DisableStartSuggestions = c11.DisableTips = c11.DisableLockScreenTips = c11.DisableSettingsSuggestions =
+                c11.DisableWelcomeExperience = c11.DisableExplorerAds = c11.DisableStartAccountNotifications = false;
             return;
         }
 
@@ -621,8 +628,8 @@ public partial class SettingsWindow : Window
         if (id == "win7") { ex.ClassicAltTab = true; tb.MiddleClickMute = true; }
         var cl = _settings.Cleanup;
         cl.DisableStartSuggestions = cl.DisableTips = cl.DisableLockScreenTips = cl.DisableSettingsSuggestions =
-            cl.DisableWelcomeExperience = cl.DisableExplorerAds = cl.DisableStartAccountNotifications =
-            cl.DisableOneDrivePrompts = true;
+            cl.DisableWelcomeExperience = cl.DisableExplorerAds = cl.DisableStartAccountNotifications = true;
+        // DisableOneDrivePrompts is deliberately not part of presets: it stops OneDrive starting, so files stop syncing.
         ex.ClassicContextMenu = true; ex.ShowFileExtensions = true; ex.LaunchToThisPC = true; ex.CompactMode = true;
     }
 

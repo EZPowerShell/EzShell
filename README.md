@@ -14,8 +14,11 @@ Windows SmartScreen will warn because the installer is unsigned: choose **More i
 
 | Area | What you get |
 |---|---|
-| Start menu | Windows 7-style two-column menu: pinned and recent programs, All Programs tree, instant search, right-column folders and system links (as link, cascading menu or hidden), power button with Sleep, Restart, Sign out, Lock and others. Opens from the Win key and the taskbar Start button. **Shift+Win** or **Shift+click** opens the normal Windows Start. |
+| Start menu | Windows 7-style two-column menu: pinned and recent programs, All Programs tree, instant search, right-column folders and system links (as link, cascading menu or hidden), plus your own folders as links or cascading menus, power button with Sleep, Restart, Sign out, Lock and others. Opens from the Win key and the taskbar Start button. **Shift+Win** or **Shift+click** opens the normal Windows Start. |
 | Taskbar | Left or centre alignment; Task View, Widgets, Copilot and Search buttons; never-combine buttons; auto-hide; seconds in the clock; *End task* in the right-click menu; transparent, acrylic or blur appearance (experimental). |
+| Volume | Scroll the mouse wheel over the taskbar (or just the clock and tray area) to change the volume; middle-click the clock area to mute. |
+| Alt+Tab | Classic icon-grid Alt+Tab. |
+| Windows extras | Block Start suggestions, tips, lock screen tips, Settings suggestions, the welcome/"finish setting up" screens, Explorer ads and account nags. Optional: stop OneDrive starting and prompting at login (files then sync only after you open OneDrive). Turning a switch off only undoes EzShell's own change. |
 | Explorer | Classic (full) right-click menus, file extensions, hidden files, open to This PC, compact view, full path in the title bar, hide Home or Gallery, no web results in search. |
 | Safety | EzShell records every original registry value before changing it. **Advanced → Restore all Windows defaults** or uninstalling puts everything back. |
 

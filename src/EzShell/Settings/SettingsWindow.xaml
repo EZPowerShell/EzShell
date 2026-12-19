@@ -562,8 +562,8 @@
                         <TextBlock Text="Windows extras" Style="{StaticResource PageTitle}"/>
                         <TextBlock Text="Turn off the ads, tips and nag screens Windows adds. Each switch only changes your own account." Foreground="{DynamicResource SubtleBrush}" Margin="0,0,0,12"/>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                            <Button Content="Turn all off" Padding="14,5" Margin="0,0,8,0" Click="ExtrasOff_Click"/>
-                            <Button Content="Turn all on" Padding="14,5" Click="ExtrasOn_Click"/>
+                            <Button Content="Block all" Padding="14,5" Margin="0,0,8,0" Click="ExtrasOn_Click"/>
+                            <Button Content="Allow all" Padding="14,5" Click="ExtrasOff_Click"/>
                         </StackPanel>
                         <local:SettingRow Title="Hide Start suggestions and ads" Description="Removes promoted apps and suggestions from the Windows Start menu.">
                             <CheckBox IsChecked="{Binding Cleanup.DisableStartSuggestions}"/>
