@@ -204,7 +204,7 @@ internal sealed class AppIndex : IDisposable
             {
                 string ext = Path.GetExtension(file);
                 if (!ShortcutExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase)) continue;
-                string name = Path.GetFileNameWithoutExtension(file);
+                string name = DisplayName(file, stripExtension: true);
                 if (node.Items.Any(i => string.Equals(i.Name, name, StringComparison.OrdinalIgnoreCase))) continue;
                 node.Items.Add(new AppEntry(name, file, AppKind.Shortcut));
             }
@@ -216,8 +216,13 @@ internal sealed class AppIndex : IDisposable
                     if ((attr & FileAttributes.Hidden) != 0) continue;
                 }
                 catch { continue; }
-                string name = Path.GetFileName(sub);
-                var child = node.Folders.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase));
+                // Merge the common and per-user copies by their on-disk name (the localized names can
+                // differ if only one of them has a desktop.ini), but show the localized name.
+                string rawName = Path.GetFileName(sub);
+                string name = DisplayName(sub, stripExtension: false);
+                var child = node.Folders.FirstOrDefault(f =>
+                    string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)
+                    || f.Directories.Any(d => string.Equals(Path.GetFileName(d), rawName, StringComparison.OrdinalIgnoreCase)));
                 if (child == null)
                 {
                     child = new FolderNode(name);
@@ -230,6 +235,25 @@ internal sealed class AppIndex : IDisposable
         {
             // Skip unreadable folders.
         }
+    }
+
+    /// <summary>
+    /// Localized shell display name of a Start Menu file or folder (desktop.ini LocalizedResourceName /
+    /// [LocalizedFileNames]), falling back to the file name.
+    /// </summary>
+    private static string DisplayName(string path, bool stripExtension)
+    {
+        string fallback = stripExtension ? Path.GetFileNameWithoutExtension(path) : Path.GetFileName(path);
+        string? name = Native.GetShellDisplayName(path);
+        if (string.IsNullOrWhiteSpace(name)) return fallback;
+        if (stripExtension)
+        {
+            // With "show file extensions" on, some types (e.g. .appref-ms) keep their extension.
+            string ext = Path.GetExtension(path);
+            if (ext.Length > 0 && name.Length > ext.Length && name.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
+                name = name.Substring(0, name.Length - ext.Length);
+        }
+        return name.Trim().Length == 0 ? fallback : name.Trim();
     }
 
     private static void SortTree(FolderNode node)

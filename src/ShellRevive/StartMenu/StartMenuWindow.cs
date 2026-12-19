@@ -70,6 +70,7 @@ internal sealed class StartMenuWindow : Window
     private ContextMenu? _openSubmenu;
     private MenuRow? _hoverRow;
     private Action? _hoverAction;
+    private POINT _hoverLockPoint;
 
     public StartMenuWindow(AppSettings settings, AppIndex index, IconLoader icons, RecentPrograms recents,
                            StartButtonLocator locator, Action<bool> visibilityChanged)
@@ -113,6 +114,7 @@ internal sealed class StartMenuWindow : Window
         SourceInitialized += OnSourceInitialized;
         Deactivated += (_, _) => { if (!_hiding && IsVisible) HideMenu(); };
         PreviewKeyDown += OnPreviewKeyDown;
+        PreviewMouseMove += OnPreviewMouseMove;
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(() => { if (IsVisible) Position(); }));
 
         BuildUi();
@@ -127,6 +129,7 @@ internal sealed class StartMenuWindow : Window
     public void ShowMenu(POINT? clickPoint)
     {
         _anchorPoint = clickPoint;
+        MenuRow.HoverSuppressed = false;
         var newTheme = MenuTheme.Create(_settings.StartMenu, WantTranslucent());
         if (newTheme.Signature != _theme.Signature)
         {
@@ -153,6 +156,7 @@ internal sealed class StartMenuWindow : Window
         try
         {
             _hoverTimer.Stop();
+            MenuRow.HoverSuppressed = false;
             if (_openSubmenu != null) { _openSubmenu.IsOpen = false; _openSubmenu = null; }
             _menus.CloseAll();
             Hide();
@@ -175,13 +179,89 @@ internal sealed class StartMenuWindow : Window
     public void ApplySettings()
     {
         var view = _view == View.Search ? _viewBeforeSearch : _view;
+        bool visible = IsVisible;
+
+        // Pinning/unpinning from the open menu saves the settings, which lands here and rebuilds the
+        // whole UI. Remember where the user was so the rebuild does not collapse every All Programs
+        // folder, jump back to the top and throw away the search text.
+        string searchText = "";
+        HashSet<string>? expanded = null;
+        double allOffset = 0, mainOffset = 0;
+        if (visible)
+        {
+            try
+            {
+                searchText = _search.Text;
+                allOffset = _allScroll.VerticalOffset;
+                mainOffset = _mainScroll.VerticalOffset;
+                expanded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                CollectExpandedFolders(_allPanel, "", expanded);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"Could not capture Start menu state: {ex.Message}");
+            }
+        }
+
         _backdropFailed = false;
         BuildUi();
         ApplyDwm();
-        if (IsVisible)
+        if (!visible) return;
+
+        try
         {
-            if (view == View.AllPrograms) ShowView(View.AllPrograms);
-            FocusSearch();
+            if (view == View.AllPrograms)
+            {
+                ShowView(View.AllPrograms);
+                if (expanded is { Count: > 0 }) RestoreExpandedFolders(_allPanel, "", expanded);
+            }
+            if (searchText.Length > 0)
+            {
+                _search.Text = searchText; // switches to the search view, remembering the view underneath
+                _search.CaretIndex = searchText.Length;
+            }
+            var scroll = view == View.AllPrograms ? _allScroll : _mainScroll;
+            double offset = view == View.AllPrograms ? allOffset : mainOffset;
+            if (offset > 0)
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+                {
+                    try { scroll.UpdateLayout(); scroll.ScrollToVerticalOffset(offset); }
+                    catch { }
+                }));
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Could not restore Start menu state: {ex.Message}");
+        }
+        FocusSearch();
+    }
+
+    private static string FolderKey(string prefix, FolderState st) => prefix + "/" + st.Node.Name;
+
+    private static void CollectExpandedFolders(Panel panel, string prefix, HashSet<string> into)
+    {
+        foreach (UIElement child in panel.Children)
+        {
+            if (child is MenuRow { Payload: FolderState st } && st.Expanded)
+            {
+                string key = FolderKey(prefix, st);
+                into.Add(key);
+                CollectExpandedFolders(st.Panel, key, into);
+            }
+        }
+    }
+
+    private void RestoreExpandedFolders(Panel panel, string prefix, HashSet<string> keys)
+    {
+        foreach (UIElement child in panel.Children.Cast<UIElement>().ToList())
+        {
+            if (child is MenuRow { Payload: FolderState st } row)
+            {
+                string key = FolderKey(prefix, st);
+                if (!keys.Contains(key)) continue;
+                ToggleFolder(row, st, true, bringIntoView: false);
+                RestoreExpandedFolders(st.Panel, key, keys);
+            }
         }
     }
 
@@ -519,6 +599,12 @@ internal sealed class StartMenuWindow : Window
         };
         if (MenuFactory.Styles?["SR.SearchBox"] is Style st) _search.Style = st;
         _search.TextChanged += (_, _) => OnSearchChanged();
+        // The Apps key / Shift+F10 open the selected row's menu (OnPreviewKeyDown); keep the search box's
+        // own Cut/Copy/Paste menu from popping up on top of it. CursorLeft/Top are -1 for keyboard requests.
+        _search.ContextMenuOpening += (_, e) =>
+        {
+            if (_selected != null && e.CursorLeft < 0 && e.CursorTop < 0) e.Handled = true;
+        };
         host.Children.Add(_search);
 
         var glyph = new TextBlock
@@ -586,7 +672,7 @@ internal sealed class StartMenuWindow : Window
             CornerRadius = new CornerRadius(22),
             Background = _theme.PowerBackground,
             Cursor = Cursors.Hand,
-            ToolTip = "Account settings",
+            ToolTip = MenuRow.MakeToolTip(_theme, "Account settings"),
         };
         try
         {
@@ -668,7 +754,7 @@ internal sealed class StartMenuWindow : Window
         var main = new MenuRow(_theme, Select, PowerActions.Label(item), 0, padding: new Thickness(10, 0, 8, 0))
         {
             Margin = new Thickness(0),
-            ToolTip = PowerActions.Label(item),
+            ToolTip = MenuRow.MakeToolTip(_theme, PowerActions.Label(item)),
         };
         main.Label.HorizontalAlignment = HorizontalAlignment.Center;
         main.Invoked = () => { HideMenu(); PowerActions.Run(item); };
@@ -678,7 +764,7 @@ internal sealed class StartMenuWindow : Window
         {
             Margin = new Thickness(0),
             Width = 30,
-            ToolTip = "More power options",
+            ToolTip = MenuRow.MakeToolTip(_theme, "More power options"),
         };
         arrow.Invoked = () =>
         {
@@ -855,9 +941,75 @@ internal sealed class StartMenuWindow : Window
                 ? _menus.Item("Unpin from Start menu", () => SetPinned(e.Path, false))
                 : _menus.Item("Pin to Start menu", () => SetPinned(e.Path, true)));
         }
+        if (ctx == RowContext.Pinned)
+        {
+            var order = PinnedOrder();
+            int idx = order.FindIndex(p => string.Equals(p, e.Path, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0 && order.Count > 1)
+            {
+                m.Items.Add(_menus.Item("Move up", () => MovePinned(e.Path, -1), enabled: idx > 0));
+                m.Items.Add(_menus.Item("Move down", () => MovePinned(e.Path, +1), enabled: idx < order.Count - 1));
+                if (idx > 1)
+                    m.Items.Add(_menus.Item("Move to top", () => MovePinned(e.Path, -idx)));
+            }
+        }
         if (ctx == RowContext.Recent)
             m.Items.Add(_menus.Item("Remove from this list", () => { _recents.Remove(e.Path); RebuildMainView(); }));
         return m;
+    }
+
+    /// <summary>Pinned paths in display order (blank and duplicate entries dropped, as RebuildMainView does).</summary>
+    private List<string> PinnedOrder()
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var list = new List<string>();
+        foreach (var p in _settings.StartMenu.PinnedItems ?? new List<string>())
+            if (!string.IsNullOrWhiteSpace(p) && seen.Add(p)) list.Add(p);
+        return list;
+    }
+
+    /// <summary>Moves a pinned item by <paramref name="delta"/> places and keeps it highlighted.</summary>
+    private void MovePinned(string path, int delta)
+    {
+        try
+        {
+            var order = PinnedOrder();
+            int idx = order.FindIndex(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0) return;
+            int target = Math.Clamp(idx + delta, 0, order.Count - 1);
+            if (target == idx) return;
+            string item = order[idx];
+            order.RemoveAt(idx);
+            order.Insert(target, item);
+            var list = _settings.StartMenu.PinnedItems ??= new List<string>();
+            list.Clear();
+            list.AddRange(order);
+            _settings.Save(); // raises Saved -> controller -> ApplySettings (state is preserved)
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Reordering pinned items failed", ex);
+        }
+        RebuildMainView();
+        // Re-select the moved row once the settings-triggered rebuild has run, for keyboard users.
+        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            try
+            {
+                if (!IsVisible || _view != View.Main) return;
+                foreach (UIElement child in _mainPanel.Children)
+                {
+                    if (child is MenuRow { Payload: AppEntry pe } row
+                        && string.Equals(pe.Path, path, StringComparison.OrdinalIgnoreCase))
+                    {
+                        Select(row);
+                        row.BringIntoView();
+                        break;
+                    }
+                }
+            }
+            catch { }
+        }));
     }
 
     private void SetPinned(string path, bool pin)
@@ -945,7 +1097,7 @@ internal sealed class StartMenuWindow : Window
         }
     }
 
-    private void ToggleFolder(MenuRow row, FolderState state, bool? expand)
+    private void ToggleFolder(MenuRow row, FolderState state, bool? expand, bool bringIntoView = true)
     {
         bool target = expand ?? !state.Expanded;
         if (target == state.Expanded) return;
@@ -957,7 +1109,7 @@ internal sealed class StartMenuWindow : Window
         state.Expanded = target;
         state.Panel.Visibility = target ? Visibility.Visible : Visibility.Collapsed;
         row.SetChevron(target ? MenuRow.ChevronDown : MenuRow.ChevronRight);
-        if (target)
+        if (target && bringIntoView)
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
             {
                 if (state.Panel.Children.Count > 0 && state.Panel.Children[^1] is FrameworkElement last) last.BringIntoView();
@@ -1076,8 +1228,47 @@ internal sealed class StartMenuWindow : Window
         if (rows.Count == 0) return;
         int i = _selected != null ? rows.IndexOf(_selected) : -1;
         int next = i < 0 ? (delta > 0 ? 0 : rows.Count - 1) : (i + delta + rows.Count) % rows.Count;
+        SuppressHoverUntilMouseMoves();
         Select(rows[next]);
         rows[next].BringIntoView();
+    }
+
+    /// <summary>
+    /// Keyboard navigation scrolls rows under a resting mouse pointer; WPF then raises MouseEnter on
+    /// whatever row is now under it, which used to yank the highlight away from the keyboard selection.
+    /// Hover selection stays off until the pointer actually moves.
+    /// </summary>
+    private void SuppressHoverUntilMouseMoves()
+    {
+        try
+        {
+            if (GetCursorPos(out var p))
+            {
+                _hoverLockPoint = p;
+                MenuRow.HoverSuppressed = true;
+            }
+        }
+        catch { MenuRow.HoverSuppressed = false; }
+    }
+
+    private void OnPreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!MenuRow.HoverSuppressed) return;
+        try
+        {
+            // Layout changes raise synthetic mouse moves at the same position: ignore those.
+            if (GetCursorPos(out var p) && p.X == _hoverLockPoint.X && p.Y == _hoverLockPoint.Y) return;
+            MenuRow.HoverSuppressed = false;
+            // Hand the highlight to the row that is really under the pointer.
+            DependencyObject? d = e.OriginalSource as DependencyObject;
+            while (d != null && d is not MenuRow)
+                d = d is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
+            if (d is MenuRow row && row.IsMouseOver) Select(row);
+        }
+        catch
+        {
+            MenuRow.HoverSuppressed = false;
+        }
     }
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
@@ -1121,7 +1312,11 @@ internal sealed class StartMenuWindow : Window
                     break;
                 case Key.Apps:
                 case Key.F10 when (Keyboard.Modifiers & ModifierKeys.Shift) != 0:
-                    _selected?.ShowContextMenu();
+                    if (_selected != null)
+                    {
+                        _selected.BringIntoView();
+                        _selected.ShowContextMenu(fromKeyboard: true);
+                    }
                     e.Handled = true;
                     break;
                 case Key.Tab:
