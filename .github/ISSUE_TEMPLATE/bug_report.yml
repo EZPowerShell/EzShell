@@ -8,37 +8,14 @@ body:
         Thanks for reporting. For a security problem, stop here and [report it privately](https://github.com/EZPowerShell/EzShell/security/advisories/new) instead.
 
         If Windows is hard to use right now: right-click the EzShell tray icon and choose **Exit EzShell**. To undo every change, open **Advanced → Restore all Windows defaults**, or uninstall.
-  - type: textarea
-    id: what
-    attributes:
-      label: What happened?
-      description: What you did, what you expected, and what happened instead. Screenshots help.
-    validations:
-      required: true
-  - type: textarea
-    id: steps
-    attributes:
-      label: Steps to reproduce
-      placeholder: |
-        1. Turn on …
-        2. Press …
-        3. See …
-    validations:
-      required: true
+
+        Write it so someone who can't see your screen can reproduce and fix it: exact steps, exact wording of any message, one problem per issue. Fields marked optional can be left empty.
   - type: input
-    id: version
+    id: summary
     attributes:
-      label: EzShell version
-      description: Shown in Settings → About.
-      placeholder: 0.1.123
-    validations:
-      required: true
-  - type: input
-    id: windows
-    attributes:
-      label: Windows version and build
-      description: Settings → System → About, or run `winver`.
-      placeholder: Windows 11 24H2 (build 26100.2605)
+      label: Summary
+      description: One sentence. Name the feature and what goes wrong.
+      placeholder: Start menu opens on the wrong monitor when the taskbar is on the secondary display
     validations:
       required: true
   - type: dropdown
@@ -47,26 +24,82 @@ body:
       label: Area
       options:
         - Start menu
-        - Taskbar
-        - Explorer
+        - Taskbar (volume, style)
+        - Explorer (right-click menus, navigation pane, search)
         - Alt+Tab
-        - Volume
-        - Windows extras
         - Settings window
-        - Installer or updating
+        - Installer, updates or uninstall
         - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Start from a known state, such as "EzShell just started" or "settings at their defaults". Include the setting names you changed.
+      placeholder: |
+        1. Turn on Start menu → Open submenus on hover
+        2. Press the Win key
+        3. Point at All Programs
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+      description: What should happen.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual
+      description: What happens instead. Quote any error message exactly. Screenshots help.
+    validations:
+      required: true
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: How often
+      options:
+        - Every time
+        - Sometimes
+        - Happened once
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostic info
+      description: |
+        In EzShell settings, open **About → Copy diagnostic info** and paste it here. It lists the EzShell version, Windows build and which features are on.
+        If you can't open the settings, write your EzShell version and Windows build (run `winver`) instead.
+      render: text
     validations:
       required: true
   - type: textarea
     id: setup
     attributes:
-      label: Your setup
+      label: Your setup (optional)
       description: Anything unusual, such as several monitors, display scaling, taskbar auto-hide, or other shell tools (StartAllBack, Start11, ExplorerPatcher, Windhawk, PowerToys).
   - type: textarea
     id: log
     attributes:
-      label: Log
-      description: Attach `%AppData%\EzShell\ezshell.log` (Advanced → Open log folder). Look through it first; it's public once posted.
+      label: Log (optional)
+      description: Attach `%AppData%\EzShell\ezshell.log` (**Advanced → Open log folder**), or paste the lines from around the time of the problem. Look through it first; it's public once posted.
+  - type: textarea
+    id: done
+    attributes:
+      label: Fixed when (optional)
+      description: How to check the fix, as a list a tester can tick off. Leave empty if it's just "Expected" above.
+      placeholder: |
+        - [ ] Win key opens the menu on the monitor with the taskbar
+        - [ ] Still opens on the primary monitor when there's one taskbar
+  - type: textarea
+    id: cause
+    attributes:
+      label: Likely cause (optional)
+      description: If you know where the problem is, name the files, settings or Windows behaviour involved. Leave empty if you don't know.
   - type: checkboxes
     id: checks
     attributes:
