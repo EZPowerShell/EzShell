@@ -4,9 +4,37 @@ using EzShell.Core;
 
 namespace EzShell.StartMenu;
 
+/// <summary>
+/// Sizes for the menu's Size setting (Normal = the original layout). Logical pixels (DIPs).
+/// </summary>
+internal sealed record MenuMetrics(
+    double MenuWidth, double MenuHeight, double LeftWidth,
+    double FontSize, double RowScale,
+    int BigIcon, int SmallIcon, int SearchBigIcon, int SearchSmallIcon,
+    double ControlHeight, double AccountPicture)
+{
+    public static readonly MenuMetrics Compact = new(396, 500, 240, 12, 0.7, 24, 16, 16, 16, 30, 36);
+    public static readonly MenuMetrics Normal = new(430, 560, 262, 13, 1.0, 32, 16, 24, 16, 34, 44);
+    public static readonly MenuMetrics Large = new(500, 660, 304, 15, 1.25, 40, 20, 32, 20, 40, 52);
+
+    public static MenuMetrics For(MenuSize size) => size switch
+    {
+        MenuSize.Compact => Compact,
+        MenuSize.Large => Large,
+        _ => Normal,
+    };
+
+    /// <summary>Scales a vertical padding/margin for the row density.</summary>
+    public double V(double v) => Math.Round(v * RowScale);
+    /// <summary>Scales a font size relative to the Normal size (13).</summary>
+    public double Font(double normal) => Math.Round(normal * FontSize / 13.0 * 2) / 2;
+}
+
 /// <summary>Colors and brushes for the menu, derived from settings and the Windows theme.</summary>
 internal sealed class MenuTheme
 {
+    public MenuMetrics Metrics { get; private init; } = MenuMetrics.Normal;
+    private string _signature = "";
     public bool IsDark { get; private init; }
     public bool Translucent { get; private init; }
     public Color Accent { get; private init; }
@@ -26,9 +54,9 @@ internal sealed class MenuTheme
     public Brush PowerBackground { get; private init; } = Brushes.LightGray;
 
     /// <summary>A key that changes when anything affecting the visuals changes.</summary>
-    public string Signature => $"{IsDark}|{Translucent}|{Accent}";
+    public string Signature => _signature;
 
-    public static MenuTheme Create(StartMenuSettings s, bool translucent)
+    private static (bool dark, Color accent) ReadInputs(StartMenuSettings s)
     {
         bool dark = s.Theme switch
         {
@@ -37,6 +65,25 @@ internal sealed class MenuTheme
             _ => !ReadAppsUseLightTheme(),
         };
         var accent = s.UseAccentColor ? ReadAccentColor() : (dark ? Color.FromRgb(0x60, 0x60, 0x60) : Color.FromRgb(0x90, 0x90, 0x90));
+        return (dark, accent);
+    }
+
+    private static string MakeSignature(StartMenuSettings s, bool translucent, bool dark, Color accent) =>
+        $"{dark}|{translucent}|{accent}|{s.UseAccentColor}|{s.Size}";
+
+    /// <summary>
+    /// The signature the theme would have now (a few registry reads, no brushes): lets the menu reuse its
+    /// theme and UI on every open and rebuild only when Windows' theme or accent color changed.
+    /// </summary>
+    public static string CurrentSignature(StartMenuSettings s, bool translucent)
+    {
+        var (dark, accent) = ReadInputs(s);
+        return MakeSignature(s, translucent, dark, accent);
+    }
+
+    public static MenuTheme Create(StartMenuSettings s, bool translucent)
+    {
+        var (dark, accent) = ReadInputs(s);
         // Mostly opaque tint over the acrylic: still readable if the backdrop silently fails to render.
         byte a = !translucent ? (byte)0xFF : dark ? (byte)0xD0 : (byte)0xE0;
 
@@ -47,6 +94,8 @@ internal sealed class MenuTheme
 
         return new MenuTheme
         {
+            _signature = MakeSignature(s, translucent, dark, accent),
+            Metrics = MenuMetrics.For(s.Size),
             IsDark = dark,
             Translucent = translucent,
             Accent = accent,

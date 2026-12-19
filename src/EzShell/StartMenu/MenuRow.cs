@@ -12,6 +12,9 @@ namespace EzShell.StartMenu;
 internal sealed class MenuRow : Border
 {
     public const string GlyphFont = "Segoe Fluent Icons, Segoe MDL2 Assets";
+    /// <summary>Shared (one per process instead of one per row).</summary>
+    public static readonly FontFamily GlyphFontFamily = new(GlyphFont);
+    public static readonly FontFamily TextFontFamily = new("Segoe UI Variable Text, Segoe UI");
     public const string ChevronRight = "";
     public const string ChevronDown = "";
     public const string ChevronLeft = "";
@@ -23,14 +26,18 @@ internal sealed class MenuRow : Border
     private bool _selected;
 
     public MenuRow(MenuTheme theme, Action<MenuRow?> select, string text, int iconSize,
-                   string? chevron = null, bool bold = false, double fontSize = 13, Thickness? padding = null)
+                   string? chevron = null, bool bold = false, double fontSize = 0, Thickness? padding = null)
     {
         _theme = theme;
         _select = select;
+        var metrics = theme.Metrics;
+        if (fontSize <= 0) fontSize = metrics.FontSize;
         Background = Brushes.Transparent;
         CornerRadius = new CornerRadius(4);
         Margin = new Thickness(6, 1, 6, 1);
-        Padding = padding ?? (iconSize >= 32 ? new Thickness(6, 4, 8, 4) : new Thickness(8, 5, 8, 5));
+        // Row height follows the menu Size setting through the vertical padding.
+        var pad = padding ?? (iconSize >= metrics.BigIcon ? new Thickness(6, 4, 8, 4) : new Thickness(8, 5, 8, 5));
+        Padding = new Thickness(pad.Left, metrics.V(pad.Top), pad.Right, metrics.V(pad.Bottom));
         SnapsToDevicePixels = true;
         Focusable = false;
 
@@ -45,7 +52,7 @@ internal sealed class MenuRow : Border
             {
                 Width = iconSize,
                 Height = iconSize,
-                Margin = new Thickness(0, 0, iconSize >= 32 ? 10 : 8, 0),
+                Margin = new Thickness(0, 0, iconSize >= metrics.BigIcon ? 10 : 8, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 Stretch = Stretch.Uniform,
             };
@@ -70,8 +77,8 @@ internal sealed class MenuRow : Border
             _chevron = new TextBlock
             {
                 Text = chevron,
-                FontFamily = new FontFamily(GlyphFont),
-                FontSize = 10,
+                FontFamily = GlyphFontFamily,
+                FontSize = metrics.Font(10),
                 Foreground = theme.SecondaryForeground,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(8, 0, 0, 0),
@@ -108,7 +115,7 @@ internal sealed class MenuRow : Border
             BorderBrush = theme.MenuBorder,
             BorderThickness = new Thickness(1),
             Padding = new Thickness(8, 4, 8, 5),
-            FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"),
+            FontFamily = TextFontFamily,
             FontSize = 12,
             HasDropShadow = false,
             Tag = auto ? AutoToolTipTag : null,

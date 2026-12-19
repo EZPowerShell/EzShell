@@ -60,10 +60,11 @@ public sealed class StartMenuController : IDisposable
 
         ApplySettings();
 
-        // Create the window while idle so the first open is fast.
+        // Create the empty window (and its native handle) while idle so the first open is quick; its
+        // contents are built on the first open, so an unused menu costs almost nothing.
         _dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
         {
-            try { if (!_disposed) EnsureWindow(); }
+            try { if (!_disposed && _settings.StartMenu.Enabled) EnsureWindow().PrepareHandle(); }
             catch (Exception ex) { Log.Error("Pre-creating the Start menu failed", ex); }
         }));
     }
@@ -137,7 +138,7 @@ public sealed class StartMenuController : IDisposable
 
         try
         {
-            // The locator (UI Automation, every 2 s) is only needed to find the Start button.
+            // The locator (event driven; UI Automation only after taskbar changes) finds the Start button.
             if (winKey || button) _locator.Start(); // also used to place the menu above a centered Start button
             else _locator.Stop();
 
@@ -200,6 +201,7 @@ public sealed class StartMenuController : IDisposable
                 w.HideMenu();
                 return;
             }
+            _index?.RefreshIfStale();
             w.ShowMenu(clickPoint);
         }
         catch (Exception ex)
