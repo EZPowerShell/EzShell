@@ -73,6 +73,28 @@ public partial class App : Application
             return;
         }
 
+        bool showSettings;
+        try
+        {
+            showSettings = StartHost(args);
+        }
+        catch (Exception ex)
+        {
+            // Without this, an exception here is swallowed by OnDispatcherUnhandledException and leaves an
+            // invisible process (no tray icon) that holds the single-instance mutex until logoff.
+            Log.Error("Fatal error during startup", ex);
+            MessageBox.Show($"ShellRevive could not start:\n\n{ex.Message}\n\nDetails are in {AppSettings.DataDir}\\shellrevive.log",
+                "ShellRevive", MessageBoxButton.OK, MessageBoxImage.Error);
+            ExitApp();
+            return;
+        }
+        // Outside the try: a broken settings window must not take the Start menu and tray down with it.
+        if (showSettings) ShowSettings();
+    }
+
+    /// <summary>Starts the background host. Returns true when the settings window should open.</summary>
+    private bool StartHost(string[] args)
+    {
         Log.Info($"ShellRevive {typeof(App).Assembly.GetName().Version} starting on {SystemInfo.Describe()}");
         _settings = AppSettings.Load();
 
@@ -112,8 +134,7 @@ public partial class App : Application
         CreateTray();
         ListenForSignals();
 
-        if (firstRun || args.Contains("--settings"))
-            ShowSettings();
+        return firstRun || args.Contains("--settings");
     }
 
     private void OnSettingsSaved()
@@ -131,14 +152,22 @@ public partial class App : Application
         menu.Items.Add(new WinForms.ToolStripSeparator());
         menu.Items.Add("Exit ShellRevive", null, (_, _) => ExitApp());
 
+        // Load the small-icon frame from the embedded .ico at the tray's size. ExtractAssociatedIcon only
+        // returns the 32 px frame, which Windows then shrinks into a blurry tray icon.
         System.Drawing.Icon icon;
         try
         {
-            var path = Environment.ProcessPath;
-            icon = path != null ? System.Drawing.Icon.ExtractAssociatedIcon(path) ?? System.Drawing.SystemIcons.Application
-                                : System.Drawing.SystemIcons.Application;
+            var res = GetResourceStream(new Uri("pack://application:,,,/Assets/ShellRevive.ico"));
+            using var stream = res?.Stream;
+            icon = stream != null
+                ? new System.Drawing.Icon(stream, WinForms.SystemInformation.SmallIconSize)
+                : System.Drawing.SystemIcons.Application;
         }
-        catch { icon = System.Drawing.SystemIcons.Application; }
+        catch (Exception ex)
+        {
+            Log.Warn($"Tray icon fallback: {ex.Message}");
+            icon = System.Drawing.SystemIcons.Application;
+        }
 
         _tray = new WinForms.NotifyIcon
         {
@@ -195,15 +224,26 @@ public partial class App : Application
 
     public void ShowSettings()
     {
-        if (_settingsWindow == null)
+        try
         {
-            _settingsWindow = new SettingsWindow(_settings);
-            _settingsWindow.Closed += (_, _) => _settingsWindow = null;
-            _settingsWindow.Show();
+            if (_settingsWindow == null)
+            {
+                var w = new SettingsWindow(_settings);
+                w.Closed += (_, _) => _settingsWindow = null;
+                _settingsWindow = w;
+                w.Show();
+            }
+            if (_settingsWindow.WindowState == WindowState.Minimized)
+                _settingsWindow.WindowState = WindowState.Normal;
+            _settingsWindow.Activate();
         }
-        if (_settingsWindow.WindowState == WindowState.Minimized)
-            _settingsWindow.WindowState = WindowState.Normal;
-        _settingsWindow.Activate();
+        catch (Exception ex)
+        {
+            Log.Error("Could not open the settings window", ex);
+            _settingsWindow = null;
+            MessageBox.Show($"The settings window could not open:\n\n{ex.Message}", "ShellRevive",
+                MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private void ExitApp()

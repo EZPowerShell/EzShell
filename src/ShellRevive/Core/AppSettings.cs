@@ -149,7 +149,10 @@ public sealed class AppSettings
         try
         {
             if (File.Exists(FilePath))
-                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), JsonOptions) ?? new();
+            {
+                var loaded = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), JsonOptions);
+                if (loaded != null) return loaded.Normalize();
+            }
         }
         catch (Exception ex)
         {
@@ -162,14 +165,56 @@ public sealed class AppSettings
         return new AppSettings();
     }
 
+    /// <summary>
+    /// Repairs a deserialized object: a file (hand-edited or imported) can contain "null" sections or
+    /// lists, which would otherwise crash later with NullReferenceException; out-of-range numbers are
+    /// clamped; and right-column items added in newer versions get their default mode, because the JSON
+    /// dictionary replaces the default one wholesale.
+    /// </summary>
+    public AppSettings Normalize()
+    {
+        General ??= new();
+        StartMenu ??= new();
+        Taskbar ??= new();
+        Explorer ??= new();
+
+        StartMenu.PinnedItems = (StartMenu.PinnedItems ?? new())
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var defaults = new StartMenuSettings().RightColumn;
+        var rc = StartMenu.RightColumn ?? new();
+        StartMenu.RightColumn = new Dictionary<string, RightItemMode>(rc, StringComparer.OrdinalIgnoreCase);
+        foreach (var (id, mode) in defaults)
+            StartMenu.RightColumn.TryAdd(id, mode);
+        StartMenu.RecentProgramsCount = Math.Clamp(StartMenu.RecentProgramsCount, 0, 30);
+
+        Taskbar.TintColor = string.IsNullOrWhiteSpace(Taskbar.TintColor) ? "#99202020" : Taskbar.TintColor;
+        if (Explorer.StartLayout is < 0 or > 2) Explorer.StartLayout = null;
+        return this;
+    }
+
     public void Save()
     {
         Directory.CreateDirectory(DataDir);
         // Write to a temp file and swap it in, so a crash or power loss mid-write can't corrupt settings.json.
         var tmp = FilePath + ".tmp";
         File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOptions));
-        if (File.Exists(FilePath)) File.Replace(tmp, FilePath, null, ignoreMetadataErrors: true);
-        else File.Move(tmp, FilePath);
+        // Antivirus, backup and indexing tools briefly lock files they scan; File.Replace then throws
+        // IOException / UnauthorizedAccessException. Retry for about a second before giving up.
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                if (File.Exists(FilePath)) File.Replace(tmp, FilePath, null, ignoreMetadataErrors: true);
+                else File.Move(tmp, FilePath);
+                break;
+            }
+            catch (Exception ex) when (attempt < 10 && ex is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(100);
+            }
+        }
         Saved?.Invoke(this, EventArgs.Empty);
     }
 }

@@ -47,6 +47,8 @@ Name: "{userprograms}\{#MyAppName} Settings"; Filename: "{app}\{#MyAppExe}"; Par
 
 [Run]
 Filename: "{app}\{#MyAppExe}"; Parameters: "--settings"; Description: "Start {#MyAppName} and open its settings"; Flags: nowait postinstall skipifsilent
+; Silent installs (e.g. updates) closed the running copy in PrepareToInstall: start it again.
+Filename: "{app}\{#MyAppExe}"; Flags: nowait skipifnotsilent
 
 [UninstallRun]
 ; Put every Windows setting ShellRevive changed back the way it was, and remove autostart.
