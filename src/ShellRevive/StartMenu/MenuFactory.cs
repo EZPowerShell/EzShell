@@ -118,16 +118,26 @@ internal sealed class MenuFactory
 
         var dirs = new List<string>();
         var files = new List<string>();
+        // Attributes come with the directory listing itself: the old per-entry File.GetAttributes call
+        // cost one extra round trip per item, which froze the menu on large or network-redirected folders.
+        var options = new EnumerationOptions
+        {
+            AttributesToSkip = FileAttributes.Hidden | FileAttributes.System,
+            IgnoreInaccessible = true,
+            RecurseSubdirectories = false,
+        };
         try
         {
-            foreach (var d in Directory.EnumerateDirectories(dir))
-                if (!IsHiddenOrSystem(d)) dirs.Add(d);
-            foreach (var f in Directory.EnumerateFiles(dir))
-                if (!IsHiddenOrSystem(f) && !string.Equals(Path.GetFileName(f), "desktop.ini", StringComparison.OrdinalIgnoreCase)) files.Add(f);
+            var info = new DirectoryInfo(dir);
+            foreach (var d in info.EnumerateDirectories("*", options))
+                dirs.Add(d.FullName);
+            foreach (var f in info.EnumerateFiles("*", options))
+                if (!string.Equals(f.Name, "desktop.ini", StringComparison.OrdinalIgnoreCase)) files.Add(f.FullName);
         }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException)
         {
-            parent.Items.Add(Item("(Access denied)", null, enabled: false));
+            parent.Items.Add(Item(ex is UnauthorizedAccessException or System.Security.SecurityException
+                ? "(Access denied)" : "(Not available)", null, enabled: false));
             return;
         }
 
@@ -199,17 +209,4 @@ internal sealed class MenuFactory
 
     private static bool IsShortcut(string f) =>
         f.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".url", StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsHiddenOrSystem(string path)
-    {
-        try
-        {
-            var a = File.GetAttributes(path);
-            return (a & (FileAttributes.Hidden | FileAttributes.System)) != 0;
-        }
-        catch
-        {
-            return true;
-        }
-    }
 }

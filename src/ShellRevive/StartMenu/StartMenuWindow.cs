@@ -308,6 +308,12 @@ internal sealed class StartMenuWindow : Window
             return;
         }
         if (_view == View.Search) UpdateSearchResults();
+        else if (_view == View.AllPrograms && !_allPanel.Children.OfType<MenuRow>().Any())
+        {
+            // All Programs was opened while still indexing and shows only "Loading programs...":
+            // fill it now instead of leaving the placeholder until the user switches views.
+            BuildAllPrograms();
+        }
     }
 
     /// <summary>Hides the menu when a click lands outside every window of this thread.</summary>
@@ -396,6 +402,13 @@ internal sealed class StartMenuWindow : Window
             {
                 int none = DWMSBT_NONE;
                 DwmSetWindowAttribute(_hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref none, sizeof(int));
+                // Undo what a translucent theme set up earlier (Windows transparency switched off while
+                // running), else the extended glass frame and transparent surface stay in place.
+                var margins = new MARGINS { Left = 0, Right = 0, Top = 0, Bottom = 0 };
+                DwmExtendFrameIntoClientArea(_hwnd, ref margins);
+                var src = HwndSource.FromHwnd(_hwnd);
+                if (src?.CompositionTarget != null && _theme.RightBackground is SolidColorBrush bg)
+                    src.CompositionTarget.BackgroundColor = bg.Color;
             }
         }
         catch (Exception ex)
@@ -419,6 +432,10 @@ internal sealed class StartMenuWindow : Window
             int w = (int)Math.Round(MenuWidth * scale);
             int h = Math.Min((int)Math.Round(MenuHeight * scale), work.Height);
 
+            // The locator falls back to the primary taskbar when the clicked monitor has none: its
+            // Start button and edge say nothing about this monitor, so do not place relative to it.
+            if (tb is TaskbarInfo other && MonitorFromWindow(other.Hwnd, MONITOR_DEFAULTTONEAREST) != mon) tb = null;
+
             RECT? bar = null;
             if (tb is TaskbarInfo info && GetWindowRect(info.Hwnd, out var br)) bar = br;
 
@@ -428,7 +445,9 @@ internal sealed class StartMenuWindow : Window
             int y;
             if (taskbarOnTop)
             {
+                // An auto-hide taskbar does not shrink the work area: start below the shown bar.
                 y = work.Top;
+                if (bar is RECT bt) y = Math.Max(y, Math.Min(bt.Bottom, full.Top + full.Height / 2));
             }
             else
             {
@@ -599,6 +618,9 @@ internal sealed class StartMenuWindow : Window
             RenderTransform = _slide,
         };
         Content = _root;
+        // Without the acrylic backdrop a transparent window background renders black, which showed
+        // through while the open animation fades the content in.
+        Background = _theme.Translucent ? Brushes.Transparent : _theme.RightBackground;
 
         _allDirty = true;
         RebuildMainView();
@@ -736,6 +758,9 @@ internal sealed class StartMenuWindow : Window
         {
             var mode = RightColumnItems.ModeFor(s, def.Id);
             if (mode == RightItemMode.Hidden) continue;
+            // A folder item whose folder does not exist (e.g. no Music folder) would be a dead entry
+            // that closes the menu and does nothing: leave it out.
+            if (def.Folder != null && !FolderAvailable(def)) continue;
             if (lastGroup >= 0 && def.Group != lastGroup) items.Children.Add(MakeSeparator());
             lastGroup = def.Group;
             items.Children.Add(BuildRightRow(def, mode == RightItemMode.Menu && def.SupportsMenu));
@@ -796,6 +821,12 @@ internal sealed class StartMenuWindow : Window
             Margin = new Thickness(10, 0, 0, 0),
         });
         return panel;
+    }
+
+    private static bool FolderAvailable(RightItemDef def)
+    {
+        try { return !string.IsNullOrEmpty(def.Folder!.Invoke()); }
+        catch { return true; }
     }
 
     private MenuRow BuildRightRow(RightItemDef def, bool asMenu)
@@ -948,6 +979,10 @@ internal sealed class StartMenuWindow : Window
 
     private void RebuildMainView()
     {
+        // The rows are about to be replaced: a selection on one of them would keep pointing at a
+        // detached row, and Enter would then launch it (e.g. a recent item just removed from the list).
+        if (_selected != null && IsInPanel(_selected, _mainPanel)) Select(null);
+        if (_lastLeftRow != null && IsInPanel(_lastLeftRow, _mainPanel)) _lastLeftRow = null;
         _mainPanel.Children.Clear();
         var s = _settings.StartMenu;
         var snap = _index.Snapshot;
@@ -965,10 +1000,13 @@ internal sealed class StartMenuWindow : Window
         var recentRows = new List<MenuRow>();
         if (s.ShowRecentPrograms && s.RecentProgramsCount > 0)
         {
-            foreach (var r in _recents.Top(s.RecentProgramsCount + 5, pinnedPaths))
+            // Ask for extra candidates: entries whose target is gone are skipped below.
+            foreach (var r in _recents.Top(s.RecentProgramsCount * 2 + 10, pinnedPaths))
             {
                 if (recentRows.Count >= s.RecentProgramsCount) break;
-                if (!TargetExists(r.Path)) continue;
+                // Same check as pinned items: drops deleted files and uninstalled Store apps (once the
+                // index has loaded) without touching network drives, where File.Exists can hang the menu.
+                if (string.IsNullOrWhiteSpace(r.Path) || IsPinnedTargetMissing(r.Path, snap)) continue;
                 recentRows.Add(CreateAppRow(Resolve(r.Path, r.Name, snap), LargeIcon, RowContext.Recent));
             }
         }
@@ -988,18 +1026,18 @@ internal sealed class StartMenuWindow : Window
         }
     }
 
-    private static bool TargetExists(string path)
-    {
-        if (path.StartsWith(AppIndex.AppsFolderPrefix, StringComparison.OrdinalIgnoreCase)) return true;
-        try { return !Path.IsPathRooted(path) || File.Exists(path); }
-        catch { return false; }
-    }
-
     /// <summary>
     /// True when a pinned item's target is known to be gone: a deleted .lnk/.exe, or an AppsFolder id
     /// that the (fully loaded) app index no longer lists. Anything that cannot be checked cheaply and
     /// safely on the UI thread (network paths, AppsFolder before indexing finished) counts as present.
     /// </summary>
+    private static bool IsInPanel(FrameworkElement row, Panel panel)
+    {
+        for (DependencyObject? d = row.Parent; d != null; d = (d as FrameworkElement)?.Parent)
+            if (d == panel) return true;
+        return false;
+    }
+
     private static bool IsPinnedTargetMissing(string path, IndexSnapshot snap)
     {
         try
