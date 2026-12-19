@@ -38,6 +38,12 @@ public static class TweakEngine
     private const string GalleryClsid = @"Software\Classes\CLSID\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}";
     private const string ExplorerKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer";
     private const string Personalize = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+    private const string CdmKey = @"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";
+    private const string EngagementKey = @"Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement";
+    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string StartupApprovedRun = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+    private const string OneDriveToast = @"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\Microsoft.SkyDrive.Desktop";
+    private const string AccountNotifKey = @"Software\Microsoft\Windows\CurrentVersion\SystemSettings\AccountNotifications";
     private const string PinnedValue = "System.IsPinnedToNameSpaceTree";
 
     private static readonly object Gate = new();
@@ -52,6 +58,69 @@ public static class TweakEngine
 
     private static Op Pinned(string clsid, bool hide) =>
         hide ? Op.Dword(clsid, PinnedValue, 0) : Op.Delete(clsid, PinnedValue);
+
+    /// <summary>DWORD ops for a "disable" group: true writes 0 (disabled), false writes 1; null = unmanaged.</summary>
+    private static List<Op> Group(bool? disable, params (string Key, string Name)[] values) =>
+        disable is bool d ? values.Select(v => Op.Dword(v.Key, v.Name, d ? 0 : 1)).ToList() : new List<Op>();
+
+    /// <summary>A group counts as disabled only if every value is present and 0.</summary>
+    private static bool AllZero(params (string Key, string Name)[] values) =>
+        values.All(v => RegIo.GetDword(v.Key, v.Name) == 0);
+
+    private static Tweak Cleanup(string id, string name, Func<AppSettings, bool?> get, Action<AppSettings, bool> set,
+        bool restart, params (string Key, string Name)[] values) => new()
+    {
+        Id = id, Name = name, NeedsRestart = restart,
+        Ops = s => Group(get(s), values),
+        Capture = s => set(s, AllZero(values)),
+    };
+
+    private static bool OneDriveInstalledForUser() => RegIo.TryRead(RunKey, "OneDrive", out _, out _);
+
+    private static byte[] StartupApprovedData(bool disabled)
+    {
+        var b = new byte[12];
+        b[0] = (byte)(disabled ? 0x03 : 0x02);
+        return b;
+    }
+
+    private static List<Op> OneDriveOps(AppSettings s)
+    {
+        var ops = new List<Op>();
+        if (s.Cleanup.DisableOneDrivePrompts is not bool d) return ops;
+        if (OneDriveInstalledForUser())
+        {
+            // Task Manager's own mechanism: the Run entry stays, only the "approved" flag changes.
+            // When turning off, only touch the flag if it exists (never invent one).
+            if (d || RegIo.TryRead(StartupApprovedRun, "OneDrive", out _, out _))
+                ops.Add(new Op(OpType.Set, StartupApprovedRun, "OneDrive", RegistryValueKind.Binary, StartupApprovedData(d)));
+        }
+        ops.Add(Op.Dword(OneDriveToast, "Enabled", d ? 0 : 1));
+        ops.Add(Op.Dword(AccountNotifKey, "EnableAccountNotifications", d ? 0 : 1));
+        return ops;
+    }
+
+    private static bool OneDriveDisabledNow()
+    {
+        if (OneDriveInstalledForUser())
+        {
+            if (!(RegIo.TryRead(StartupApprovedRun, "OneDrive", out _, out var data)
+                  && data is byte[] b && b.Length > 0 && (b[0] & 1) != 0))
+                return false;
+        }
+        return RegIo.GetDword(OneDriveToast, "Enabled") == 0
+            && RegIo.GetDword(AccountNotifKey, "EnableAccountNotifications") == 0
+            && RegIo.GetDword(EngagementKey, "ScoobeSystemSettingEnabled") == 0;
+    }
+
+    /// <summary>ScoobeSystemSettingEnabled is shared by two settings: 0 if either wants it off.</summary>
+    private static List<Op> ScoobeOps(AppSettings s)
+    {
+        var a = s.Cleanup.DisableWelcomeExperience; var b = s.Cleanup.DisableOneDrivePrompts;
+        if (a == null && b == null) return new List<Op>();
+        bool off = a == true || b == true;
+        return One(Op.Dword(EngagementKey, "ScoobeSystemSettingEnabled", off ? 0 : 1));
+    }
 
     private static readonly List<Tweak> Tweaks = BuildTweaks();
 
@@ -252,6 +321,43 @@ public static class TweakEngine
         },
         new Tweak
         {
+            Id = "explorer.classicalttab", Name = "Classic Alt+Tab", NeedsRestart = true,
+            // 1 = classic grid; absent = modern. Off deletes the value.
+            Ops = s => s.Explorer.ClassicAltTab is bool b
+                ? One(b ? Op.Dword(ExplorerKey, "AltTabSettings", 1) : Op.Delete(ExplorerKey, "AltTabSettings"))
+                : new List<Op>(),
+            Capture = s => s.Explorer.ClassicAltTab = RegIo.GetDword(ExplorerKey, "AltTabSettings") == 1,
+        },
+        Cleanup("cleanup.startsuggestions", "Start suggestions", s => s.Cleanup.DisableStartSuggestions,
+            (s, v) => s.Cleanup.DisableStartSuggestions = v, false,
+            (CdmKey, "SystemPaneSuggestionsEnabled"), (CdmKey, "SubscribedContent-338388Enabled"), (Adv, "Start_IrisRecommendations")),
+        Cleanup("cleanup.tips", "Windows tips", s => s.Cleanup.DisableTips, (s, v) => s.Cleanup.DisableTips = v, false,
+            (CdmKey, "SubscribedContent-338389Enabled"), (CdmKey, "SoftLandingEnabled")),
+        Cleanup("cleanup.lockscreen", "Lock screen tips", s => s.Cleanup.DisableLockScreenTips,
+            (s, v) => s.Cleanup.DisableLockScreenTips = v, false,
+            (CdmKey, "RotatingLockScreenOverlayEnabled"), (CdmKey, "SubscribedContent-338387Enabled")),
+        Cleanup("cleanup.settingssuggestions", "Settings suggestions", s => s.Cleanup.DisableSettingsSuggestions,
+            (s, v) => s.Cleanup.DisableSettingsSuggestions = v, false,
+            (CdmKey, "SubscribedContent-338393Enabled"), (CdmKey, "SubscribedContent-353694Enabled"), (CdmKey, "SubscribedContent-353696Enabled")),
+        new Tweak
+        {
+            Id = "cleanup.welcome", Name = "Welcome experience",
+            Ops = s => Group(s.Cleanup.DisableWelcomeExperience, (CdmKey, "SubscribedContent-310093Enabled")),
+            Capture = s => s.Cleanup.DisableWelcomeExperience =
+                AllZero((CdmKey, "SubscribedContent-310093Enabled"), (EngagementKey, "ScoobeSystemSettingEnabled")),
+        },
+        new Tweak { Id = "cleanup.scoobe", Name = "Finish setting up your device", Ops = ScoobeOps },
+        Cleanup("cleanup.explorerads", "Explorer ads", s => s.Cleanup.DisableExplorerAds,
+            (s, v) => s.Cleanup.DisableExplorerAds = v, false, (Adv, "ShowSyncProviderNotifications")),
+        Cleanup("cleanup.startaccount", "Start account notifications", s => s.Cleanup.DisableStartAccountNotifications,
+            (s, v) => s.Cleanup.DisableStartAccountNotifications = v, false, (Adv, "Start_AccountNotifications")),
+        new Tweak
+        {
+            Id = "cleanup.onedrive", Name = "OneDrive prompts", Ops = OneDriveOps,
+            Capture = s => s.Cleanup.DisableOneDrivePrompts = OneDriveDisabledNow(),
+        },
+        new Tweak
+        {
             Id = "start.layout", Name = "Windows Start layout",
             Ops = s => s.Explorer.StartLayout is int l ? One(Op.Dword(Adv, "Start_Layout", Math.Clamp(l, 0, 2))) : new List<Op>(),
             Capture = s => s.Explorer.StartLayout = Math.Clamp(RegIo.GetDword(Adv, "Start_Layout") ?? 0, 0, 2),
@@ -323,6 +429,7 @@ public static class TweakEngine
             Fill(settings.General, probe.General);
             Fill(settings.Taskbar, probe.Taskbar);
             Fill(settings.Explorer, probe.Explorer);
+            Fill(settings.Cleanup, probe.Cleanup);
         }
         catch (Exception ex) { Log.Error("CaptureMissing failed", ex); }
 

@@ -43,7 +43,7 @@ public partial class SettingsWindow : Window
     {
         _settings = settings;
         InitializeComponent();
-        _pages = new FrameworkElement[] { PageWelcome, PageStart, PageTaskbar, PageExplorer, PageAdvanced };
+        _pages = new FrameworkElement[] { PageWelcome, PageStart, PageTaskbar, PageExplorer, PageExtras, PageAdvanced };
 
         CbWinKey.ItemsSource = OpenTargets;
         CbStartBtn.ItemsSource = OpenTargets;
@@ -75,6 +75,13 @@ public partial class SettingsWindow : Window
             new(TaskbarAppearance.Acrylic, "Acrylic"), new(TaskbarAppearance.Blur, "Blur"), new(TaskbarAppearance.Opaque, "Opaque"),
         };
 
+        CbWheel.ItemsSource = new Choice[]
+        {
+            new(WheelVolumeMode.Off, "Off"), new(WheelVolumeMode.Taskbar, "Anywhere on the taskbar"),
+            new(WheelVolumeMode.TrayArea, "Over the clock and tray icons"),
+        };
+        CbWheel.SelectionChanged += (_, _) => UpdateWheelDependents();
+
         CbStartLayout.ItemsSource = new Choice[]
         {
             new(0, "Default"), new(1, "More pins"), new(2, "More recommendations"),
@@ -99,6 +106,8 @@ public partial class SettingsWindow : Window
         DataContext = null;
         DataContext = _settings;
         BuildRightColumn();
+        BuildCustomFolders();
+        UpdateWheelDependents();
         UpdateSwatch();
         _snapshot = Snap();
     }
@@ -238,6 +247,93 @@ public partial class SettingsWindow : Window
         }
     }
 
+    private void UpdateWheelDependents() =>
+        CkMiddleMute.IsEnabled = _settings.Taskbar.WheelVolume != WheelVolumeMode.Off;
+
+    // ---------- custom folders ----------
+
+    private void BuildCustomFolders()
+    {
+        CustomFolderList.Children.Clear();
+        var list = _settings.StartMenu.CustomFolders;
+        var modes = new Choice[]
+        {
+            new(RightItemMode.Link, "Link"), new(RightItemMode.Menu, "Menu"), new(RightItemMode.Hidden, "Hidden"),
+        };
+        for (int i = 0; i < list.Count; i++)
+        {
+            var folder = list[i];
+            int index = i;
+            var cb = new ComboBox
+            {
+                MinWidth = 100, ItemsSource = modes, SelectedValuePath = "Value", DisplayMemberPath = "Label",
+                SelectedValue = folder.Mode, Margin = new Thickness(0, 0, 8, 0),
+            };
+            cb.SelectionChanged += (_, _) => { if (cb.SelectedValue is RightItemMode m) folder.Mode = m; };
+            Button Small(string glyph, string tip, bool enabled, Action act)
+            {
+                var b = new Button
+                {
+                    Content = new TextBlock { Text = glyph, FontFamily = (FontFamily)FindResource("IconFont"), TextWrapping = TextWrapping.NoWrap },
+                    ToolTip = tip, Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(2, 0, 0, 0), IsEnabled = enabled,
+                };
+                System.Windows.Automation.AutomationProperties.SetName(b, tip);
+                b.Click += (_, _) => { act(); BuildCustomFolders(); };
+                return b;
+            }
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal };
+            buttons.Children.Add(cb);
+            buttons.Children.Add(Small("\uE70E", "Move up", index > 0, () => { list.RemoveAt(index); list.Insert(index - 1, folder); }));
+            buttons.Children.Add(Small("\uE70D", "Move down", index < list.Count - 1, () => { list.RemoveAt(index); list.Insert(index + 1, folder); }));
+            buttons.Children.Add(Small("\uE74D", "Remove", true, () => list.RemoveAt(index)));
+            string title = string.IsNullOrWhiteSpace(folder.Name) ? folder.Path : folder.Name!;
+            CustomFolderList.Children.Add(new SettingRow
+            {
+                Title = title, Description = string.IsNullOrWhiteSpace(folder.Name) ? "" : folder.Path, Content = buttons,
+            });
+        }
+    }
+
+    private void AddFolder_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var dlg = new OpenFolderDialog { Title = "Add a folder to the Start menu" };
+            if (dlg.ShowDialog(this) != true || string.IsNullOrWhiteSpace(dlg.FolderName)) return;
+            var path = dlg.FolderName.TrimEnd('\\');
+            if (path.Length == 2 && path[1] == ':') path += "\\"; // keep drive roots valid
+            var list = _settings.StartMenu.CustomFolders;
+            if (list.Any(f => string.Equals(f.Path.TrimEnd('\\'), path.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)))
+                return;
+            list.Add(new CustomFolder { Path = path, Name = System.IO.Path.GetFileName(path.TrimEnd('\\')), Mode = RightItemMode.Menu });
+            BuildCustomFolders();
+        }
+        catch (Exception ex) { Log.Error("Add folder failed", ex); }
+    }
+
+    // ---------- Windows extras ----------
+
+    private void SetAllExtras(bool value)
+    {
+        var c = _settings.Cleanup;
+        c.DisableStartSuggestions = c.DisableTips = c.DisableLockScreenTips = c.DisableSettingsSuggestions =
+            c.DisableWelcomeExperience = c.DisableExplorerAds = c.DisableStartAccountNotifications =
+            c.DisableOneDrivePrompts = value;
+        RefreshBindings();
+    }
+
+    /// <summary>Re-reads every binding after settings were changed from code.</summary>
+    private void RefreshBindings()
+    {
+        DataContext = null;
+        DataContext = _settings;
+        UpdateWheelDependents();
+        UpdateSwatch();
+    }
+
+    private void ExtrasOff_Click(object sender, RoutedEventArgs e) => SetAllExtras(false);
+    private void ExtrasOn_Click(object sender, RoutedEventArgs e) => SetAllExtras(true);
+
     private void TintBox_TextChanged(object sender, TextChangedEventArgs e) => UpdateSwatch();
 
     private void UpdateSwatch()
@@ -264,7 +360,7 @@ public partial class SettingsWindow : Window
     /// <summary>Returns a user-facing problem with the settings, or null when they are safe to save and apply.</summary>
     private static string? Validate(AppSettings s)
     {
-        if (s.General == null || s.StartMenu == null || s.Taskbar == null || s.Explorer == null)
+        if (s.General == null || s.StartMenu == null || s.Taskbar == null || s.Explorer == null || s.Cleanup == null)
             return "A settings section is missing.";
         var sm = s.StartMenu; var tb = s.Taskbar;
         if (!Enum.IsDefined(sm.WinKeyOpens) || !Enum.IsDefined(sm.StartButtonOpens) || !Enum.IsDefined(sm.Theme)
@@ -273,6 +369,10 @@ public partial class SettingsWindow : Window
             return "A setting has an unknown option value.";
         if (sm.RecentProgramsCount < 0 || sm.RecentProgramsCount > 30)
             return "The number of recent programs must be between 0 and 30.";
+        if (!Enum.IsDefined(tb.WheelVolume))
+            return "A setting has an unknown option value.";
+        if (sm.CustomFolders == null || sm.CustomFolders.Any(f => f == null || string.IsNullOrWhiteSpace(f.Path) || !Enum.IsDefined(f.Mode)))
+            return "Every folder in the Start menu's right column needs a path.";
         if (s.Explorer.StartLayout is < 0 or > 2)
             return "The Windows Start layout must be 0, 1 or 2.";
         if (sm.RightColumn == null || sm.RightColumn.Values.Any(v => !Enum.IsDefined(v)))
@@ -446,6 +546,7 @@ public partial class SettingsWindow : Window
         CopyProps(_settings.StartMenu, old.StartMenu);
         CopyProps(_settings.Taskbar, old.Taskbar);
         CopyProps(_settings.Explorer, old.Explorer);
+        CopyProps(_settings.Cleanup, old.Cleanup);
     }
 
     private static void CopyProps(object dst, object src)
@@ -497,6 +598,7 @@ public partial class SettingsWindow : Window
             ex.ClassicContextMenu = false; ex.ShowFileExtensions = false; ex.LaunchToThisPC = false;
             ex.CompactMode = false; ex.FullPathInTitleBar = false;
             ex.HideHomeInNavPane = false; ex.HideGalleryInNavPane = false; ex.DisableWebSearchInStart = false;
+            ex.ClassicAltTab = false; tb.WheelVolume = WheelVolumeMode.Off;
             return;
         }
 
@@ -515,6 +617,12 @@ public partial class SettingsWindow : Window
             tb.Search = SearchButtonMode.Icon;
             tb.Combine = CombineMode.WhenFull; tb.CombineOtherMonitors = CombineMode.WhenFull;
         }
+        tb.WheelVolume = WheelVolumeMode.TrayArea;
+        if (id == "win7") { ex.ClassicAltTab = true; tb.MiddleClickMute = true; }
+        var cl = _settings.Cleanup;
+        cl.DisableStartSuggestions = cl.DisableTips = cl.DisableLockScreenTips = cl.DisableSettingsSuggestions =
+            cl.DisableWelcomeExperience = cl.DisableExplorerAds = cl.DisableStartAccountNotifications =
+            cl.DisableOneDrivePrompts = true;
         ex.ClassicContextMenu = true; ex.ShowFileExtensions = true; ex.LaunchToThisPC = true; ex.CompactMode = true;
     }
 
@@ -565,7 +673,7 @@ public partial class SettingsWindow : Window
             }
             var imported = JsonSerializer.Deserialize<AppSettings>(text, AppSettings.JsonOptions);
             if (imported == null) throw new InvalidDataException("The file is empty.");
-            if (imported.General == null || imported.StartMenu == null || imported.Taskbar == null || imported.Explorer == null)
+            if (imported.General == null || imported.StartMenu == null || imported.Taskbar == null || imported.Explorer == null || imported.Cleanup == null)
                 throw new InvalidDataException("The file is missing a settings section.");
             imported.Normalize();
             var bad = Validate(imported);
@@ -578,6 +686,7 @@ public partial class SettingsWindow : Window
             CopyProps(_settings.StartMenu, imported.StartMenu);
             CopyProps(_settings.Taskbar, imported.Taskbar);
             CopyProps(_settings.Explorer, imported.Explorer);
+            CopyProps(_settings.Cleanup, imported.Cleanup);
             TweakEngine.CaptureMissing(_settings);
             BindAll();
             await ApplyAsync();

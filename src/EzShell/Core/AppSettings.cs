@@ -146,6 +146,8 @@ public sealed class CleanupSettings
     public bool? DisableExplorerAds { get; set; }
     /// <summary>Account-related notifications in Start ("back up your PC", Microsoft account prompts).</summary>
     public bool? DisableStartAccountNotifications { get; set; }
+    /// <summary>Stops OneDrive starting with Windows and its sign-in/backup/toast prompts (OneDrive then only syncs once you open it).</summary>
+    public bool? DisableOneDrivePrompts { get; set; }
 }
 
 public sealed class GeneralSettings

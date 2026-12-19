@@ -325,6 +325,12 @@
                     </ListBoxItem>
                     <ListBoxItem>
                         <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE83D;" FontFamily="{DynamicResource IconFont}" FontSize="16" Width="28" VerticalAlignment="Center"/>
+                            <TextBlock Text="Windows extras" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </ListBoxItem>
+                    <ListBoxItem>
+                        <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#xE713;" FontFamily="{DynamicResource IconFont}" FontSize="16" Width="28" VerticalAlignment="Center"/>
                             <TextBlock Text="Advanced" VerticalAlignment="Center"/>
                         </StackPanel>
@@ -419,6 +425,9 @@
                         </local:SettingRow>
                         <TextBlock Text="Right column" Style="{StaticResource SectionHeader}"/>
                         <StackPanel x:Name="RightColumnList"/>
+                        <TextBlock Text="Folders in the right column" Style="{StaticResource SectionHeader}"/>
+                        <StackPanel x:Name="CustomFolderList"/>
+                        <Button Content="Add folder..." HorizontalAlignment="Left" Margin="0,6,0,0" Padding="14,5" Click="AddFolder_Click"/>
                     </StackPanel>
                 </ScrollViewer>
 
@@ -440,6 +449,12 @@
                         </local:SettingRow>
                         <local:SettingRow Title="Search">
                             <ComboBox x:Name="CbSearch" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding Taskbar.Search}"/>
+                        </local:SettingRow>
+                        <local:SettingRow Title="Scroll on the taskbar to change volume">
+                            <ComboBox x:Name="CbWheel" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding Taskbar.WheelVolume}"/>
+                        </local:SettingRow>
+                        <local:SettingRow Title="Middle-click the clock area to mute">
+                            <CheckBox x:Name="CkMiddleMute" IsChecked="{Binding Taskbar.MiddleClickMute}"/>
                         </local:SettingRow>
                         <local:SettingRow Title="Combine taskbar buttons" Description="Main taskbar. Needs an Explorer restart.">
                             <ComboBox x:Name="CbCombine" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding Taskbar.Combine}"/>
@@ -488,6 +503,9 @@
                         <local:SettingRow Title="Classic context menus" Description="Show the full right-click menu without Show more options.">
                             <CheckBox IsChecked="{Binding Explorer.ClassicContextMenu}"/>
                         </local:SettingRow>
+                        <local:SettingRow Title="Classic Alt+Tab (icon grid)" Description="Needs an Explorer restart.">
+                            <CheckBox IsChecked="{Binding Explorer.ClassicAltTab}"/>
+                        </local:SettingRow>
                         <local:SettingRow Title="Show file name extensions">
                             <CheckBox IsChecked="{Binding Explorer.ShowFileExtensions}"/>
                         </local:SettingRow>
@@ -534,6 +552,42 @@
                         </local:SettingRow>
                         <local:SettingRow Title="Dark mode for taskbar and Windows">
                             <CheckBox IsChecked="{Binding General.DarkSystemMode}"/>
+                        </local:SettingRow>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- Windows extras -->
+                <ScrollViewer x:Name="PageExtras" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+                    <StackPanel Margin="24,20,28,20">
+                        <TextBlock Text="Windows extras" Style="{StaticResource PageTitle}"/>
+                        <TextBlock Text="Turn off the ads, tips and nag screens Windows adds. Each switch only changes your own account." Foreground="{DynamicResource SubtleBrush}" Margin="0,0,0,12"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                            <Button Content="Turn all off" Padding="14,5" Margin="0,0,8,0" Click="ExtrasOff_Click"/>
+                            <Button Content="Turn all on" Padding="14,5" Click="ExtrasOn_Click"/>
+                        </StackPanel>
+                        <local:SettingRow Title="Hide Start suggestions and ads" Description="Removes promoted apps and suggestions from the Windows Start menu.">
+                            <CheckBox IsChecked="{Binding Cleanup.DisableStartSuggestions}"/>
+                        </local:SettingRow>
+                        <local:SettingRow Title="Stop tips and tricks" Description="Turns off the &quot;get tips and suggestions&quot; pop-ups.">
+                            <CheckBox IsChecked="{Binding Cleanup.DisableTips}"/>
+                        </local:SettingRow>
+                        <local:SettingRow Title="Clean up the lock screen" Description="Removes fun facts and tips from the lock screen.">
+                            <CheckBox IsChecked="{Binding Cleanup.DisableLockScreenTips}"/>
+                        </local:SettingRow>
+                        <local:SettingRow Title="No suggestions in Settings" Description="Hides suggested content in the Settings app.">
+                            <CheckBox IsChecked="{Binding Cleanup.DisableSettingsSuggestions}"/>
+                        </local:SettingRow>
+                        <local:SettingRow Title="Skip welcome screens" Description="Stops the welcome and &quot;finish setting up your device&quot; screens after updates.">
+                            <CheckBox IsChecked="{Binding Cleanup.DisableWelcomeExperience}"/>
+                        </local:SettingRow>
+                        <local:SettingRow Title="No ads in File Explorer" Description="Hides OneDrive and Microsoft 365 promotions in Explorer.">
+                            <CheckBox IsChecked="{Binding Cleanup.DisableExplorerAds}"/>
+                        </local:SettingRow>
+                        <local:SettingRow Title="Hide account notifications in Start" Description="Stops Microsoft account and backup reminders in Start.">
+                            <CheckBox IsChecked="{Binding Cleanup.DisableStartAccountNotifications}"/>
+                        </local:SettingRow>
+                        <local:SettingRow Title="Stop OneDrive prompts at login" Description="OneDrive will no longer start automatically, so files only sync after you open OneDrive yourself.">
+                            <CheckBox IsChecked="{Binding Cleanup.DisableOneDrivePrompts}"/>
                         </local:SettingRow>
                     </StackPanel>
                 </ScrollViewer>
