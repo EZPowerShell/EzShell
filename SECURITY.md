@@ -29,8 +29,8 @@ This is what a reviewer or a security product will see. All of it is by design.
 | No code injection | EzShell doesn't inject into or patch Explorer or any other process. |
 | Global keyboard and mouse hooks | Low-level hooks (`WH_KEYBOARD_LL`, `WH_MOUSE_LL`) watch for the Win key, clicks on the Start button, and the wheel and middle button over the taskbar. Key presses aren't recorded or logged. |
 | Sends key presses | Replays Win key shortcuts it held back, and sends volume keys. |
-| Registry | Writes only under `HKEY_CURRENT_USER`, including the per-user `Run` key for start at sign-in. Every original value is saved first and restored by **Restore all Windows defaults** or uninstalling. |
-| Restarts Explorer | Some tweaks only take effect after Explorer restarts. EzShell ends and restarts `explorer.exe` when you apply them. |
+| Registry | Writes only under `HKEY_CURRENT_USER`, including the per-user `Run` key for start at sign-in. It changes Windows settings only when you flip a switch, never at startup. Every original value is saved first and restored by **Restore all Windows defaults** or uninstalling. |
+| Restarts Explorer | Some Explorer switches only take effect after Explorer restarts. EzShell ends and restarts `explorer.exe` when you apply them. |
 | Power and launch actions | Shut down, restart, sleep, sign out and lock from the Start menu, and **Run as administrator** (Windows shows its normal prompt). |
 | Local files | Settings, the registry backup and a log in `%AppData%\EzShell`. The log records your Windows version and what EzShell did; it is never sent anywhere. |
 

@@ -8,9 +8,6 @@ public enum ThemeMode { Auto, Light, Dark }
 public enum OpenTarget { ClassicMenu, WindowsStart }
 public enum RightItemMode { Link, Menu, Hidden }
 public enum PowerAction { ShutDown, Restart, Sleep, Hibernate, SignOut, Lock }
-public enum TaskbarAlignment { Left, Center }
-public enum SearchButtonMode { Hidden, Icon, Box, IconAndLabel }
-public enum CombineMode { Always, WhenFull, Never }
 public enum TaskbarAppearance { Default, Transparent, Acrylic, Blur, Opaque }
 /// <summary>Where the mouse wheel changes the volume: nowhere, anywhere over the taskbar, or only over the tray/clock area.</summary>
 public enum WheelVolumeMode { Off, Taskbar, TrayArea }
@@ -87,29 +84,13 @@ public sealed class StartMenuSettings
     };
 }
 
-/// <summary>Settings for taskbar tweaks. Owned by the Tweaks feature.</summary>
+/// <summary>Settings for EzShell's own taskbar features. Owned by the Tweaks feature.</summary>
 public sealed class TaskbarSettings
 {
-    public TaskbarAlignment Alignment { get; set; } = TaskbarAlignment.Left;
-    public bool ShowTaskView { get; set; } = false;
-    public bool ShowWidgets { get; set; } = false;
-    public bool ShowCopilot { get; set; } = false;
-    public SearchButtonMode Search { get; set; } = SearchButtonMode.Hidden;
-    public CombineMode Combine { get; set; } = CombineMode.WhenFull;
-    public CombineMode CombineOtherMonitors { get; set; } = CombineMode.WhenFull;
-    public bool AutoHide { get; set; } = false;
-    public bool ShowSecondsInClock { get; set; } = false;
-    /// <summary>Show the taskbar on every display (MMTaskbarEnabled).</summary>
-    public bool ShowOnAllDisplays { get; set; } = true;
-    public bool EndTaskInMenu { get; set; } = true;
+    /// <summary>EXPERIMENTAL taskbar look; Default = EzShell leaves the taskbar as Windows draws it.</summary>
     public TaskbarAppearance Appearance { get; set; } = TaskbarAppearance.Default;
     /// <summary>ARGB hex, e.g. "#80202020", used by Transparent/Acrylic/Opaque appearance.</summary>
     public string TintColor { get; set; } = "#99202020";
-    // Nullable: null = "not captured yet, leave Windows alone" (older settings files).
-    /// <summary>Far-right corner of the taskbar shows the desktop (TaskbarSd).</summary>
-    public bool? ShowDesktopCorner { get; set; }
-    /// <summary>Unread badges on taskbar buttons (TaskbarBadges).</summary>
-    public bool? ShowBadges { get; set; }
 
     /// <summary>Mouse wheel over the taskbar changes the volume (shows Windows' own volume flyout).</summary>
     public WheelVolumeMode WheelVolume { get; set; } = WheelVolumeMode.Off;
@@ -117,77 +98,35 @@ public sealed class TaskbarSettings
     public bool MiddleClickMute { get; set; } = false;
 }
 
-/// <summary>Settings for File Explorer and context menu tweaks. Owned by the Tweaks feature.</summary>
+/// <summary>
+/// The few File Explorer values Windows has no switch for. Windows is the source of truth: null = "leave Windows
+/// alone / not read yet". The settings window reads the live values when it opens, and EzShell writes one only
+/// when the user switches it there; nothing is written at startup.
+/// </summary>
 public sealed class ExplorerSettings
 {
-    public bool ClassicContextMenu { get; set; } = true;
-    public bool ShowFileExtensions { get; set; } = true;
-    public bool ShowHiddenFiles { get; set; } = false;
-    public bool LaunchToThisPC { get; set; } = true;
-    public bool CompactMode { get; set; } = true;
-    public bool FullPathInTitleBar { get; set; } = false;
-    public bool HideHomeInNavPane { get; set; } = false;
-    public bool HideGalleryInNavPane { get; set; } = false;
-    public bool DisableWebSearchInStart { get; set; } = false;
-    // Nullable: null = "not captured yet, leave Windows alone" (older settings files).
-    /// <summary>Explorer Home shows recent files (ShowRecent).</summary>
-    public bool? ShowRecentFiles { get; set; }
-    /// <summary>Explorer Home shows frequent folders (ShowFrequent).</summary>
-    public bool? ShowFrequentFolders { get; set; }
-    /// <summary>Windows Start "Recommended" shows recently opened files (Start_TrackDocs).</summary>
-    public bool? StartTrackDocs { get; set; }
-    /// <summary>Windows Start "Recommended" shows recently added/used apps (Start_TrackProgs).</summary>
-    public bool? StartTrackApps { get; set; }
-    /// <summary>Windows Start layout: 0 default, 1 more pins, 2 more recommendations (Start_Layout).</summary>
-    public int? StartLayout { get; set; }
-
-    /// <summary>Classic (Windows XP/7-style icon grid) Alt+Tab. Null = leave Windows alone.</summary>
+    /// <summary>Windows 10-style full right-click menu in File Explorer.</summary>
+    public bool? ClassicContextMenu { get; set; }
+    /// <summary>Hide "Home" in File Explorer's navigation pane.</summary>
+    public bool? HideHomeInNavPane { get; set; }
+    /// <summary>Hide "Gallery" in File Explorer's navigation pane.</summary>
+    public bool? HideGalleryInNavPane { get; set; }
+    /// <summary>No Bing web results in Windows Start search.</summary>
+    public bool? DisableWebSearchInStart { get; set; }
+    /// <summary>Classic (Windows XP/7-style icon grid) Alt+Tab.</summary>
     public bool? ClassicAltTab { get; set; }
-}
-
-/// <summary>Windows 11 "extras": ads, suggestions and tips. Null = leave Windows alone.</summary>
-public sealed class CleanupSettings
-{
-    /// <summary>Suggested apps and promotions in Start, and "recommended" tips in Start's Recommended section.</summary>
-    public bool? DisableStartSuggestions { get; set; }
-    /// <summary>"Get tips and suggestions when using Windows" notifications.</summary>
-    public bool? DisableTips { get; set; }
-    /// <summary>Lock screen "fun facts, tips, tricks" overlay.</summary>
-    public bool? DisableLockScreenTips { get; set; }
-    /// <summary>Suggested content in the Settings app.</summary>
-    public bool? DisableSettingsSuggestions { get; set; }
-    /// <summary>"Windows welcome experience" and "finish setting up your device" nags after updates.</summary>
-    public bool? DisableWelcomeExperience { get; set; }
-    /// <summary>Sync provider (OneDrive/Microsoft 365) notifications inside File Explorer.</summary>
-    public bool? DisableExplorerAds { get; set; }
-    /// <summary>Account-related notifications in Start ("back up your PC", Microsoft account prompts).</summary>
-    public bool? DisableStartAccountNotifications { get; set; }
-    /// <summary>Stops OneDrive starting with Windows and its sign-in/backup/toast prompts (OneDrive then only syncs once you open it).</summary>
-    public bool? DisableOneDrivePrompts { get; set; }
 }
 
 public sealed class GeneralSettings
 {
     public bool RunAtStartup { get; set; } = true;
     public bool ShowTrayIcon { get; set; } = true;
-    /// <summary>When false, tweaks are not touched (only the Start menu runs).</summary>
-    public bool ManageTweaks { get; set; } = true;
-    // Per-category switches (only matter while ManageTweaks is on). Off = EzShell leaves that whole
-    // category alone: nothing is written, and what EzShell changed stays as it is until "Restore".
-    public bool ManageTaskbar { get; set; } = true;
-    public bool ManageExplorer { get; set; } = true;
-    public bool ManageExtras { get; set; } = true;
     /// <summary>Give memory back to Windows when EzShell is idle (Start menu closed).</summary>
     public bool TrimMemoryWhenIdle { get; set; } = true;
     /// <summary>Let input injected by other software (automation, remote control, test tools) open the classic menu
     /// and use the taskbar volume gestures. Off by default: injected input is normally left alone.</summary>
     public bool AcceptAutomatedInput { get; set; } = false;
     public bool FirstRunCompleted { get; set; } = false;
-    // Nullable: null = "not captured yet, leave Windows alone" (older settings files).
-    /// <summary>Windows apps use the dark theme (AppsUseLightTheme == 0).</summary>
-    public bool? DarkAppMode { get; set; }
-    /// <summary>Windows taskbar/Start/system surfaces use the dark theme (SystemUsesLightTheme == 0).</summary>
-    public bool? DarkSystemMode { get; set; }
 }
 
 public sealed class AppSettings
@@ -196,7 +135,6 @@ public sealed class AppSettings
     public StartMenuSettings StartMenu { get; set; } = new();
     public TaskbarSettings Taskbar { get; set; } = new();
     public ExplorerSettings Explorer { get; set; } = new();
-    public CleanupSettings Cleanup { get; set; } = new();
 
     [JsonIgnore]
     public static string DataDir { get; } = Path.Combine(
@@ -230,8 +168,8 @@ public sealed class AppSettings
             // Keep the unreadable file for inspection instead of silently overwriting it on the next Save().
             try { File.Copy(FilePath, FilePath + ".bad", overwrite: true); } catch { }
         }
-        // A missing or unreadable file is treated as a first run: the current Windows state is captured,
-        // so nothing gets changed to defaults behind the user's back.
+        // A missing or unreadable file is treated as a first run. Nothing in Windows is changed by that: the
+        // Explorer values stay null until the settings window reads them from Windows.
         return new AppSettings();
     }
 
@@ -247,13 +185,13 @@ public sealed class AppSettings
         StartMenu ??= new();
         Taskbar ??= new();
         Explorer ??= new();
-        Cleanup ??= new();
         StartMenu.CustomFolders = (StartMenu.CustomFolders ?? new())
             .Where(f => f != null && !string.IsNullOrWhiteSpace(f.Path) && Enum.IsDefined(f.Mode))
             .GroupBy(f => f.Path.Trim().TrimEnd('\\'), StringComparer.OrdinalIgnoreCase).Select(g => g.First())
             .ToList();
         if (!Enum.IsDefined(Taskbar.WheelVolume)) Taskbar.WheelVolume = WheelVolumeMode.Off;
         if (!Enum.IsDefined(StartMenu.Size)) StartMenu.Size = MenuSize.Normal;
+        if (!Enum.IsDefined(Taskbar.Appearance)) Taskbar.Appearance = TaskbarAppearance.Default;
 
         StartMenu.PinnedItems = (StartMenu.PinnedItems ?? new())
             .Where(p => !string.IsNullOrWhiteSpace(p))
@@ -272,7 +210,6 @@ public sealed class AppSettings
         StartMenu.RecentProgramsCount = Math.Clamp(StartMenu.RecentProgramsCount, 0, 30);
 
         Taskbar.TintColor = string.IsNullOrWhiteSpace(Taskbar.TintColor) ? "#99202020" : Taskbar.TintColor;
-        if (Explorer.StartLayout is < 0 or > 2) Explorer.StartLayout = null;
         return this;
     }
 

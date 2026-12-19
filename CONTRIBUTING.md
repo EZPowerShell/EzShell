@@ -44,6 +44,8 @@ These keep EzShell safe to install and easy to remove. A pull request that break
 - **No admin rights.** EzShell runs as the user. Registry writes go under `HKEY_CURRENT_USER` only.
 - **Everything is undoable.** Record the original value through `RegistryBackup` before changing it, so **Restore all Windows defaults** and uninstalling put it back.
 - **Every feature has an off switch**, and off means EzShell leaves that part of Windows alone.
+- **Don't duplicate Windows.** If Windows Settings already has a switch for it, link to that page instead of adding a setting.
+- **Never write to Windows at startup or in the background;** only when the user changes that switch.
 - **No network access.** No telemetry, update checks or downloads.
 - **Stay lightweight.** No timers or polling while idle unless the feature is on and needs it.
 - **No new dependencies without discussion.** EzShell uses only the .NET runtime. Open an issue before adding a NuGet package.
@@ -53,7 +55,7 @@ Style: follow the surrounding code. Nullable is enabled; fix warnings rather tha
 
 ## What EzShell won't do
 
-Features that need code running inside Explorer (taskbar on the top or sides, taskbar labels and icon sizes, the Windows 7 tray, restyled Explorer command bar) are out of scope. See the README.
+Features that need code running inside Explorer (taskbar labels and icon sizes, the Windows 7 tray, restyled Explorer command bar) are out of scope. See the README.
 
 ## Releases
 
