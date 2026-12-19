@@ -1,6 +1,7 @@
 using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using EzShell.Core;
 using EzShell.Settings;
 using EzShell.StartMenu;
@@ -29,6 +30,9 @@ public partial class App : Application
     private StartMenuController? _startMenu;
     private TaskbarStyler? _taskbarStyler;
     private WinForms.NotifyIcon? _tray;
+    private System.Drawing.Icon? _trayIcon;   // the frame we loaded for _tray (null while it shows the fallback)
+    private int _trayIconSize;
+    private DispatcherTimer? _trayIconTimer;
     private SettingsWindow? _settingsWindow;
     private MemoryTrimmer? _trimmer;
     private RegisteredWaitHandle? _showWait, _exitWait;
@@ -168,31 +172,79 @@ public partial class App : Application
         menu.Items.Add(new WinForms.ToolStripSeparator());
         menu.Items.Add("Exit EzShell", null, (_, _) => ExitApp());
 
-        // Load the small-icon frame from the embedded .ico at the tray's size. ExtractAssociatedIcon only
-        // returns the 32 px frame, which Windows then shrinks into a blurry tray icon.
-        System.Drawing.Icon icon;
-        try
-        {
-            var res = GetResourceStream(new Uri("pack://application:,,,/Assets/EzShell.ico"));
-            using var stream = res?.Stream;
-            icon = stream != null
-                ? new System.Drawing.Icon(stream, WinForms.SystemInformation.SmallIconSize)
-                : System.Drawing.SystemIcons.Application;
-        }
-        catch (Exception ex)
-        {
-            Log.Warn($"Tray icon fallback: {ex.Message}");
-            icon = System.Drawing.SystemIcons.Application;
-        }
-
         _tray = new WinForms.NotifyIcon
         {
-            Icon = icon,
             Text = "EzShell",
             ContextMenuStrip = menu,
             Visible = _settings.General.ShowTrayIcon,
         };
         _tray.MouseClick += (_, a) => { if (a.Button == WinForms.MouseButtons.Left) ShowSettings(); };
+        UpdateTrayIcon();
+
+        // A display scale change or a moved primary taskbar changes the tray's icon size: reload the frame.
+        // Explorer rescales its taskbar after these broadcasts, so look again once it has settled.
+        _trayIconTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+        _trayIconTimer.Tick += (_, _) => { _trayIconTimer.Stop(); UpdateTrayIcon(); };
+        SystemEvents.DisplaySettingsChanged += OnDisplayOrPreferenceChanged;
+        SystemEvents.UserPreferenceChanged += OnDisplayOrPreferenceChanged;
+    }
+
+    private void OnDisplayOrPreferenceChanged(object? sender, EventArgs e) =>
+        Dispatcher.BeginInvoke(() => { if (_trayIconTimer != null) { _trayIconTimer.Stop(); _trayIconTimer.Start(); } });
+
+    /// <summary>
+    /// Size of a notification-area icon on the primary taskbar, in physical pixels: SM_CXSMICON at the
+    /// taskbar's DPI (16 at 100 %, 20 at 125 %, 24 at 150 %, 28 at 175 %, 32 at 200 %).
+    /// SystemInformation.SmallIconSize is GetSystemMetrics, i.e. the system DPI fixed at sign-in, which is
+    /// wrong after a scale change without signing out; Windows then stretched the 16/24 px frame into the
+    /// slot, which made the icon blurry and shifted by a pixel.
+    /// </summary>
+    private static int TrayIconSize()
+    {
+        try
+        {
+            IntPtr bar = Native.FindWindow("Shell_TrayWnd", null);
+            uint dpi = bar != IntPtr.Zero ? Native.GetDpiForWindow(bar) : 0;
+            if (dpi == 0) dpi = Native.GetDpiForSystem();
+            int size = Native.GetSystemMetricsForDpi(Native.SM_CXSMICON, dpi);
+            if (size > 0) return size;
+        }
+        catch (Exception ex) { Log.Warn($"Tray icon size lookup failed: {ex.Message}"); }
+        return WinForms.SystemInformation.SmallIconSize.Width;
+    }
+
+    /// <summary>
+    /// Loads the frame of the embedded .ico that matches the tray size exactly (the .ico has frames for
+    /// every scale from 100 % to 300 %), so the shell draws it 1:1 instead of resampling it.
+    /// </summary>
+    private void UpdateTrayIcon()
+    {
+        if (_tray == null) return;
+        int size = TrayIconSize();
+        if (size == _trayIconSize && _tray.Icon != null) return;
+
+        System.Drawing.Icon? icon = null;
+        try
+        {
+            var res = GetResourceStream(new Uri("pack://application:,,,/Assets/EzShell.ico"));
+            using var stream = res?.Stream;
+            if (stream != null) icon = new System.Drawing.Icon(stream, size, size);
+        }
+        catch (Exception ex) { Log.Warn($"Tray icon fallback: {ex.Message}"); }
+
+        var old = _trayIcon;
+        _trayIcon = icon;
+        _trayIconSize = size;
+        _tray.Icon = icon ?? System.Drawing.SystemIcons.Application;
+        old?.Dispose(); // only icons we loaded; never the shared SystemIcons instance
+        Log.Info($"Tray icon {size}px");
+    }
+
+    private void StopTrayIconUpdates()
+    {
+        SystemEvents.DisplaySettingsChanged -= OnDisplayOrPreferenceChanged;
+        SystemEvents.UserPreferenceChanged -= OnDisplayOrPreferenceChanged;
+        _trayIconTimer?.Stop();
     }
 
     private void ListenForSignals()
@@ -269,6 +321,7 @@ public partial class App : Application
         _trimmer?.Dispose();
         _startMenu?.Dispose();
         _taskbarStyler?.Dispose();
+        StopTrayIconUpdates();
         if (_tray != null) { _tray.Visible = false; _tray.Dispose(); }
         Shutdown();
     }
@@ -277,7 +330,9 @@ public partial class App : Application
     {
         _startMenu?.Dispose();
         _taskbarStyler?.Dispose();
+        StopTrayIconUpdates();
         _tray?.Dispose();
+        _trayIcon?.Dispose();
         try { _mutex?.ReleaseMutex(); } catch { }
         base.OnExit(e);
     }
