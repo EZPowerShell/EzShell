@@ -77,7 +77,11 @@ internal sealed class StartButtonLocator : IDisposable
         return null;
     }
 
-    private static bool IsFullScreenForegroundOn(POINT pt, IntPtr taskbar)
+    /// <summary>
+    /// True when the foreground window covers the whole monitor that contains <paramref name="pt"/> (a game,
+    /// video player, presentation). Cheap: no window messages, so it is safe in the low-level mouse hook.
+    /// </summary>
+    internal static bool IsFullScreenForegroundOn(POINT pt, IntPtr taskbar)
     {
         IntPtr fg = GetForegroundWindow();
         if (fg == IntPtr.Zero || fg == taskbar) return false;

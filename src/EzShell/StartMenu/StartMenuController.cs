@@ -5,7 +5,8 @@ namespace EzShell.StartMenu;
 
 /// <summary>
 /// Owns the classic Start menu: the window, the app index, icon loading, and the input hooks that
-/// intercept the Win key and the taskbar Start button. Create and use on the UI thread.
+/// intercept the Win key and the taskbar Start button (and the taskbar mouse wheel, for volume).
+/// Create and use on the UI thread.
 /// </summary>
 public sealed class StartMenuController : IDisposable
 {
@@ -129,19 +130,19 @@ public sealed class StartMenuController : IDisposable
         bool winKey = s.Enabled && s.WinKeyOpens == OpenTarget.ClassicMenu;
         bool button = s.Enabled && s.StartButtonOpens == OpenTarget.ClassicMenu;
         _hooks.Configure(winKey, button, s.ShiftOpensWindowsStart);
+        // Taskbar volume is independent of the Start menu switch; it only shares the mouse hook.
+        var t = _settings.Taskbar;
+        var wheel = Enum.IsDefined(t.WheelVolume) ? t.WheelVolume : WheelVolumeMode.Off;
+        _hooks.ConfigureVolume(wheel, t.MiddleClickMute);
 
         try
         {
-            if (winKey || button)
-            {
-                _locator.Start(); // also used to place the menu above a centered Start button
-                _hooks.Install();
-            }
-            else
-            {
-                _hooks.Uninstall();
-                _locator.Stop();
-            }
+            // The locator (UI Automation, every 2 s) is only needed to find the Start button.
+            if (winKey || button) _locator.Start(); // also used to place the menu above a centered Start button
+            else _locator.Stop();
+
+            if (winKey || button || wheel != WheelVolumeMode.Off) _hooks.Install();
+            else _hooks.Uninstall();
         }
         catch (Exception ex)
         {

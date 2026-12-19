@@ -14,7 +14,8 @@ internal enum HookRequest
 
 /// <summary>
 /// Low-level keyboard and mouse hooks on a dedicated thread with its own message loop.
-/// Intercepts a lone Win key press (and Ctrl+Esc) and left clicks on the taskbar Start button.
+/// Intercepts a lone Win key press (and Ctrl+Esc) and left clicks on the taskbar Start button, and turns
+/// the mouse wheel / middle click over the taskbar into volume up/down/mute (WheelVolume setting).
 /// All state below the "hook thread only" marker is touched exclusively by the hook thread.
 /// </summary>
 internal sealed class InputHooks : IDisposable
@@ -27,6 +28,13 @@ internal sealed class InputHooks : IDisposable
     private const long StaleMouseUpMs = 5000;
     private const uint WatchdogMs = 5000;     // how often the hook thread checks that its hooks are still alive
     private const int HookDeadMs = 2000;      // input newer than this that neither hook saw => hooks were removed
+    private const long BarCacheMs = 2000;     // how long the cached taskbar window handles are trusted
+    private const long WheelResetMs = 600;    // a partial wheel delta older than this is forgotten
+    private const int MaxVolumeSteps = 25;    // per posted request (a flung free-spinning wheel)
+
+    // Private thread messages for the hook thread's own loop (posted by the hooks, handled outside them).
+    private const uint WM_APP_VOLUME = WM_APP + 1; // wParam = signed number of steps
+    private const uint WM_APP_MUTE = WM_APP + 2;
 
     private readonly Action<HookRequest, POINT> _post;
     private readonly StartButtonLocator _locator;
@@ -36,6 +44,8 @@ internal sealed class InputHooks : IDisposable
     private volatile bool _winKeyClassic;
     private volatile bool _startButtonClassic;
     private volatile bool _shiftOpensWindows;
+    private volatile int _wheelMode;          // (int)WheelVolumeMode
+    private volatile bool _middleClickMute;
 
     /// <summary>Set by the UI thread while the classic menu is shown.</summary>
     public volatile bool MenuVisible;
@@ -67,6 +77,14 @@ internal sealed class InputHooks : IDisposable
     private uint _kbSeen;          // GetTickCount of the last keyboard / mouse hook callback (watchdog)
     private uint _mouseSeen;
     private int _reinstallCount;
+    private IntPtr[] _bars = Array.Empty<IntPtr>(); // Shell_TrayWnd first (if any), then Shell_SecondaryTrayWnd
+    private IntPtr _trayNotify;    // TrayNotifyWnd child of Shell_TrayWnd (may be absent on Windows 11)
+    private long _barsTick = long.MinValue / 2;
+    private int _wheelAccum;       // partial wheel delta (high-resolution wheels send less than WHEEL_DELTA)
+    private long _wheelTick;
+    private bool _swallowMUp;      // we swallowed a middle down on the tray: swallow its up and mute
+    private long _swallowMUpSince;
+    private int _injectErrors;
 
     public InputHooks(Action<HookRequest, POINT> post, StartButtonLocator locator)
     {
@@ -82,6 +100,13 @@ internal sealed class InputHooks : IDisposable
         _winKeyClassic = winKeyClassic;
         _startButtonClassic = startButtonClassic;
         _shiftOpensWindows = shiftOpensWindows;
+    }
+
+    /// <summary>Updates the taskbar wheel volume / middle-click mute behavior. Safe to call from any thread.</summary>
+    public void ConfigureVolume(WheelVolumeMode wheel, bool middleClickMute)
+    {
+        _wheelMode = Enum.IsDefined(wheel) ? (int)wheel : (int)WheelVolumeMode.Off;
+        _middleClickMute = middleClickMute && wheel != WheelVolumeMode.Off;
     }
 
     /// <summary>The UI thread calls this after it handled a request (liveness check).</summary>
@@ -109,7 +134,7 @@ internal sealed class InputHooks : IDisposable
             {
                 // Thread exits on its own when installation failed.
                 t.Join(1000);
-                Log.Warn("Input hooks are not installed; the Win key and Start button keep their Windows behavior");
+                Log.Warn("Input hooks are not installed; the Win key, Start button and taskbar wheel keep their Windows behavior");
                 return;
             }
             _thread = t;
@@ -177,6 +202,17 @@ internal sealed class InputHooks : IDisposable
                     CheckHooksAlive();
                     continue;
                 }
+                // Volume keys are injected here, outside the hook callbacks (posted by MouseProc).
+                if (msg.hwnd == IntPtr.Zero && msg.message == WM_APP_VOLUME)
+                {
+                    InjectVolumeSteps((int)(long)msg.wParam);
+                    continue;
+                }
+                if (msg.hwnd == IntPtr.Zero && msg.message == WM_APP_MUTE)
+                {
+                    InjectVolumeKey(VK_VOLUME_MUTE, 1);
+                    continue;
+                }
                 TranslateMessage(ref msg);
                 DispatchMessage(ref msg);
             }
@@ -236,6 +272,8 @@ internal sealed class InputHooks : IDisposable
             if (_reinstallCount++ < 20) Log.Warn("Input hooks stopped receiving input (removed by Windows?); re-installing them");
             ResetKeyState();
             _swallowLUp = false;
+            _swallowMUp = false;
+            _wheelAccum = 0;
             RemoveHooks();
             SetHooks();
         }
@@ -444,6 +482,8 @@ internal sealed class InputHooks : IDisposable
                 catch (Exception ex)
                 {
                     _swallowLUp = false;
+                    _swallowMUp = false;
+                    _wheelAccum = 0;
                     if (_errorCount++ < 20) Log.Error("Mouse hook error", ex);
                 }
             }
@@ -463,6 +503,26 @@ internal sealed class InputHooks : IDisposable
         // Mouse input promoted from touch/pen carries this signature. The taskbar handles touch through
         // pointer messages, so swallowing the promoted click would open both menus: leave touch to Windows.
         bool fromTouchOrPen = ((long)m.dwExtraInfo & 0xFFFFFF00) == 0xFF515700;
+
+        // Taskbar volume. The horizontal wheel (WM_MOUSEHWHEEL) is never touched.
+        if (msg == WM_MOUSEWHEEL)
+            return HandleWheel(m, now);
+        if (msg == WM_MBUTTONDOWN)
+        {
+            if (_middleClickMute && !_winPending && !fromTouchOrPen && IsVolumeTarget(m.pt, now, trayOnly: true))
+            {
+                _swallowMUp = true;
+                _swallowMUpSince = now;
+                return true;
+            }
+        }
+        else if (msg == WM_MBUTTONUP && _swallowMUp)
+        {
+            _swallowMUp = false;
+            if (now - _swallowMUpSince >= StaleMouseUpMs) return false;
+            PostToHookThread(WM_APP_MUTE, IntPtr.Zero);
+            return true;
+        }
 
         if (msg == WM_LBUTTONDOWN)
         {
@@ -486,6 +546,171 @@ internal sealed class InputHooks : IDisposable
         if (anyDown && MenuVisible)
             Post(HookRequest.OutsideClick, m.pt, track: false);
         return false;
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Taskbar volume (hook thread only)
+
+    /// <summary>Wheel over the taskbar: swallow it and turn whole notches into volume steps.</summary>
+    private bool HandleWheel(in MSLLHOOKSTRUCT m, long now)
+    {
+        var mode = (WheelVolumeMode)_wheelMode;
+        if (mode == WheelVolumeMode.Off || _winPending) return false;
+        if (!IsVolumeTarget(m.pt, now, trayOnly: mode == WheelVolumeMode.TrayArea)) return false;
+
+        int delta = unchecked((short)(m.mouseData >> 16));
+        if (delta == 0) return true;
+        // Forget a stale or opposite-direction remainder so a direction change reacts on the first notch.
+        if (now - _wheelTick > WheelResetMs || (_wheelAccum != 0 && Math.Sign(delta) != Math.Sign(_wheelAccum)))
+            _wheelAccum = 0;
+        _wheelTick = now;
+        _wheelAccum += delta;
+        int steps = _wheelAccum / WHEEL_DELTA; // truncates toward zero for both directions
+        _wheelAccum -= steps * WHEEL_DELTA;
+        if (steps != 0)
+            PostToHookThread(WM_APP_VOLUME, new IntPtr(Math.Clamp(steps, -MaxVolumeSteps, MaxVolumeSteps)));
+        return true;
+    }
+
+    /// <summary>
+    /// True when the point is on a shown taskbar (optionally: its tray/clock part), nothing full-screen
+    /// covers that monitor, and injected keys would reach their target (foreground not elevated).
+    /// Uses window rectangles only: no window messages, so a hung Explorer cannot stall the hook.
+    /// </summary>
+    private bool IsVolumeTarget(POINT pt, long now, bool trayOnly)
+    {
+        if (!TryTaskbarAt(pt, now, out IntPtr bar, out RECT rect)) return false;
+        if (!IsBarShown(bar, rect)) return false;
+        if (trayOnly && !IsInTrayArea(pt, bar, rect)) return false;
+        if (StartButtonLocator.IsFullScreenForegroundOn(pt, bar)) return false;
+        if (ForegroundIsElevated(now)) return false;
+        return true;
+    }
+
+    private bool TryTaskbarAt(POINT pt, long now, out IntPtr bar, out RECT rect)
+    {
+        bar = IntPtr.Zero;
+        rect = default;
+        RefreshBars(now);
+        foreach (var h in _bars)
+        {
+            if (!IsWindowVisible(h) || !GetWindowRect(h, out var r) || r.IsEmpty || !r.Contains(pt)) continue;
+            bar = h;
+            rect = r;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>Caches the taskbar windows for a couple of seconds (and re-finds them after Explorer restarts).</summary>
+    private void RefreshBars(long now)
+    {
+        bool stale = now - _barsTick > BarCacheMs;
+        if (!stale)
+            foreach (var h in _bars)
+                if (!IsWindow(h)) { stale = true; break; }
+        if (!stale) return;
+        _barsTick = now;
+
+        var list = new List<IntPtr>(4);
+        IntPtr tray = FindWindow("Shell_TrayWnd", null);
+        if (tray != IntPtr.Zero) list.Add(tray);
+        _trayNotify = tray != IntPtr.Zero ? FindWindowEx(tray, IntPtr.Zero, "TrayNotifyWnd", null) : IntPtr.Zero;
+        IntPtr sec = IntPtr.Zero;
+        for (int guard = 0; guard < 16; guard++)
+        {
+            sec = FindWindowEx(IntPtr.Zero, sec, "Shell_SecondaryTrayWnd", null);
+            if (sec == IntPtr.Zero) break;
+            list.Add(sec);
+        }
+        _bars = list.ToArray();
+    }
+
+    /// <summary>False while an auto-hide taskbar is slid off screen (only a thin strip shows).</summary>
+    private static bool IsBarShown(IntPtr bar, RECT rect)
+    {
+        IntPtr mon = MonitorFromWindow(bar, MONITOR_DEFAULTTONEAREST);
+        if (!TryGetMonitorInfo(mon, out var mi)) return true;
+        var m = mi.rcMonitor;
+        int w = Math.Min(rect.Right, m.Right) - Math.Max(rect.Left, m.Left);
+        int h = Math.Min(rect.Bottom, m.Bottom) - Math.Max(rect.Top, m.Top);
+        if (w <= 0 || h <= 0) return false;
+        // Horizontal bar: most of its height must be on the monitor; vertical bar: most of its width.
+        return rect.Width >= rect.Height ? h * 10 >= rect.Height * 6 : w * 10 >= rect.Width * 6;
+    }
+
+    /// <summary>
+    /// The notification area / clock: the TrayNotifyWnd child of the primary taskbar when it has a sane
+    /// rectangle, else (Windows 11 XAML taskbar, secondary taskbars) the far ~30% of the bar, on the left
+    /// for right-to-left layouts.
+    /// </summary>
+    private bool IsInTrayArea(POINT pt, IntPtr bar, RECT rect)
+    {
+        bool horizontal = rect.Width >= rect.Height;
+        IntPtr tn = _trayNotify;
+        if (tn != IntPtr.Zero && IsWindowVisible(tn) && GetWindowRect(tn, out var t) && !t.IsEmpty
+            && GetAncestor(tn, GA_ROOT) == bar
+            && t.Left < rect.Right && t.Right > rect.Left && t.Top < rect.Bottom && t.Bottom > rect.Top)
+        {
+            int len = horizontal ? t.Width : t.Height;
+            int barLen = horizontal ? rect.Width : rect.Height;
+            if (len >= 16 && len * 10 < barLen * 8)
+                return horizontal ? pt.X >= t.Left && pt.X < t.Right : pt.Y >= t.Top && pt.Y < t.Bottom;
+        }
+
+        if (!horizontal)
+            return pt.Y >= rect.Bottom - rect.Height * 3 / 10;
+        bool rtl = (GetWindowLongPtr(bar, GWL_EXSTYLE).ToInt64() & WS_EX_LAYOUTRTL) != 0;
+        int part = rect.Width * 3 / 10;
+        return rtl ? pt.X < rect.Left + part : pt.X >= rect.Right - part;
+    }
+
+    private void PostToHookThread(uint message, IntPtr wParam)
+    {
+        try
+        {
+            if (!PostThreadMessage(_threadId, message, wParam, IntPtr.Zero) && _injectErrors++ < 10)
+                Log.Warn($"PostThreadMessage(volume) failed: {Marshal.GetLastWin32Error()}");
+        }
+        catch (Exception ex)
+        {
+            if (_injectErrors++ < 10) Log.Error("Posting a volume request failed", ex);
+        }
+    }
+
+    /// <summary>Hook thread message loop (never inside a hook callback): presses volume up/down.</summary>
+    private void InjectVolumeSteps(int steps)
+    {
+        if (steps == 0) return;
+        InjectVolumeKey(steps > 0 ? VK_VOLUME_UP : VK_VOLUME_DOWN, Math.Min(Math.Abs(steps), MaxVolumeSteps));
+    }
+
+    /// <summary>Presses and releases a volume key <paramref name="count"/> times (marked, so our hook ignores it).</summary>
+    private void InjectVolumeKey(int vk, int count)
+    {
+        try
+        {
+            ushort scan = vk switch { VK_VOLUME_UP => 0x30, VK_VOLUME_DOWN => 0x2E, _ => 0x20 };
+            var inputs = new INPUT[count * 2];
+            for (int i = 0; i < count; i++)
+            {
+                inputs[2 * i] = MakeKey((ushort)vk, scan, KEYEVENTF_EXTENDEDKEY);
+                inputs[2 * i + 1] = MakeKey((ushort)vk, scan, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP);
+            }
+            uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+            if (sent != inputs.Length)
+            {
+                if (_injectErrors++ < 10)
+                    Log.Warn($"SendInput(volume) sent {sent} of {inputs.Length} events: {Marshal.GetLastWin32Error()}");
+                // Never leave a volume key logically held down.
+                if (sent % 2 == 1)
+                    SendInput(1, new[] { MakeKey((ushort)vk, scan, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP) }, Marshal.SizeOf<INPUT>());
+            }
+        }
+        catch (Exception ex)
+        {
+            if (_injectErrors++ < 10) Log.Error("Injecting a volume key failed", ex);
+        }
     }
 
     // ------------------------------------------------------------------------------------------

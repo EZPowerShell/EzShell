@@ -25,6 +25,12 @@ internal sealed class MenuFactory
         _openPath = openPath;
     }
 
+    /// <summary>
+    /// When set, right-clicking a folder in a cascading menu offers "Add folder to Start menu", which
+    /// calls this with the folder path.
+    /// </summary>
+    public Action<string>? AddFolderToStartMenu { get; set; }
+
     /// <summary>Shared styles from MenuStyles.xaml (null if they failed to load).</summary>
     public static ResourceDictionary? Styles
     {
@@ -176,7 +182,49 @@ internal sealed class MenuFactory
             try { FillFolder(mi, dir); }
             catch (Exception ex) { Log.Error($"Listing {dir} failed", ex); }
         };
+        if (AddFolderToStartMenu != null)
+        {
+            // A MenuItem treats a right click as a click (and handles it), so ContextMenuService never
+            // opens a ContextMenu on it: open our own from the tunnelling event before that happens.
+            // Events from the items of this folder's own submenu tunnel through here too: only react
+            // when this item is the closest MenuItem to the click.
+            mi.PreviewMouseRightButtonUp += (_, e) =>
+            {
+                try
+                {
+                    if (e.Handled || ClosestMenuItem(e.OriginalSource as DependencyObject) != mi) return;
+                    e.Handled = true;
+                    ShowFolderItemMenu(mi, dir);
+                }
+                catch (Exception ex) { Log.Error($"Opening the menu of {dir} failed", ex); }
+            };
+            // Keep the right button down from opening / toggling the submenu under the context menu.
+            mi.PreviewMouseRightButtonDown += (_, e) =>
+            {
+                if (ClosestMenuItem(e.OriginalSource as DependencyObject) == mi) e.Handled = true;
+            };
+        }
         return mi;
+    }
+
+    private void ShowFolderItemMenu(MenuItem owner, string dir)
+    {
+        var add = AddFolderToStartMenu;
+        if (add == null) return;
+        var menu = Create();
+        menu.Items.Add(Item("Open", () => _openPath(dir), bold: true));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(Item("Add folder to Start menu", () => add(dir)));
+        menu.PlacementTarget = owner;
+        menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
+        menu.IsOpen = true;
+    }
+
+    private static MenuItem? ClosestMenuItem(DependencyObject? d)
+    {
+        while (d != null && d is not MenuItem)
+            d = d is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
+        return d as MenuItem;
     }
 
     /// <summary>Drives for the "This PC" menu (no volume labels: those can block on slow drives).</summary>

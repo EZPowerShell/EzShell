@@ -20,8 +20,13 @@ internal static class Native
     public const int WM_LBUTTONUP = 0x0202;
     public const int WM_RBUTTONDOWN = 0x0204;
     public const int WM_MBUTTONDOWN = 0x0207;
+    public const int WM_MBUTTONUP = 0x0208;
+    public const int WM_MOUSEWHEEL = 0x020A;
     public const int WM_XBUTTONDOWN = 0x020B;
+    public const int WM_MOUSEHWHEEL = 0x020E;
     public const int WM_USER = 0x0400;
+    public const int WM_APP = 0x8000;
+    public const int WHEEL_DELTA = 120;
 
     public const uint LLKHF_EXTENDED = 0x01;
     public const uint LLKHF_INJECTED = 0x10;
@@ -34,6 +39,9 @@ internal static class Native
     public const int VK_LWIN = 0x5B;
     public const int VK_RWIN = 0x5C;
     public const int VK_UNASSIGNED = 0xE8; // documented as "Unassigned"; used as a no-op key
+    public const int VK_VOLUME_MUTE = 0xAD;
+    public const int VK_VOLUME_DOWN = 0xAE;
+    public const int VK_VOLUME_UP = 0xAF;
 
     public const uint INPUT_KEYBOARD = 1;
     public const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
@@ -261,6 +269,8 @@ internal static class Native
     public static extern bool IsZoomed(IntPtr hWnd);
 
     public const int GWL_STYLE = -16;
+    public const int GWL_EXSTYLE = -20;
+    public const long WS_EX_LAYOUTRTL = 0x00400000;
     public const long WS_CAPTION = 0x00C00000;
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
