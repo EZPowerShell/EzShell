@@ -26,11 +26,18 @@
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <TieredPGO>false</TieredPGO>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- No EventSource runtime telemetry providers (RuntimeEventSource, NativeRuntimeEventSource): nothing
+         listens to them in a tray app. dotnet-counters/dotnet-trace won't see runtime events. -->
+    <EventSourceSupport>false</EventSourceSupport>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
   <ItemGroup>
     <!-- Let the GC keep the heap tighter (0-9). 5 = moderate: smaller private bytes for a small cost in GC frequency. -->
     <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+    <!-- Windows' own NLS for culture-aware compare/sort/casing instead of ICU: NLS lives in kernelbase, which is
+         loaded anyway; ICU means icu.dll plus collator tables built on the native heap for every culture used.
+         Names also sort exactly like Explorer and the Windows Start menu sort them. -->
+    <RuntimeHostConfigurationOption Include="System.Globalization.UseNls" Value="true" />
   </ItemGroup>
   <ItemGroup>
     <!-- WPF and WinForms both define Application, MessageBox, Color, etc. Keep WinForms out of implicit usings. -->

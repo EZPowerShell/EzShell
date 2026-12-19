@@ -363,34 +363,39 @@ internal sealed class AppIndex : IDisposable
         foreach (var f in node.Folders) CollectApps(f, into);
     }
 
-    /// <summary>Lists shell:AppsFolder (Store apps and registered desktop apps). Must run on an STA thread.</summary>
+    /// <summary>
+    /// Lists shell:AppsFolder (Store apps and registered desktop apps). Must run on an STA thread.
+    /// Late-bound IDispatch calls go through Type.InvokeMember rather than C# <c>dynamic</c>: dynamic pulls in
+    /// Microsoft.CSharp, System.Linq.Expressions and the DLR binder caches, and compiles a call site per
+    /// member, several MB of code and loader heap that stay for the life of the process.
+    /// </summary>
     private static List<AppEntry> EnumerateAppsFolder()
     {
         var result = new List<AppEntry>();
         object? shell = null;
-        dynamic? folder = null;
-        dynamic? items = null;
+        object? folder = null;
+        object? items = null;
         try
         {
             var type = Type.GetTypeFromProgID("Shell.Application");
             if (type == null) return result;
             shell = Activator.CreateInstance(type);
             if (shell == null) return result;
-            dynamic sh = shell;
-            folder = sh.NameSpace("shell:::{4234d49b-0245-4df3-b780-3893943456e1}");
-            if (folder == null) folder = sh.NameSpace("shell:AppsFolder");
+            folder = ComCall(shell, "NameSpace", "shell:::{4234d49b-0245-4df3-b780-3893943456e1}")
+                     ?? ComCall(shell, "NameSpace", "shell:AppsFolder");
             if (folder == null) return result;
-            items = folder.Items();
-            int count = items.Count;
+            items = ComCall(folder, "Items");
+            if (items == null) return result;
+            int count = Convert.ToInt32(ComGet(items, "Count"));
             for (int i = 0; i < count; i++)
             {
-                dynamic? item = null;
+                object? item = null;
                 try
                 {
-                    item = items.Item(i);
+                    item = ComCall(items, "Item", i);
                     if (item == null) continue;
-                    string? name = item.Name as string;
-                    string? path = item.Path as string;
+                    string? name = ComGet(item, "Name") as string;
+                    string? path = ComGet(item, "Path") as string;
                     if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(path)) continue;
                     if (path.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
                     result.Add(new AppEntry(name, AppsFolderPrefix + path, AppKind.StoreApp));
@@ -407,16 +412,27 @@ internal sealed class AppIndex : IDisposable
         }
         catch (Exception ex)
         {
-            Log.Warn($"Enumerating shell:AppsFolder failed: {ex.Message}");
+            Log.Warn($"Enumerating shell:AppsFolder failed: {(ex as System.Reflection.TargetInvocationException)?.InnerException?.Message ?? ex.Message}");
         }
         finally
         {
             ReleaseCom(items);
             ReleaseCom(folder);
             ReleaseCom(shell);
+            // Unload in-process shell extensions the enumeration loaded and no longer uses.
+            try { CoFreeUnusedLibrariesEx(0, 0); } catch { }
         }
         return result;
     }
+
+    private static object? ComCall(object target, string method, params object?[] args) =>
+        target.GetType().InvokeMember(method, System.Reflection.BindingFlags.InvokeMethod, null, target, args);
+
+    private static object? ComGet(object target, string property) =>
+        target.GetType().InvokeMember(property, System.Reflection.BindingFlags.GetProperty, null, target, null);
+
+    [DllImport("ole32.dll")]
+    private static extern void CoFreeUnusedLibrariesEx(uint unloadDelayMs, uint reserved);
 
     private static void ReleaseCom(object? o)
     {

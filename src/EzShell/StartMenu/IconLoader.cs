@@ -30,6 +30,10 @@ internal sealed class IconLoader : IDisposable
     /// <summary>Failed loads and when to retry them (the file may appear later, e.g. mid-install).</summary>
     private readonly ConcurrentDictionary<string, long> _failed = new(StringComparer.OrdinalIgnoreCase);
     private const long RetryAfterMs = 60_000;
+    private const int IdleUnloadAfterMs = 30_000;
+
+    [DllImport("ole32.dll")]
+    private static extern void CoFreeUnusedLibrariesEx(uint unloadDelayMs, uint reserved);
 
     public IconLoader(Dispatcher dispatcher)
     {
@@ -112,8 +116,29 @@ internal sealed class IconLoader : IDisposable
     {
         try
         {
-            foreach (var (path, px, done) in _queue.GetConsumingEnumerable())
+            bool loadedSinceIdle = false;
+            while (true)
             {
+                (string path, int px, Action<ImageSource?> done) request;
+                if (loadedSinceIdle)
+                {
+                    // Idle for a while after loading icons: let COM unload the icon/thumbnail handlers (shell
+                    // extensions of Office, Adobe, ...) the loads pulled in, with their private memory.
+                    // One wake-up per burst of activity, then the thread blocks again.
+                    if (!_queue.TryTake(out request, IdleUnloadAfterMs))
+                    {
+                        loadedSinceIdle = false;
+                        try { CoFreeUnusedLibrariesEx(0, 0); } catch { }
+                        continue;
+                    }
+                }
+                else
+                {
+                    try { request = _queue.Take(); }
+                    catch (InvalidOperationException) { break; } // disposed
+                }
+                loadedSinceIdle = true;
+                var (path, px, done) = request;
                 try
                 {
                     string key = Key(path, px);
