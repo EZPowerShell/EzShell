@@ -11,6 +11,14 @@ namespace EzShell.Tweaks;
 /// show/move/reorder (WinEvent hook limited to Explorer's taskbar thread), foreground changes, TaskbarCreated,
 /// and theme/colour/setting/display broadcasts. A slow 10 s fallback timer only runs while a style is active.
 /// While Appearance is Default (or Tweaks / the Taskbar category are off) nothing is installed or running.
+/// <para>
+/// Windows 11 22H2 (from the February 2023 "Moment 2" update, 22621.1344) and later draw the taskbar background
+/// inside the taskbar's XAML island, on top of whatever accent the Shell_TrayWnd window has, so the accent is
+/// invisible there. Clearing that XAML brush needs code injected into Explorer (what TranslucentTB does), which
+/// EzShell deliberately doesn't do. On such a taskbar the style is applied once (harmless), logged, reported in
+/// <see cref="StatusText"/> as not supported, and no hooks or timers are kept running; only the hidden broadcast
+/// window stays, so an Explorer restart (e.g. into ExplorerPatcher's Windows 10 taskbar) is noticed.
+/// </para>
 /// </summary>
 public sealed class TaskbarStyler : IDisposable
 {
@@ -43,6 +51,23 @@ public sealed class TaskbarStyler : IDisposable
     private uint _taskbarCreated;
     private int _burstLeft;
     private long _lastApplyTick;
+    private bool _overdrawn;      // the taskbar's XAML draws its own background over the accent (see class summary)
+    private string? _lastLogged;  // last apply summary written to the log; repeats aren't logged again
+    private int _silentApplies;   // re-applications since then that gave the same result
+
+    /// <summary>
+    /// A user-facing note about the style, or null when there is nothing to say (style off, or applied normally
+    /// and nothing to report). Set on the UI thread; <see cref="StatusChanged"/> is raised there too.
+    /// </summary>
+    public static string? StatusText { get; private set; }
+    public static event Action? StatusChanged;
+
+    private static void SetStatus(string? text)
+    {
+        if (text == StatusText) return;
+        StatusText = text;
+        try { StatusChanged?.Invoke(); } catch (Exception ex) { Log.Error("TaskbarStyler status handler failed", ex); }
+    }
 
     public TaskbarStyler(AppSettings settings)
     {
@@ -105,11 +130,9 @@ public sealed class TaskbarStyler : IDisposable
         if (WantsStyle)
         {
             _active = true;
+            _lastLogged = null; // a settings change always gets a log line, even if the result is the same
             CreateMessageWindow();
-            if (_taskbarHook == IntPtr.Zero || _taskbarMoveHook == IntPtr.Zero) InstallHooks();
-            if (_foregroundHook == IntPtr.Zero) InstallForegroundHook();
-            ApplyToAll();
-            if (!_fallback.IsEnabled) _fallback.Start();
+            ApplyToAll(); // also installs / removes the hooks and the fallback timer (UpdateWatching)
         }
         else
         {
@@ -117,9 +140,28 @@ public sealed class TaskbarStyler : IDisposable
             if (_active)
             {
                 _active = false;
-                foreach (var h in TaskbarHandles()) SetAccent(h, ACCENT_DISABLED, 0, 0);
+                _overdrawn = false;
+                _lastLogged = null;
+                var handles = TaskbarHandles();
+                foreach (var h in handles) SetAccent(h, ACCENT_DISABLED, 0, 0);
+                Log.Info($"Taskbar style: back to Windows default on {handles.Count} taskbar(s)");
             }
+            SetStatus(null);
         }
+    }
+
+    /// <summary>Hooks and the fallback timer run only while a style is active AND can actually be seen.</summary>
+    private void UpdateWatching()
+    {
+        if (_disposed || !_active || _overdrawn)
+        {
+            RemoveHooks();
+            _fallback.Stop();
+            return;
+        }
+        if (_taskbarHook == IntPtr.Zero || _taskbarMoveHook == IntPtr.Zero) InstallHooks();
+        if (_foregroundHook == IntPtr.Zero) InstallForegroundHook();
+        if (!_fallback.IsEnabled) _fallback.Start();
     }
 
     private void StopWatching()
@@ -161,8 +203,10 @@ public sealed class TaskbarStyler : IDisposable
         if (_disposed || !_active) return IntPtr.Zero;
         if (_taskbarCreated != 0 && (uint)msg == _taskbarCreated)
         {
-            // Explorer restarted: old handles and hooks are dead. Re-hook and re-apply a few times while the new taskbar settles.
-            Safe(InstallHooks);
+            // Explorer restarted: old handles and hooks are dead. Re-apply a few times while the new taskbar settles;
+            // the first re-application re-hooks (UpdateWatching) and re-checks whether the accent can be seen.
+            Safe(RemoveTaskbarHooks);
+            _lastLogged = null;
             _burstLeft = 6;
             Schedule(300);
         }
@@ -251,11 +295,114 @@ public sealed class TaskbarStyler : IDisposable
         if (_disposed || !WantsStyle) return;
         _lastApplyTick = Environment.TickCount64;
         TaskbarHandles(_handles); // also refreshes the list used to filter hook events
-        // Nothing to restyle while a game/video is fullscreen or the taskbar isn't visible.
-        if (IsFullscreenBusy()) return;
+        string style = $"{_settings.Taskbar.Appearance} (tint {_settings.Taskbar.TintColor})";
+        if (_handles.Count == 0)
+        {
+            LogApply($"Taskbar style {style}: no taskbar window found; waiting for Explorer");
+            UpdateWatching();
+            return;
+        }
+        bool overdrawn = XamlDrawsBackground(_handles[0]);
+        // Nothing to restyle while a game/video is fullscreen.
+        if (IsFullscreenBusy())
+        {
+            LogApply($"Taskbar style {style}: skipped, a fullscreen app is running");
+            _overdrawn = overdrawn;
+            UpdateWatching();
+            return;
+        }
         var (state, color) = Resolve();
-        foreach (var h in _handles)
-            if (NativeMethods.IsWindowVisible(h)) SetAccent(h, state, 2, color);
+        var parts = new List<string>(_handles.Count);
+        int ok = 0, failed = 0, hidden = 0, firstError = 0;
+        for (int i = 0; i < _handles.Count; i++)
+        {
+            var h = _handles[i];
+            string name = i == 0 ? "main" : "secondary " + i;
+            if (!NativeMethods.IsWindowVisible(h)) { hidden++; parts.Add(name + " hidden"); continue; }
+            int err = SetAccent(h, state, 2, color);
+            if (err == 0) { ok++; parts.Add(name + " ok"); }
+            else { failed++; if (firstError == 0) firstError = err; parts.Add($"{name} failed (error {err})"); }
+        }
+        _overdrawn = overdrawn && ok > 0;
+        string where = string.Join(", ", parts);
+        if (_overdrawn)
+        {
+            LogApply($"Taskbar style {style} applied to {_handles.Count} taskbar(s) [{where}], but this taskbar draws " +
+                     $"its own XAML background over it (build {OsBuild()}), so it has no visible effect; not re-applying");
+            SetStatus($"Not supported on this Windows build ({OsBuild()}): Windows 11 draws the taskbar background itself, " +
+                      "on top of this style, so nothing changes. Changing that would mean injecting code into Explorer, which EzShell doesn't do.");
+        }
+        else if (failed > 0 && ok == 0)
+        {
+            LogApply($"Taskbar style {style}: Windows refused it on all {_handles.Count} taskbar(s) [{where}]");
+            SetStatus($"Windows refused this style (error {firstError}). See the log for details.");
+        }
+        else
+        {
+            LogApply($"Taskbar style {style} applied to {_handles.Count} taskbar(s) [{where}]");
+            SetStatus(failed > 0 ? $"Applied to {ok} of {_handles.Count} taskbars; Windows refused the rest (error {firstError})." : null);
+        }
+        UpdateWatching();
+    }
+
+    /// <summary>Logs an apply result once; identical re-applications (hook/timer driven) are only counted.</summary>
+    private void LogApply(string line)
+    {
+        if (line == _lastLogged) { _silentApplies++; return; }
+        if (_silentApplies > 0) line += $" (previous result repeated {_silentApplies} more time(s))";
+        Log.Info(line);
+        _lastLogged = line;
+        _silentApplies = 0;
+    }
+
+    /// <summary>
+    /// For Settings: a note when a taskbar style can't be seen on this PC, checked without applying anything.
+    /// Null when it should work (or there is no taskbar to check).
+    /// </summary>
+    public static string? ProbeUnsupported()
+    {
+        try
+        {
+            var main = NativeMethods.FindWindow("Shell_TrayWnd", null);
+            if (main == IntPtr.Zero || !XamlDrawsBackground(main)) return null;
+            return $"Probably has no effect on this Windows build ({OsBuild()}): Windows 11 draws the taskbar background itself, on top of this style.";
+        }
+        catch { return null; }
+    }
+
+    /// <summary>
+    /// True when this is the Windows 11 XAML taskbar on a build that paints its own background (22621.1344 and later):
+    /// the window composition accent of Shell_TrayWnd is then hidden underneath. ExplorerPatcher-style Windows 10
+    /// taskbars have no XAML island child and keep working.
+    /// </summary>
+    private static bool XamlDrawsBackground(IntPtr main)
+    {
+        if (NativeMethods.FindWindowEx(main, IntPtr.Zero, "Windows.UI.Composition.DesktopWindowContentBridge", null) == IntPtr.Zero)
+            return false;
+        var (build, ubr) = OsBuildParts();
+        return build > 22631 || (build >= 22621 && ubr >= 1344);
+    }
+
+    private static (int Build, int Ubr)? s_build;
+
+    private static (int Build, int Ubr) OsBuildParts()
+    {
+        if (s_build is { } b) return b;
+        int build = Environment.OSVersion.Version.Build, ubr = 0;
+        try
+        {
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+            if (key?.GetValue("UBR") is int u) ubr = u;
+        }
+        catch { }
+        s_build = (build, ubr);
+        return (build, ubr);
+    }
+
+    private static string OsBuild()
+    {
+        var (b, u) = OsBuildParts();
+        return u > 0 ? $"{b}.{u}" : b.ToString();
     }
 
     private static bool IsFullscreenBusy()
@@ -315,7 +462,8 @@ public sealed class TaskbarStyler : IDisposable
         return list;
     }
 
-    private void SetAccent(IntPtr hwnd, int state, int flags, uint color)
+    /// <summary>Returns 0 on success, else the Win32 error (or -1 when Windows gave none).</summary>
+    private int SetAccent(IntPtr hwnd, int state, int flags, uint color)
     {
         int size = Marshal.SizeOf<NativeMethods.AccentPolicy>();
         if (_accentBuffer == IntPtr.Zero) _accentBuffer = Marshal.AllocHGlobal(size); // one buffer for the app's lifetime
@@ -325,7 +473,9 @@ public sealed class TaskbarStyler : IDisposable
         {
             Attribute = WCA_ACCENT_POLICY, Data = _accentBuffer, SizeOfData = size,
         };
-        NativeMethods.SetWindowCompositionAttribute(hwnd, ref data);
+        if (NativeMethods.SetWindowCompositionAttribute(hwnd, ref data) != 0) return 0;
+        int err = Marshal.GetLastWin32Error();
+        return err != 0 ? err : -1;
     }
 
     private static void Safe(Action a)
@@ -346,6 +496,7 @@ public sealed class TaskbarStyler : IDisposable
             Safe(() => { foreach (var h in TaskbarHandles()) SetAccent(h, ACCENT_DISABLED, 0, 0); });
             _active = false;
         }
+        StatusText = null;
         if (_accentBuffer != IntPtr.Zero) { Marshal.FreeHGlobal(_accentBuffer); _accentBuffer = IntPtr.Zero; }
     }
 }

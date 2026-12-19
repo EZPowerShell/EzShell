@@ -665,6 +665,7 @@
                             <local:SettingRow Title="Taskbar style" MayNotWork="True" Description="Uses an undocumented Windows feature; may flicker or stop working after Windows updates.">
                                 <ComboBox x:Name="CbAppearance" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding Taskbar.Appearance}"/>
                             </local:SettingRow>
+                            <TextBlock x:Name="AppearanceStatus" Style="{StaticResource OffNote}" AutomationProperties.LiveSetting="Polite"/>
                             <local:SettingRow x:Name="RowTint" Title="Tint color" Description="#AARRGGBB, for example #99202020. Used by the Transparent, Acrylic and Opaque styles.">
                                 <StackPanel Orientation="Horizontal">
                                     <Border x:Name="TintSwatch" Width="28" Height="28" CornerRadius="4" BorderThickness="1"

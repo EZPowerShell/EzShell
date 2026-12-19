@@ -169,6 +169,7 @@ public partial class SettingsWindow : Window
         ShowPage(Nav.SelectedIndex);
 
         SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+        TaskbarStyler.StatusChanged += OnTaskbarStyleStatusChanged;
         _ready = true;
     }
 
@@ -531,11 +532,33 @@ public partial class SettingsWindow : Window
             RowPowerAction.IsEnabled = sm.ShowPowerButton;
             RowMiddleMute.IsEnabled = tb.WheelVolume != WheelVolumeMode.Off;
             RowTint.IsEnabled = tb.Appearance != TaskbarAppearance.Default;
+            UpdateAppearanceStatus();
             SetCategory(TaskbarBody, TaskbarOffNote, g.ManageTaskbar, "taskbar");
             SetCategory(ExplorerBody, ExplorerOffNote, g.ManageExplorer, "Explorer");
             SetCategory(ExtrasBody, ExtrasOffNote, g.ManageExtras, "Windows extras");
         }
         catch (Exception ex) { Log.Error("UpdateDependents failed", ex); }
+    }
+
+    /// <summary>
+    /// Under "Taskbar style": what actually happened when the style was applied (TaskbarStyler.StatusText),
+    /// or, before one is chosen, a heads-up when this Windows build would hide it anyway.
+    /// </summary>
+    private void UpdateAppearanceStatus()
+    {
+        var tb = _settings.Taskbar;
+        string? text = tb.Appearance == TaskbarAppearance.Default
+            ? TaskbarStyler.ProbeUnsupported()
+            : TaskbarStyler.StatusText ?? TaskbarStyler.ProbeUnsupported();
+        AppearanceStatus.Text = text ?? "";
+        AppearanceStatus.Visibility = text == null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void OnTaskbarStyleStatusChanged()
+    {
+        if (_closed) return;
+        if (!Dispatcher.CheckAccess()) { Dispatcher.BeginInvoke(new Action(OnTaskbarStyleStatusChanged)); return; }
+        try { UpdateAppearanceStatus(); } catch (Exception ex) { Log.Error("Updating the taskbar style status failed", ex); }
     }
 
     private void SetCategory(UIElement body, TextBlock note, bool categoryOn, string what)
@@ -1178,6 +1201,7 @@ public partial class SettingsWindow : Window
         _closed = true;
         _saveTimer.Stop();
         SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+        TaskbarStyler.StatusChanged -= OnTaskbarStyleStatusChanged;
         base.OnClosed(e);
     }
 
