@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using ShellRevive.Core;
 
@@ -21,19 +22,59 @@ public sealed class TaskbarStyler : IDisposable
     private readonly DispatcherTimer _timer;
     private bool _active;
     private bool _disposed;
+    private HwndSource? _msgWindow;
+    private uint _taskbarCreated;
+    private int _fastTicks;
+    private static readonly TimeSpan SlowInterval = TimeSpan.FromMilliseconds(400);
+    private static readonly TimeSpan FastInterval = TimeSpan.FromMilliseconds(150);
 
     public TaskbarStyler(AppSettings settings)
     {
         _settings = settings;
-        _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(200) };
-        _timer.Tick += (_, _) => Safe(ApplyToAll);
+        _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = SlowInterval };
+        _timer.Tick += (_, _) => Safe(OnTick);
     }
 
     public void Start()
     {
         _settings.Saved -= OnSaved;
         _settings.Saved += OnSaved;
+        Safe(CreateMessageWindow);
         Safe(Refresh);
+    }
+
+    /// <summary>
+    /// A hidden top-level window (message-only windows don't get broadcasts) that receives the
+    /// registered "TaskbarCreated" message Explorer broadcasts after (re)creating the taskbar.
+    /// </summary>
+    private void CreateMessageWindow()
+    {
+        if (_msgWindow != null || _disposed) return;
+        _taskbarCreated = NativeMethods.RegisterWindowMessage("TaskbarCreated");
+        var p = new HwndSourceParameters("ShellReviveTaskbarWatcher")
+        {
+            Width = 0, Height = 0, WindowStyle = unchecked((int)0x80000000), // WS_POPUP, never shown
+        };
+        _msgWindow = new HwndSource(p);
+        _msgWindow.AddHook(WndProc);
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (_taskbarCreated != 0 && (uint)msg == _taskbarCreated)
+        {
+            // Explorer restarted: old handles are dead. Re-apply quickly for a few seconds while the new taskbar settles.
+            _fastTicks = 20;
+            _timer.Interval = FastInterval;
+            if (WantsStyle) { _active = true; if (!_timer.IsEnabled) _timer.Start(); }
+        }
+        return IntPtr.Zero;
+    }
+
+    private void OnTick()
+    {
+        if (_fastTicks > 0 && --_fastTicks == 0) _timer.Interval = SlowInterval;
+        ApplyToAll();
     }
 
     private void OnSaved(object? sender, EventArgs e) => Safe(Refresh);
@@ -63,8 +104,21 @@ public sealed class TaskbarStyler : IDisposable
     private void ApplyToAll()
     {
         if (_disposed || !WantsStyle) return;
+        // Nothing to restyle while a game/video is fullscreen or the taskbar isn't visible.
+        if (IsFullscreenBusy()) return;
         var (state, color) = Resolve();
-        foreach (var h in TaskbarHandles()) SetAccent(h, state, 2, color);
+        foreach (var h in TaskbarHandles())
+            if (NativeMethods.IsWindowVisible(h)) SetAccent(h, state, 2, color);
+    }
+
+    private static bool IsFullscreenBusy()
+    {
+        try
+        {
+            if (NativeMethods.SHQueryUserNotificationState(out int st) == 0 && st is 2 or 3 or 4) return true;
+        }
+        catch { }
+        return false;
     }
 
     private (int State, uint AbgrColor) Resolve()
@@ -139,6 +193,7 @@ public sealed class TaskbarStyler : IDisposable
         if (_disposed) return;
         _timer.Stop();
         _settings.Saved -= OnSaved;
+        if (_msgWindow != null) { Safe(() => { _msgWindow.RemoveHook(WndProc); _msgWindow.Dispose(); }); _msgWindow = null; }
         if (_active)
         {
             Safe(() => { foreach (var h in TaskbarHandles()) SetAccent(h, ACCENT_DISABLED, 0, 0); });

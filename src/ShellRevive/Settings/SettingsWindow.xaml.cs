@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -73,6 +74,14 @@ public partial class SettingsWindow : Window
             new(TaskbarAppearance.Default, "Windows default"), new(TaskbarAppearance.Transparent, "Transparent"),
             new(TaskbarAppearance.Acrylic, "Acrylic"), new(TaskbarAppearance.Blur, "Blur"), new(TaskbarAppearance.Opaque, "Opaque"),
         };
+
+        CbStartLayout.ItemsSource = new Choice[]
+        {
+            new(0, "Default"), new(1, "More pins"), new(2, "More recommendations"),
+        };
+
+        // Settings added in newer versions may be null (never captured): fill them with the current Windows state.
+        TweakEngine.CaptureMissing(_settings);
 
         VersionText.Text = "Version " + (typeof(App).Assembly.GetName().Version?.ToString(3) ?? "0.1.0");
 
@@ -421,8 +430,56 @@ public partial class SettingsWindow : Window
 
     private async void RestartExplorer_Click(object sender, RoutedEventArgs e)
     {
-        try { await Task.Run(ExplorerRestart.Restart); }
+        try { await RestartExplorerAsync(); }
         catch (Exception ex) { Log.Error("Restart failed", ex); }
+    }
+
+    private static readonly JsonSerializerOptions ImportOptions = new(AppSettings.JsonOptions) { WriteIndented = true };
+
+    private void Export_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var dlg = new SaveFileDialog
+            {
+                Title = "Export ShellRevive settings", Filter = "JSON files (*.json)|*.json",
+                FileName = "shellrevive-settings.json", DefaultExt = ".json",
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            System.IO.File.WriteAllText(dlg.FileName, JsonSerializer.Serialize(_settings, ImportOptions));
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Export failed", ex);
+            MessageBox.Show(this, "Couldn't export settings: " + ex.Message, "ShellRevive", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private async void Import_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var dlg = new OpenFileDialog { Title = "Import ShellRevive settings", Filter = "JSON files (*.json)|*.json" };
+            if (dlg.ShowDialog(this) != true) return;
+            var imported = JsonSerializer.Deserialize<AppSettings>(System.IO.File.ReadAllText(dlg.FileName), AppSettings.JsonOptions);
+            if (imported == null) throw new InvalidDataException("The file is empty.");
+            // Keep this machine's own startup / first-run state.
+            imported.General.RunAtStartup = _settings.General.RunAtStartup;
+            imported.General.ShowTrayIcon = _settings.General.ShowTrayIcon;
+            imported.General.FirstRunCompleted = _settings.General.FirstRunCompleted;
+            CopyProps(_settings.General, imported.General);
+            CopyProps(_settings.StartMenu, imported.StartMenu);
+            CopyProps(_settings.Taskbar, imported.Taskbar);
+            CopyProps(_settings.Explorer, imported.Explorer);
+            TweakEngine.CaptureMissing(_settings);
+            BindAll();
+            await ApplyAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Import failed", ex);
+            MessageBox.Show(this, "Couldn't import settings: " + ex.Message, "ShellRevive", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     private void OpenLogs_Click(object sender, RoutedEventArgs e)
