@@ -19,7 +19,8 @@ public static class ExplorerRestart
     {
         try
         {
-            int session = Process.GetCurrentProcess().SessionId;
+            int session;
+            using (var me = Process.GetCurrentProcess()) session = me.SessionId;
             var old = new HashSet<int>();
             foreach (var p in Process.GetProcessesByName("explorer"))
             {
@@ -42,6 +43,10 @@ public static class ExplorerRestart
                 if (HasNewExplorer(session, old)) { Log.Info("Explorer restarted by Windows"); return; }
             }
 
+            // Don't start a second shell: the old one may have survived (elevated, access denied) or
+            // Windows may have relaunched it just now.
+            if (AnyExplorer(session)) { Log.Info("Explorer already running; not starting another"); return; }
+
             var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
             Log.Info("Explorer started manually");
@@ -50,6 +55,17 @@ public static class ExplorerRestart
         {
             Log.Error("Explorer restart failed", ex);
         }
+    }
+
+    private static bool AnyExplorer(int session)
+    {
+        foreach (var p in Process.GetProcessesByName("explorer"))
+        {
+            try { if (p.SessionId == session) return true; }
+            catch { }
+            finally { p.Dispose(); }
+        }
+        return false;
     }
 
     private static bool HasNewExplorer(int session, HashSet<int> old)

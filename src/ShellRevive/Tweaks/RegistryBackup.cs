@@ -153,7 +153,13 @@ internal static class RegistryBackup
             if (File.Exists(FilePath))
                 _file = JsonSerializer.Deserialize<BackupFile>(File.ReadAllText(FilePath), Json);
         }
-        catch (Exception ex) { Log.Error("Could not read backup.json", ex); }
+        catch (Exception ex)
+        {
+            Log.Error("Could not read backup.json", ex);
+            // Keep the unreadable file for manual recovery instead of silently overwriting it on the next Save.
+            try { File.Move(FilePath, FilePath + ".corrupt-" + DateTime.Now.ToString("yyyyMMddHHmmss"), true); }
+            catch (Exception mv) { Log.Error("Could not set aside corrupt backup.json", mv); }
+        }
         return _file ??= new BackupFile();
     }
 
@@ -182,10 +188,17 @@ internal static class RegistryBackup
                 e.Existed = true;
                 e.Value = ValueSnap.From(name, kind, data);
             }
-            Load().Entries.Add(e);
-            Save();
+            AddAndSave(e);
             return e;
         }
+    }
+
+    /// <summary>Adds an entry and persists it; if saving fails the entry is dropped so no write happens without a backup.</summary>
+    private static void AddAndSave(BackupEntry e)
+    {
+        Load().Entries.Add(e);
+        try { Save(); }
+        catch { _file!.Entries.Remove(e); throw; }
     }
 
     public static BackupEntry? EnsureTree(string key)
@@ -200,8 +213,7 @@ internal static class RegistryBackup
                 using var root = Registry.CurrentUser.OpenSubKey(key);
                 if (root != null) Snapshot(root, "", e.Keys);
             }
-            Load().Entries.Add(e);
-            Save();
+            AddAndSave(e);
             return e;
         }
     }

@@ -80,6 +80,16 @@ internal static class NativeMethods
     [DllImport("dwmapi.dll")]
     public static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS margins);
 
+    /// <summary>Fire-and-forget version of <see cref="BroadcastSettingChange"/> that never blocks the caller (UI thread).</summary>
+    public static void BroadcastSettingChangeAsync()
+    {
+        try
+        {
+            new Thread(BroadcastSettingChange) { IsBackground = true, Name = "SettingChangeBroadcast" }.Start();
+        }
+        catch (Exception ex) { Core.Log.Error("Broadcast thread failed", ex); }
+    }
+
     /// <summary>Broadcasts WM_SETTINGCHANGE so Explorer and apps re-read settings. Never throws.</summary>
     public static void BroadcastSettingChange()
     {
