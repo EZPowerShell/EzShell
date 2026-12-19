@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Windows.Automation;
 using Microsoft.Win32;
 using EzShell.Core;
@@ -13,36 +14,136 @@ namespace EzShell.StartMenu;
 internal readonly record struct TaskbarInfo(IntPtr Hwnd, RECT StartRect, bool IsPrimary, RECT BarRect);
 
 /// <summary>
-/// Finds the Start button on every taskbar via UI Automation and keeps the rectangles fresh on a
-/// background timer. <see cref="HitTest"/> is called from the mouse hook and must stay cheap.
+/// Finds the Start button on every taskbar via UI Automation. <see cref="HitTest"/> is called from the
+/// mouse hook and must stay cheap.
+/// <para>
+/// Event driven, so it costs nothing while nothing changes: a hidden window on a small "taskbar watcher"
+/// thread listens for WinEvents from the taskbar thread(s) (objects created/destroyed/moved on a taskbar),
+/// the shell hook (app windows opening/closing, which move the Start button of a centred taskbar),
+/// display/DPI/setting changes and Explorer restarts (TaskbarCreated). Each burst of events schedules one
+/// UI Automation refresh on the thread pool (never on the watcher thread). The mouse hook also asks for a
+/// refresh when the pointer reaches a taskbar and the data is a few seconds old, and a slow safety timer
+/// (5 min) catches anything else.
+/// </para>
 /// </summary>
 internal sealed class StartButtonLocator : IDisposable
 {
-    private const int RefreshMs = 2000;
+    private const uint SafetyRefreshMs = 5 * 60 * 1000;
+    private const uint DebounceMs = 300;           // after an event burst
+    private const uint FollowUpMs = 1200;          // once more after taskbar button animations settle
+    private const long MinEventRefreshGapMs = 1000; // event storms refresh at most about once a second
+    private const long PointerRefreshAgeMs = 2000;  // pointer reached a taskbar: refresh data older than this
+    private const uint FallbackPollMs = 3000;       // only if the watcher thread cannot start
+
+    private const uint WM_APP_SCHEDULE = 0x8000 + 20; // WM_APP + 20; wParam = delay ms, lParam = 1: follow up
+    private const uint WM_APP_REHOOK = 0x8000 + 21;
+    private static readonly UIntPtr TimerDebounce = new(1);
+    private static readonly UIntPtr TimerFollowUp = new(2);
+    private static readonly UIntPtr TimerSafety = new(3);
+    private const string WindowClass = "EzShell.TaskbarWatcher";
 
     private volatile TaskbarInfo[] _taskbars = Array.Empty<TaskbarInfo>();
-    private readonly Dictionary<IntPtr, AutomationElement> _cache = new();
-    private Timer? _timer;
+    private readonly Dictionary<IntPtr, AutomationElement> _cache = new(); // only inside RefreshCore (_busy)
+    private readonly object _gate = new();
     private int _busy;
+    private int _again;
     private int _errors;
+    private long _lastRefreshTick = long.MinValue / 2;
+    private volatile bool _running;
+
+    // Watcher thread.
+    private Thread? _thread;
+    private uint _threadId;
+    private volatile IntPtr _hwnd;
+    private WinEventProc? _winEventProc;        // kept alive while the hooks exist
+    private readonly List<IntPtr> _eventHooks = new(); // watcher thread only
+    private IntPtr[] _hookedBars = Array.Empty<IntPtr>(); // watcher thread only
+    private volatile IntPtr[] _hookedBarsShared = Array.Empty<IntPtr>();
+    private uint _shellHookMsg;
+    private uint _taskbarCreatedMsg;
+    private bool _shellHookRegistered;
+    private bool _debouncePending;
+    private Timer? _fallbackTimer;
+
+    // Mouse hook thread only.
+    private bool _pointerOnBar;
 
     public void Start()
     {
-        if (_timer != null) return;
-        _timer = new Timer(_ => Refresh(), null, 0, RefreshMs);
+        lock (_gate)
+        {
+            if (_running) return;
+            _running = true;
+            try
+            {
+                var ready = new ManualResetEventSlim(false);
+                bool ok = false;
+                var t = new Thread(() => WatcherThread(ready, r => ok = r))
+                {
+                    IsBackground = true,
+                    Name = "EzShell taskbar watcher",
+                };
+                t.Start();
+                if (ready.Wait(3000) && ok) _thread = t;
+                else
+                {
+                    Log.Warn("Taskbar watcher did not start; polling the Start button position instead");
+                    _thread = t.IsAlive ? t : null; // a late start is stopped by Stop()
+                    _fallbackTimer = new Timer(_ => QueueRefresh(), null, FallbackPollMs, FallbackPollMs);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Starting the taskbar watcher failed; polling instead", ex);
+                _fallbackTimer ??= new Timer(_ => QueueRefresh(), null, FallbackPollMs, FallbackPollMs);
+            }
+        }
+        QueueRefresh();
     }
 
     public void Stop()
     {
-        _timer?.Dispose();
-        _timer = null;
+        lock (_gate)
+        {
+            if (!_running) return;
+            _running = false;
+            try { _fallbackTimer?.Dispose(); } catch { }
+            _fallbackTimer = null;
+            var t = _thread;
+            _thread = null;
+            if (t == null) return;
+            try
+            {
+                if (_threadId != 0) PostThreadMessage(_threadId, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+                if (!t.Join(2000)) Log.Warn("Taskbar watcher did not stop in time");
+            }
+            catch (Exception ex) { Log.Error("Stopping the taskbar watcher failed", ex); }
+        }
     }
 
     public void Dispose() => Stop();
 
-    public void RefreshSoon() => ThreadPool.QueueUserWorkItem(_ => Refresh());
+    /// <summary>Asks for a refresh soon (any thread).</summary>
+    public void RefreshSoon() => Schedule(0, followUp: false);
 
     public TaskbarInfo[] Taskbars => _taskbars;
+
+    /// <summary>
+    /// Mouse hook thread, on pointer moves: when the pointer arrives on a taskbar and the Start button
+    /// data is a few seconds old, refresh it before the user can click. Arithmetic only, no system calls
+    /// except one PostMessage on arrival.
+    /// </summary>
+    public void NotePointer(POINT pt)
+    {
+        var bars = _taskbars;
+        bool on = false;
+        for (int i = 0; i < bars.Length; i++)
+            if (bars[i].BarRect.Contains(pt)) { on = true; break; }
+        if (on && !_pointerOnBar && _running
+            && Environment.TickCount64 - Interlocked.Read(ref _lastRefreshTick) > PointerRefreshAgeMs)
+            Schedule(0, followUp: false);
+        _pointerOnBar = on;
+    }
 
     /// <summary>True when the point is on a visible Start button that is not covered by a full-screen window.</summary>
     public bool HitTest(POINT pt)
@@ -60,6 +161,271 @@ internal sealed class StartButtonLocator : IDisposable
             return true;
         }
         return false;
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Watcher thread
+
+    private void Schedule(uint delayMs, bool followUp)
+    {
+        IntPtr h = _hwnd;
+        if (h != IntPtr.Zero)
+        {
+            try
+            {
+                if (PostMessage(h, WM_APP_SCHEDULE, new IntPtr(delayMs), new IntPtr(followUp ? 1 : 0))) return;
+            }
+            catch { }
+        }
+        if (_running) QueueRefresh();
+    }
+
+    private void WatcherThread(ManualResetEventSlim ready, Action<bool> setResult)
+    {
+        IntPtr hwnd = IntPtr.Zero;
+        try
+        {
+            _threadId = GetCurrentThreadId();
+            IntPtr hInst = GetModuleHandle(null);
+            s_owner = this;
+            var wc = new WNDCLASSEX
+            {
+                cbSize = Marshal.SizeOf<WNDCLASSEX>(),
+                lpfnWndProc = Marshal.GetFunctionPointerForDelegate(s_wndProc),
+                hInstance = hInst,
+                lpszClassName = WindowClass,
+            };
+            // A second registration (Start after Stop) fails with ERROR_CLASS_ALREADY_EXISTS, which is fine:
+            // the class points at the static delegate, which lives as long as the process.
+            if (RegisterClassEx(ref wc) == 0)
+            {
+                int err = Marshal.GetLastWin32Error();
+                if (err != 1410) Log.Warn($"RegisterClassEx(taskbar watcher) failed: {err}");
+            }
+            // A hidden top-level window (not message-only): only those receive broadcasts such as
+            // WM_SETTINGCHANGE, WM_DISPLAYCHANGE and TaskbarCreated, and shell hook messages.
+            hwnd = CreateWindowEx(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WindowClass, "EzShell taskbar watcher", WS_POPUP,
+                                  0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
+            if (hwnd == IntPtr.Zero)
+            {
+                Log.Warn($"CreateWindowEx(taskbar watcher) failed: {Marshal.GetLastWin32Error()}");
+                setResult(false);
+                ready.Set();
+                return;
+            }
+            _hwnd = hwnd;
+            _shellHookMsg = RegisterWindowMessage("SHELLHOOK");
+            _taskbarCreatedMsg = RegisterWindowMessage("TaskbarCreated");
+            _winEventProc = OnWinEvent;
+            UpdateShellHook();
+            Rehook();
+            SetTimer(hwnd, TimerSafety, SafetyRefreshMs, IntPtr.Zero);
+            setResult(true);
+            ready.Set();
+
+            while (GetMessage(out MSG msg, IntPtr.Zero, 0, 0) > 0)
+            {
+                TranslateMessage(ref msg);
+                DispatchMessage(ref msg);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Taskbar watcher crashed", ex);
+            try { ready.Set(); } catch { }
+        }
+        finally
+        {
+            try
+            {
+                Unhook();
+                if (hwnd != IntPtr.Zero)
+                {
+                    KillTimer(hwnd, TimerSafety);
+                    KillTimer(hwnd, TimerDebounce);
+                    KillTimer(hwnd, TimerFollowUp);
+                    if (_shellHookRegistered) DeregisterShellHookWindow(hwnd);
+                    _shellHookRegistered = false;
+                    _hwnd = IntPtr.Zero;
+                    DestroyWindow(hwnd);
+                }
+            }
+            catch { }
+            _debouncePending = false;
+        }
+    }
+
+    // The window class is registered once per process with this static delegate (never collected).
+    private static readonly WndProcDelegate s_wndProc = StaticWndProc;
+    private static volatile StartButtonLocator? s_owner;
+
+    private static IntPtr StaticWndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        var self = s_owner;
+        try
+        {
+            if (self != null && self.HandleMessage(hwnd, msg, wParam, lParam, out IntPtr result)) return result;
+        }
+        catch (Exception ex) { if (self != null && self._errors++ < 10) Log.Error("Taskbar watcher message failed", ex); }
+        return DefWindowProc(hwnd, msg, wParam, lParam);
+    }
+
+    private bool HandleMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, out IntPtr result)
+    {
+        result = IntPtr.Zero;
+        if (hwnd != _hwnd) return false;
+        if (msg == WM_TIMER)
+        {
+            var id = (UIntPtr)(ulong)(long)wParam;
+            if (id == TimerDebounce || id == TimerFollowUp)
+            {
+                KillTimer(hwnd, id);
+                if (id == TimerDebounce) _debouncePending = false;
+                QueueRefresh();
+            }
+            else if (id == TimerSafety) QueueRefresh();
+            return true;
+        }
+        if (msg == WM_APP_SCHEDULE)
+        {
+            ScheduleOnWatcher((uint)(long)wParam, lParam != IntPtr.Zero);
+            return true;
+        }
+        if (msg == WM_APP_REHOOK)
+        {
+            Rehook();
+            return true;
+        }
+        if (_shellHookMsg != 0 && msg == _shellHookMsg)
+        {
+            int code = (int)((long)wParam & 0x7FFF);
+            if (code is HSHELL_WINDOWCREATED or HSHELL_WINDOWDESTROYED or HSHELL_WINDOWREPLACED)
+                ScheduleOnWatcher(DebounceMs, followUp: true);
+            return true;
+        }
+        if (_taskbarCreatedMsg != 0 && msg == _taskbarCreatedMsg)
+        {
+            // Explorer restarted: new taskbar windows on a new thread.
+            Rehook();
+            ScheduleOnWatcher(1000, followUp: true);
+            return false;
+        }
+        if (msg == WM_DISPLAYCHANGE || msg == WM_DPICHANGED)
+        {
+            ScheduleOnWatcher(500, followUp: true);
+            return false;
+        }
+        if (msg == WM_SETTINGCHANGE)
+        {
+            // Taskbar alignment / size changes are announced this way ("TraySettings").
+            UpdateShellHook();
+            ScheduleOnWatcher(500, followUp: true);
+            return false;
+        }
+        return false;
+    }
+
+    /// <summary>Trailing debounce, but an event storm cannot postpone the refresh forever.</summary>
+    private void ScheduleOnWatcher(uint delayMs, bool followUp)
+    {
+        IntPtr h = _hwnd;
+        if (h == IntPtr.Zero) return;
+        if (followUp) SetTimer(h, TimerFollowUp, FollowUpMs, IntPtr.Zero);
+        if (_debouncePending && delayMs > 0) return; // one is already on its way
+        long sinceLast = Environment.TickCount64 - Interlocked.Read(ref _lastRefreshTick);
+        if (delayMs > 0 && sinceLast < MinEventRefreshGapMs)
+            delayMs = (uint)Math.Max(delayMs, MinEventRefreshGapMs - sinceLast);
+        _debouncePending = true;
+        SetTimer(h, TimerDebounce, Math.Max(delayMs, 10u), IntPtr.Zero);
+    }
+
+    /// <summary>The shell hook (app windows opening/closing) only matters for a centred taskbar.</summary>
+    private void UpdateShellHook()
+    {
+        IntPtr h = _hwnd;
+        if (h == IntPtr.Zero) return;
+        bool want = ReadTaskbarAlignment() != 0;
+        if (want == _shellHookRegistered) return;
+        if (want) _shellHookRegistered = RegisterShellHookWindow(h);
+        else { DeregisterShellHookWindow(h); _shellHookRegistered = false; }
+    }
+
+    /// <summary>(Re)installs the WinEvent hooks for the threads that own the taskbar windows.</summary>
+    private void Rehook()
+    {
+        Unhook();
+        if (_winEventProc == null) return;
+        var bars = FindTaskbarWindows();
+        var threads = new HashSet<(uint pid, uint tid)>();
+        foreach (var b in bars)
+        {
+            uint tid = GetWindowThreadProcessId(b, out uint pid);
+            if (tid != 0) threads.Add((pid, tid));
+        }
+        foreach (var (pid, tid) in threads)
+        {
+            IntPtr a = SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY, IntPtr.Zero, _winEventProc, pid, tid,
+                                       WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+            IntPtr l = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, IntPtr.Zero, _winEventProc,
+                                       pid, tid, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+            if (a != IntPtr.Zero) _eventHooks.Add(a);
+            if (l != IntPtr.Zero) _eventHooks.Add(l);
+        }
+        _hookedBars = bars.ToArray();
+        _hookedBarsShared = _hookedBars;
+    }
+
+    private void Unhook()
+    {
+        foreach (var h in _eventHooks)
+        {
+            try { UnhookWinEvent(h); } catch { }
+        }
+        _eventHooks.Clear();
+    }
+
+    /// <summary>WinEvent callback (watcher thread, out of context): filter hard, then schedule.</summary>
+    private void OnWinEvent(IntPtr hook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
+    {
+        try
+        {
+            if (hwnd == IntPtr.Zero || idObject == OBJID_CURSOR || idObject == OBJID_CARET) return;
+            IntPtr root = GetAncestor(hwnd, GA_ROOT);
+            if (root == IntPtr.Zero) root = hwnd;
+            IntPtr bar = IntPtr.Zero;
+            foreach (var b in _hookedBars)
+                if (b == root) { bar = b; break; }
+            if (bar == IntPtr.Zero) return; // thumbnails, tooltips, flyouts of the taskbar thread
+
+            if (eventType == EVENT_OBJECT_LOCATIONCHANGE && hwnd == bar && idObject == OBJID_WINDOW)
+            {
+                // The taskbar window itself moved. A pure move (auto-hide sliding in and out) is followed by
+                // HitTest without UI Automation; only a size change (edge, DPI, resolution) needs a refresh.
+                if (GetWindowRect(bar, out var r))
+                    foreach (var t in _taskbars)
+                        if (t.Hwnd == bar && t.BarRect.Width == r.Width && t.BarRect.Height == r.Height) return;
+            }
+            ScheduleOnWatcher(DebounceMs, followUp: eventType != EVENT_OBJECT_LOCATIONCHANGE);
+        }
+        catch (Exception ex)
+        {
+            if (_errors++ < 10) Log.Error("Taskbar event failed", ex);
+        }
+    }
+
+    private static List<IntPtr> FindTaskbarWindows()
+    {
+        var list = new List<IntPtr>(4);
+        IntPtr tray = FindWindow("Shell_TrayWnd", null);
+        if (tray != IntPtr.Zero) list.Add(tray);
+        IntPtr sec = IntPtr.Zero;
+        for (int guard = 0; guard < 16; guard++)
+        {
+            sec = FindWindowEx(IntPtr.Zero, sec, "Shell_SecondaryTrayWnd", null);
+            if (sec == IntPtr.Zero) break;
+            list.Add(sec);
+        }
+        return list;
     }
 
     /// <summary>Taskbar info for the monitor that contains the point, or the primary taskbar.</summary>
@@ -99,9 +465,40 @@ internal sealed class StartButtonLocator : IDisposable
         return cls != "Progman" && cls != "WorkerW" && cls != "Shell_TrayWnd" && cls != "Shell_SecondaryTrayWnd";
     }
 
-    private void Refresh()
+    /// <summary>Runs a refresh on the thread pool; a request during a running refresh runs it again after.</summary>
+    private void QueueRefresh()
     {
-        if (Interlocked.Exchange(ref _busy, 1) == 1) return;
+        if (!_running) return;
+        try { ThreadPool.UnsafeQueueUserWorkItem(_ => RefreshWorker(), null); }
+        catch (Exception ex) { if (_errors++ < 10) Log.Error("Queueing a Start button refresh failed", ex); }
+    }
+
+    private void RefreshWorker()
+    {
+        if (Interlocked.Exchange(ref _busy, 1) == 1)
+        {
+            Interlocked.Exchange(ref _again, 1);
+            return;
+        }
+        try
+        {
+            do
+            {
+                Interlocked.Exchange(ref _again, 0);
+                if (!_running) break;
+                RefreshCore();
+            } while (Volatile.Read(ref _again) == 1);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _busy, 0);
+        }
+        // A request that arrived between the last check and releasing _busy.
+        if (Volatile.Read(ref _again) == 1 && _running) QueueRefresh();
+    }
+
+    private void RefreshCore()
+    {
         try
         {
             var list = new List<TaskbarInfo>();
@@ -119,29 +516,24 @@ internal sealed class StartButtonLocator : IDisposable
                         if (p.Hwnd == hwnd) { list.Add(p); break; }
             }
 
-            IntPtr tray = FindWindow("Shell_TrayWnd", null);
-            if (tray != IntPtr.Zero) Add(tray, true);
-
-            IntPtr sec = IntPtr.Zero;
-            for (int guard = 0; guard < 16; guard++)
-            {
-                sec = FindWindowEx(IntPtr.Zero, sec, "Shell_SecondaryTrayWnd", null);
-                if (sec == IntPtr.Zero) break;
-                Add(sec, false);
-            }
+            var bars = FindTaskbarWindows();
+            for (int i = 0; i < bars.Count; i++)
+                Add(bars[i], i == 0 && GetClassName(bars[i]) == "Shell_TrayWnd");
 
             foreach (var stale in _cache.Keys.Where(k => !seen.Contains(k)).ToList())
                 _cache.Remove(stale);
 
             _taskbars = list.ToArray();
+            Interlocked.Exchange(ref _lastRefreshTick, Environment.TickCount64);
+
+            // A taskbar appeared or went away (monitor plugged in, Explorer restarted): follow its thread.
+            var hooked = _hookedBarsShared;
+            if (_hwnd != IntPtr.Zero && (hooked.Length != bars.Count || bars.Any(b => Array.IndexOf(hooked, b) < 0)))
+                PostMessage(_hwnd, WM_APP_REHOOK, IntPtr.Zero, IntPtr.Zero);
         }
         catch (Exception ex)
         {
             if (_errors++ < 10) Log.Error("Start button refresh failed", ex);
-        }
-        finally
-        {
-            Interlocked.Exchange(ref _busy, 0);
         }
     }
 

@@ -18,9 +18,6 @@ namespace EzShell.StartMenu;
 /// <summary>The classic two-column Start menu window (code-only WPF).</summary>
 internal sealed class StartMenuWindow : Window
 {
-    private const double MenuWidth = 430;
-    private const double MenuHeight = 560;
-    private const double LeftWidth = 262;
     private const int WM_SYSCOMMAND = 0x0112;
     private const int SC_KEYMENU = 0xF100;
 
@@ -45,8 +42,22 @@ internal sealed class StartMenuWindow : Window
     private readonly StartButtonLocator _locator;
     private readonly Action<bool> _visibilityChanged;
     private readonly DispatcherTimer _hoverTimer;
+    /// <summary>One-shot: fires a while after the menu closed to give memory back (TrimMemoryWhenIdle).</summary>
+    private readonly DispatcherTimer _trimTimer;
+    private static readonly TimeSpan TrimAfter = TimeSpan.FromMinutes(2);
+    /// <summary>The menu's contents are built on the first open, not when the (hidden) window is created.</summary>
+    private bool _built;
+    /// <summary>Pinned/recent rows need rebuilding before the next open (index, recents or settings changed).</summary>
+    private bool _mainDirty = true;
+    private long _mainBuiltTick;
+    /// <summary>Icons were released by a trim: re-request the kept rows' icons on the next open.</summary>
+    private bool _iconsReleased;
+    /// <summary>Settings changed while hidden: rebuild the contents on the next open.</summary>
+    private bool _needsRebuild;
+    private Grid _searchHost = null!;
 
-    private MenuTheme _theme = null!;
+    private MenuTheme _theme;
+    private MenuMetrics M => _theme.Metrics;
     private MenuFactory _menus = null!;
     private IntPtr _hwnd;
     private bool _backdropFailed;
@@ -106,15 +117,16 @@ internal sealed class StartMenuWindow : Window
         ShowInTaskbar = false;
         Topmost = true;
         ShowActivated = true;
-        Width = MenuWidth;
-        Height = MenuHeight;
+        _theme = MenuTheme.Create(settings.StartMenu, WantTranslucent());
+        Width = M.MenuWidth;
+        Height = M.MenuHeight;
         SizeToContent = SizeToContent.Manual;
         WindowStartupLocation = WindowStartupLocation.Manual;
         Left = -32000;
         Top = -32000;
         Background = Brushes.Transparent;
-        FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
-        FontSize = 13;
+        FontFamily = MenuRow.TextFontFamily;
+        FontSize = M.FontSize;
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
         TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
@@ -131,6 +143,13 @@ internal sealed class StartMenuWindow : Window
         _submenuWatch = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(60) };
         _submenuWatch.Tick += (_, _) => PollSubmenuHover();
 
+        _trimTimer = new DispatcherTimer(DispatcherPriority.ApplicationIdle) { Interval = TrimAfter };
+        _trimTimer.Tick += (_, _) =>
+        {
+            _trimTimer.Stop();
+            TrimIdleMemory();
+        };
+
         SourceInitialized += OnSourceInitialized;
         Deactivated += (_, _) => { if (!_hiding && IsVisible) HideMenu(); };
         PreviewKeyDown += OnPreviewKeyDown;
@@ -142,14 +161,19 @@ internal sealed class StartMenuWindow : Window
             catch (Exception ex) { Log.Warn($"Icon DPI update failed: {ex.Message}"); }
             Dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(() => { if (IsVisible) Position(); }));
         };
-
-        BuildUi();
+        // Contents are built on the first ShowMenu (see _built): an unused menu costs only an empty window.
     }
 
     // =========================================================================================
     // Public API used by the controller
 
     public bool IsMenuVisible => IsVisible;
+
+    /// <summary>Creates the (empty, hidden) native window ahead of the first open. Contents are not built.</summary>
+    public void PrepareHandle()
+    {
+        if (_hwnd == IntPtr.Zero) _hwnd = new WindowInteropHelper(this).EnsureHandle();
+    }
 
     /// <summary>Opens the menu. <paramref name="clickPoint"/> selects the monitor/taskbar (null = primary).</summary>
     public void ShowMenu(POINT? clickPoint)
@@ -162,14 +186,20 @@ internal sealed class StartMenuWindow : Window
         bool scaleChanged = false;
         try { scaleChanged = SetIconScale(GetMonitorScale(TargetMonitor()), refresh: false); }
         catch (Exception ex) { Log.Warn($"Reading the monitor DPI failed: {ex.Message}"); }
-        var newTheme = MenuTheme.Create(_settings.StartMenu, WantTranslucent());
-        if (newTheme.Signature != _theme.Signature)
+        _trimTimer.Stop();
+        // Only a few registry reads per open; the theme, its brushes and the UI are reused unless Windows'
+        // theme/accent changed (or the contents were never built).
+        if (!_built || _needsRebuild || MenuTheme.CurrentSignature(_settings.StartMenu, WantTranslucent()) != _theme.Signature)
         {
             BuildUi();
             ApplyDwm();
         }
-        else ResetView();
-        if (scaleChanged) RefreshIcons();
+        else
+        {
+            ResetView();
+            if (scaleChanged || _iconsReleased) RefreshIcons();
+        }
+        _iconsReleased = false;
 
         if (_hwnd == IntPtr.Zero) _hwnd = new WindowInteropHelper(this).EnsureHandle();
         Position();
@@ -180,7 +210,7 @@ internal sealed class StartMenuWindow : Window
         Activate();
         ForceForeground();
         FocusSearch();
-        PlayOpenAnimation();
+        if (_settings.StartMenu.Animations) PlayOpenAnimation();
         _visibilityChanged(true);
     }
 
@@ -190,7 +220,8 @@ internal sealed class StartMenuWindow : Window
         _hiding = true;
         try
         {
-            _hoverTimer.Stop();
+            // No timer may keep running while the menu is hidden.
+            CancelPendingHover();
             _submenuWatch.Stop();
             MenuRow.HoverSuppressed = false;
             if (_openSubmenu != null) { _openSubmenu.IsOpen = false; _openSubmenu = null; }
@@ -206,14 +237,75 @@ internal sealed class StartMenuWindow : Window
             _hiding = false;
             _visibilityChanged(false);
         }
-        // Reset for next time (cheap; keeps the next open instant).
-        _search.Text = "";
-        ShowView(View.Main);
+        if (!_built) return;
+        try
+        {
+            // Reset for next time (cheap; keeps the next open instant).
+            _search.Text = "";
+            ShowView(View.Main);
+            // Drop what the search built right away (the rows hold icons); the rest waits for the trim timer.
+            _searchPanel.Children.Clear();
+        }
+        catch (Exception ex) { Log.Warn($"Resetting the Start menu failed: {ex.Message}"); }
+        if (_settings.General.TrimMemoryWhenIdle) _trimTimer.Start();
+    }
+
+    /// <summary>
+    /// The menu has been closed for <see cref="TrimAfter"/>: release the heavy parts (All Programs tree,
+    /// pinned/recent and search rows, cached icons) and give the memory back to Windows. The window and
+    /// its shell (columns, right column, search box) stay, so the next open only rebuilds a few rows; the
+    /// All Programs tree is rebuilt when it is next shown. Icons reload lazily.
+    /// </summary>
+    private void TrimIdleMemory()
+    {
+        try
+        {
+            if (IsVisible || !_settings.General.TrimMemoryWhenIdle) return;
+            if (_built)
+            {
+                CancelPendingHover();
+                _submenuWatch.Stop();
+                _menus.CloseAll();
+                Select(null);
+                _lastLeftRow = null;
+                _allPanel.Children.Clear();
+                _allDirty = true;
+                _searchPanel.Children.Clear();
+                _mainPanel.Children.Clear();
+                _mainDirty = true;
+                // Rows that stay (right column, power, settings link) drop their bitmaps until the next open.
+                foreach (var row in _rightRows)
+                    if (row.Icon != null) row.Icon.Source = null;
+                _iconsReleased = true;
+            }
+            _icons.Clear();
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+            try { SetProcessWorkingSetSize(GetCurrentProcess(), new IntPtr(-1), new IntPtr(-1)); } catch { }
+            Log.Info("Start menu idle: released menu contents and icons");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Trimming Start menu memory failed: {ex.Message}");
+        }
     }
 
     /// <summary>Settings changed: rebuild everything.</summary>
     public void ApplySettings()
     {
+        if (!_settings.General.TrimMemoryWhenIdle) _trimTimer.Stop();
+        if (!_built || !IsVisible)
+        {
+            // Hidden: only the window itself follows the settings now; the contents are (re)built on the
+            // next open, so a series of changes in the settings window costs nothing here.
+            _needsRebuild = _built;
+            _backdropFailed = false;
+            _theme = MenuTheme.Create(_settings.StartMenu, WantTranslucent());
+            Width = M.MenuWidth;
+            Height = M.MenuHeight;
+            FontSize = M.FontSize;
+            ApplyDwm();
+            return;
+        }
         var view = _view == View.Search ? _viewBeforeSearch : _view;
         bool visible = IsVisible;
 
@@ -246,7 +338,7 @@ internal sealed class StartMenuWindow : Window
 
         try
         {
-            if (view == View.AllPrograms)
+            if (view == View.AllPrograms && _settings.StartMenu.ShowAllPrograms)
             {
                 ShowView(View.AllPrograms);
                 if (expanded is { Count: > 0 }) RestoreExpandedFolders(_allPanel, "", expanded);
@@ -304,11 +396,9 @@ internal sealed class StartMenuWindow : Window
     public void OnIndexUpdated()
     {
         _allDirty = true;
-        if (!IsVisible)
-        {
-            RebuildMainView();
-            return;
-        }
+        _mainDirty = true;
+        // Hidden (or never built): rebuild lazily on the next open instead of now.
+        if (!_built || !IsVisible) return;
         if (_view == View.Search) UpdateSearchResults();
         else if (_view == View.AllPrograms && !_allPanel.Children.OfType<MenuRow>().Any())
         {
@@ -383,6 +473,9 @@ internal sealed class StartMenuWindow : Window
             DwmSetWindowAttribute(_hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
             int corner = DWMWCP_ROUND;
             DwmSetWindowAttribute(_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
+            // Animations off: also no DWM show/hide fade, so the menu closes instantly.
+            int noTransitions = _settings.StartMenu.Animations ? 0 : 1;
+            DwmSetWindowAttribute(_hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, ref noTransitions, sizeof(int));
 
             if (_theme.Translucent)
             {
@@ -396,7 +489,8 @@ internal sealed class StartMenuWindow : Window
                 {
                     Log.Warn($"Acrylic backdrop unavailable (0x{hr1:X8}, 0x{hr2:X8}); using a solid background");
                     _backdropFailed = true;
-                    BuildUi();
+                    if (_built) BuildUi();
+                    else _theme = MenuTheme.Create(_settings.StartMenu, WantTranslucent());
                     ApplyDwm();
                 }
             }
@@ -431,8 +525,8 @@ internal sealed class StartMenuWindow : Window
             var work = mi.rcWork;
             var full = mi.rcMonitor;
             double scale = GetMonitorScale(mon);
-            int w = (int)Math.Round(MenuWidth * scale);
-            int h = Math.Min((int)Math.Round(MenuHeight * scale), work.Height);
+            int w = (int)Math.Round(M.MenuWidth * scale);
+            int h = Math.Min((int)Math.Round(M.MenuHeight * scale), work.Height);
 
             // The locator falls back to the primary taskbar when the clicked monitor has none: its
             // Start button and edge say nothing about this monitor, so do not place relative to it.
@@ -501,6 +595,10 @@ internal sealed class StartMenuWindow : Window
         {
             foreach (var panel in new Panel?[] { _mainPanel, _allPanel, _searchPanel, _rightPanel })
                 if (panel != null) RefreshIcons(panel);
+            // Rows outside those panels (EzShell settings link at the bottom of the right column).
+            foreach (var row in _rightRows)
+                if (row is { Icon: { } img, IconPath: { } path } && row.IconLogicalSize > 0 && img.Source == null)
+                    _icons.Request(img, path, row.IconLogicalSize);
         }
         catch (Exception ex)
         {
@@ -585,7 +683,12 @@ internal sealed class StartMenuWindow : Window
 
     private void BuildUi()
     {
+        _built = true;
+        _needsRebuild = false;
         _theme = MenuTheme.Create(_settings.StartMenu, WantTranslucent());
+        Width = M.MenuWidth;
+        Height = M.MenuHeight;
+        FontSize = M.FontSize;
         _menus?.CloseAll();
         _menus = new MenuFactory(_theme, _icons, path => { Launcher.Launch(path); HideMenu(); })
         {
@@ -599,12 +702,14 @@ internal sealed class StartMenuWindow : Window
         _selected = null;
         _openSubmenu = null;
         _submenuWatch.Stop();
+        CancelPendingHover();
+        _iconsReleased = false;
         _rightRows.Clear();
         _lastRightRow = null;
         _lastLeftRow = null;
 
         var layout = new Grid();
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(LeftWidth) });
+        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(M.LeftWidth) });
         layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
         var left = BuildLeftColumn();
@@ -645,8 +750,9 @@ internal sealed class StartMenuWindow : Window
         catch { }
     }
 
-    private int LargeIcon => _settings.StartMenu.LargeIcons ? 32 : 16;
-    private int SearchIcon => _settings.StartMenu.LargeIcons ? 24 : 16;
+    private int LargeIcon => _settings.StartMenu.LargeIcons ? M.BigIcon : M.SmallIcon;
+    private int SearchIcon => _settings.StartMenu.LargeIcons ? M.SearchBigIcon : M.SearchSmallIcon;
+    private int SmallIcon => M.SmallIcon;
 
     private ScrollViewer MakeScroll(StackPanel content)
     {
@@ -688,6 +794,11 @@ internal sealed class StartMenuWindow : Window
 
         _toggleRow = new MenuRow(_theme, Select, "All Programs", 0, MenuRow.ChevronRight, bold: true,
                                  padding: new Thickness(12, 8, 10, 8));
+        if (!_settings.StartMenu.ShowAllPrograms)
+        {
+            _toggleRow.Visibility = Visibility.Collapsed;
+            _toggleSeparator.Visibility = Visibility.Collapsed;
+        }
         _toggleRow.Invoked = () => ShowView(_view == View.AllPrograms ? View.Main : View.AllPrograms);
         Grid.SetRow(_toggleRow, 2);
         grid.Children.Add(_toggleRow);
@@ -698,7 +809,8 @@ internal sealed class StartMenuWindow : Window
 
     private UIElement BuildSearchBox()
     {
-        var host = new Grid { Margin = new Thickness(10, 6, 10, 10), Height = 34 };
+        var host = new Grid();
+        _searchHost = host;
         Grid.SetRow(host, 3);
 
         _search = new TextBox
@@ -711,7 +823,7 @@ internal sealed class StartMenuWindow : Window
             BorderThickness = new Thickness(1),
             Padding = new Thickness(30, 0, 8, 0),
             VerticalContentAlignment = VerticalAlignment.Center,
-            FontSize = 13,
+            FontSize = M.FontSize,
         };
         if (MenuFactory.Styles?["SR.SearchBox"] is Style st) _search.Style = st;
         _search.TextChanged += (_, _) => OnSearchChanged();
@@ -726,8 +838,8 @@ internal sealed class StartMenuWindow : Window
         var glyph = new TextBlock
         {
             Text = "",
-            FontFamily = new FontFamily(MenuRow.GlyphFont),
-            FontSize = 13,
+            FontFamily = MenuRow.GlyphFontFamily,
+            FontSize = M.FontSize,
             Foreground = _theme.SecondaryForeground,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(10, 0, 0, 0),
@@ -737,14 +849,29 @@ internal sealed class StartMenuWindow : Window
 
         _searchHint = new TextBlock
         {
-            Text = "Search programs and settings",
+            Text = _settings.StartMenu.SearchIncludesSettings ? "Search programs and settings" : "Search programs",
             Foreground = _theme.SecondaryForeground,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(32, 0, 0, 0),
             IsHitTestVisible = false,
         };
         host.Children.Add(_searchHint);
+        UpdateSearchHost();
         return host;
+    }
+
+    /// <summary>
+    /// With ShowSearchBox off the box is still there, zero-height and invisible, so it keeps keyboard focus:
+    /// typing after Win still searches, and the box appears while it has text.
+    /// </summary>
+    private void UpdateSearchHost()
+    {
+        if (_searchHost == null) return;
+        bool show = _settings.StartMenu.ShowSearchBox || (_search != null && _search.Text.Length > 0);
+        _searchHost.Height = show ? M.ControlHeight : 0;
+        _searchHost.Margin = show ? new Thickness(10, 6, 10, 10) : new Thickness(10, 0, 10, 4);
+        _searchHost.Opacity = show ? 1 : 0;
+        _searchHost.IsHitTestVisible = show;
     }
 
     private UIElement BuildRightColumn()
@@ -754,10 +881,10 @@ internal sealed class StartMenuWindow : Window
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        grid.Children.Add(BuildUserHeader());
-
-        var items = new StackPanel { Margin = new Thickness(0, 2, 0, 0) };
         var s = _settings.StartMenu;
+        if (s.ShowUserHeader) grid.Children.Add(BuildUserHeader());
+
+        var items = new StackPanel { Margin = new Thickness(0, s.ShowUserHeader ? 2 : 10, 0, 0) };
         int lastGroup = -1;
         foreach (var def in RightColumnItems.All)
         {
@@ -777,9 +904,17 @@ internal sealed class StartMenuWindow : Window
         Grid.SetRow(scroll, 1);
         grid.Children.Add(scroll);
 
-        var power = BuildPowerButton();
-        Grid.SetRow(power, 2);
-        grid.Children.Add(power);
+        // Bottom: "EzShell settings" link, then the power button (each can be switched off).
+        var bottom = new StackPanel();
+        if (s.ShowEzShellSettingsLink)
+        {
+            bottom.Children.Add(MakeSeparator());
+            bottom.Children.Add(BuildSettingsLink());
+        }
+        if (s.ShowPowerButton) bottom.Children.Add(BuildPowerButton());
+        else if (bottom.Children.Count > 0) bottom.Margin = new Thickness(0, 0, 0, 8);
+        Grid.SetRow(bottom, 2);
+        grid.Children.Add(bottom);
 
         // Right-click on the empty part of the column (rows handle their own right clicks).
         grid.MouseRightButtonUp += (_, e) =>
@@ -1008,14 +1143,55 @@ internal sealed class StartMenuWindow : Window
         }));
     }
 
+    /// <summary>"EzShell settings" row: opens this app's settings window.</summary>
+    private MenuRow BuildSettingsLink()
+    {
+        var row = new MenuRow(_theme, Select, "EzShell settings", SmallIcon, padding: new Thickness(10, 5, 8, 5));
+        try
+        {
+            string? exe = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(exe)) RequestIcon(row, exe, SmallIcon);
+        }
+        catch { }
+        row.Invoked = OpenEzShellSettings;
+        row.ContextMenuFactory = () =>
+        {
+            var m = _menus.Create();
+            m.Items.Add(_menus.Item("Open", OpenEzShellSettings, bold: true));
+            return m;
+        };
+        _rightRows.Add(row);
+        return row;
+    }
+
+    private void OpenEzShellSettings()
+    {
+        // Open the settings window first (our process still owns the foreground, so it may activate),
+        // then close the menu; the menu would also close itself when the settings window activates.
+        Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
+        {
+            try
+            {
+                if (Application.Current is global::EzShell.App app) app.ShowSettings();
+                else Log.Warn("EzShell settings: no application object");
+            }
+            catch (Exception ex) { Log.Error("Opening EzShell settings from the Start menu failed", ex); }
+            finally
+            {
+                try { HideMenu(); } catch { }
+            }
+        }));
+    }
+
     private UIElement BuildUserHeader()
     {
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(14, 16, 10, 10) };
+        double picSize = M.AccountPicture;
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(14, M.V(16), 10, M.V(10)) };
         var pic = new Border
         {
-            Width = 44,
-            Height = 44,
-            CornerRadius = new CornerRadius(22),
+            Width = picSize,
+            Height = picSize,
+            CornerRadius = new CornerRadius(picSize / 2),
             Background = _theme.PowerBackground,
             Cursor = Cursors.Hand,
             ToolTip = MenuRow.MakeToolTip(_theme, "Account settings"),
@@ -1044,12 +1220,12 @@ internal sealed class StartMenuWindow : Window
         panel.Children.Add(new TextBlock
         {
             Text = UserInfo.DisplayNameOrUser,
-            FontSize = 15,
+            FontSize = M.Font(15),
             FontWeight = FontWeights.SemiBold,
             Foreground = _theme.Foreground,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            MaxWidth = MenuWidth - LeftWidth - 80,
+            MaxWidth = M.MenuWidth - M.LeftWidth - picSize - 36,
             Margin = new Thickness(10, 0, 0, 0),
         });
         return panel;
@@ -1064,7 +1240,7 @@ internal sealed class StartMenuWindow : Window
     private MenuRow BuildRightRow(RightItemDef def, bool asMenu, Func<ContextMenu>? contextMenu = null)
     {
         string label = def.Id == "UserFolder" ? "Personal folder" : def.Label;
-        int iconSize = def.IconPath != null ? 16 : 0;
+        int iconSize = def.IconPath != null ? SmallIcon : 0;
         var row = new MenuRow(_theme, Select, label, iconSize, asMenu ? MenuRow.ChevronRight : null,
                               padding: new Thickness(10, iconSize > 0 ? 5 : 7, 8, iconSize > 0 ? 5 : 7));
         if (iconSize > 0) RequestIcon(row, def.IconPath, iconSize);
@@ -1100,7 +1276,7 @@ internal sealed class StartMenuWindow : Window
             Background = _theme.PowerBackground,
             CornerRadius = new CornerRadius(4),
             Margin = new Thickness(10, 6, 10, 10),
-            Height = 34,
+            Height = M.ControlHeight,
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
         var grid = new Grid();
@@ -1169,7 +1345,7 @@ internal sealed class StartMenuWindow : Window
     {
         Text = text,
         FontWeight = FontWeights.SemiBold,
-        FontSize = 12,
+        FontSize = M.Font(12),
         Foreground = _theme.SecondaryForeground,
         Margin = new Thickness(16, 8, 12, 4),
     };
@@ -1179,6 +1355,7 @@ internal sealed class StartMenuWindow : Window
 
     private void ShowView(View v)
     {
+        if (v == View.AllPrograms && !_settings.StartMenu.ShowAllPrograms) v = View.Main;
         if (v == View.AllPrograms && _allDirty) BuildAllPrograms();
         _view = v;
         Select(null);
@@ -1189,7 +1366,7 @@ internal sealed class StartMenuWindow : Window
             _ => _mainScroll,
         };
         if (v == View.AllPrograms) _allScroll.ScrollToTop();
-        bool showToggle = v != View.Search;
+        bool showToggle = v != View.Search && _settings.StartMenu.ShowAllPrograms;
         _toggleRow.Visibility = showToggle ? Visibility.Visible : Visibility.Collapsed;
         _toggleSeparator.Visibility = showToggle ? Visibility.Visible : Visibility.Collapsed;
         if (v == View.AllPrograms)
@@ -1204,10 +1381,16 @@ internal sealed class StartMenuWindow : Window
         }
     }
 
+    /// <summary>Main view rows are reused between opens unless something changed or they are this old.</summary>
+    private const long MainViewMaxAgeMs = 60_000;
+
     private void ResetView()
     {
         if (_search.Text.Length > 0) _search.Text = "";
-        RebuildMainView();
+        // Recent programs' order decays with time and pinned targets can disappear: rebuild now and then
+        // even when nothing reported a change.
+        if (_mainDirty || Environment.TickCount64 - _mainBuiltTick > MainViewMaxAgeMs || _mainPanel.Children.Count == 0)
+            RebuildMainView();
         ShowView(View.Main);
     }
 
@@ -1218,11 +1401,14 @@ internal sealed class StartMenuWindow : Window
         if (_selected != null && IsInPanel(_selected, _mainPanel)) Select(null);
         if (_lastLeftRow != null && IsInPanel(_lastLeftRow, _mainPanel)) _lastLeftRow = null;
         _mainPanel.Children.Clear();
+        _mainDirty = false;
+        _mainBuiltTick = Environment.TickCount64;
         var s = _settings.StartMenu;
         var snap = _index.Snapshot;
 
         var pinnedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var p in s.PinnedItems ?? new List<string>())
+        // Pinned list switched off: pinned programs are not excluded from the recent list either.
+        foreach (var p in s.ShowPinned ? s.PinnedItems ?? new List<string>() : new List<string>())
         {
             if (string.IsNullOrWhiteSpace(p) || !pinnedPaths.Add(p)) continue;
             var entry = Resolve(p, null, snap);
@@ -1250,9 +1436,15 @@ internal sealed class StartMenuWindow : Window
 
         if (_mainPanel.Children.Count == 0)
         {
+            string text = !s.ShowRecentPrograms || s.RecentProgramsCount <= 0
+                ? (s.ShowPinned ? "Right-click a program to pin it here." : "")
+                : s.ShowPinned && s.ShowAllPrograms
+                    ? "Programs you open from this menu appear here.\n\nRight-click a program in All Programs to pin it."
+                    : "Programs you open from this menu appear here.";
+            if (text.Length > 0)
             _mainPanel.Children.Add(new TextBlock
             {
-                Text = "Programs you open from this menu appear here.\n\nRight-click a program in All Programs to pin it.",
+                Text = text,
                 TextWrapping = TextWrapping.Wrap,
                 Foreground = _theme.SecondaryForeground,
                 Margin = new Thickness(18, 14, 18, 0),
@@ -1386,8 +1578,9 @@ internal sealed class StartMenuWindow : Window
             m.Items.Add(_menus.Item("Run as administrator", () => LaunchEntry(e, true)));
         if (e.HasFileLocation)
             m.Items.Add(_menus.Item("Open file location", () => { Launcher.OpenFileLocation(e.Path); HideMenu(); }));
-        if (e.CanPin || ctx == RowContext.Recent) m.Items.Add(new Separator());
-        if (e.CanPin)
+        bool canPin = e.CanPin && _settings.StartMenu.ShowPinned; // no pin commands while pins are not shown
+        if (canPin || ctx == RowContext.Recent) m.Items.Add(new Separator());
+        if (canPin)
         {
             bool pinned = (_settings.StartMenu.PinnedItems ?? new List<string>())
                 .Any(p => string.Equals(p, e.Path, StringComparison.OrdinalIgnoreCase));
@@ -1474,7 +1667,11 @@ internal sealed class StartMenuWindow : Window
     private void LaunchEntry(AppEntry e, bool admin)
     {
         bool ok = Launcher.Launch(e, admin);
-        if (ok) _recents.Record(e);
+        if (ok)
+        {
+            _recents.Record(e);
+            _mainDirty = true;
+        }
         HideMenu();
     }
 
@@ -1514,9 +1711,9 @@ internal sealed class StartMenuWindow : Window
             {
                 var child = new StackPanel { Visibility = Visibility.Collapsed };
                 var state = new FolderState(folder, child, depth + 1);
-                var row = new MenuRow(_theme, Select, folder.Name, 16, MenuRow.ChevronRight) { Payload = state, Depth = depth };
+                var row = new MenuRow(_theme, Select, folder.Name, SmallIcon, MenuRow.ChevronRight) { Payload = state, Depth = depth };
                 if (depth > 0) row.Margin = new Thickness(6 + depth * 16, 1, 6, 1);
-                if (folder.Directories.Count > 0) RequestIcon(row, folder.Directories[0], 16);
+                if (folder.Directories.Count > 0) RequestIcon(row, folder.Directories[0], SmallIcon);
                 row.Invoked = () => ToggleFolder(row, state, null);
                 row.ContextMenuFactory = () =>
                 {
@@ -1547,7 +1744,7 @@ internal sealed class StartMenuWindow : Window
             }
             else if (item != null)
             {
-                panel.Children.Add(CreateAppRow(item, 16, RowContext.Other, depth));
+                panel.Children.Add(CreateAppRow(item, SmallIcon, RowContext.Other, depth));
             }
         }
     }
@@ -1578,6 +1775,7 @@ internal sealed class StartMenuWindow : Window
     {
         bool empty = _search.Text.Length == 0;
         _searchHint.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        if (!_settings.StartMenu.ShowSearchBox) UpdateSearchHost();
         if (empty)
         {
             if (_view == View.Search) ShowView(_viewBeforeSearch);
@@ -1600,7 +1798,9 @@ internal sealed class StartMenuWindow : Window
 
         var snap = _index.Snapshot;
         var apps = AppIndex.Search(snap, text, _recents, 12, settings: false);
-        var sets = AppIndex.Search(snap, text, _recents, 5, settings: true);
+        var sets = _settings.StartMenu.SearchIncludesSettings
+            ? AppIndex.Search(snap, text, _recents, 5, settings: true)
+            : new List<AppEntry>();
         MenuRow? first = null;
 
         if (apps.Count > 0)
@@ -1771,7 +1971,7 @@ internal sealed class StartMenuWindow : Window
             _ => _mainPanel,
         };
         Collect(panel, list);
-        if (_view != View.Search) list.Add(_toggleRow);
+        if (_view != View.Search && _toggleRow.Visibility == Visibility.Visible) list.Add(_toggleRow);
         return list;
     }
 

@@ -12,12 +12,18 @@ namespace EzShell.StartMenu;
 
 /// <summary>
 /// Loads shell icons (files, folders, "shell:AppsFolder\AUMID") on a background STA thread via
-/// IShellItemImageFactory and caches them as frozen bitmaps.
+/// IShellItemImageFactory and caches them as frozen bitmaps. The cache is bounded (least recently used
+/// icons are dropped beyond <see cref="MaxCached"/>) and can be emptied with <see cref="Clear"/> while the
+/// menu is closed; rows then load their icons again on demand.
 /// </summary>
 internal sealed class IconLoader : IDisposable
 {
+    /// <summary>A full All Programs tree plus search results and the right column fit comfortably.</summary>
+    private const int MaxCached = 500;
+    private const int MaxFailed = 500;
+
     private readonly Dispatcher _dispatcher;
-    private readonly ConcurrentDictionary<string, ImageSource?> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly IconCache _cache = new(MaxCached);
     private readonly BlockingCollection<(string path, int px, Action<ImageSource?> done)> _queue = new();
     private readonly Thread _thread;
     private int _errors;
@@ -90,6 +96,16 @@ internal sealed class IconLoader : IDisposable
         try { _queue.CompleteAdding(); } catch { }
     }
 
+    /// <summary>Number of cached icons (diagnostics).</summary>
+    public int CachedCount => _cache.Count;
+
+    /// <summary>Drops every cached icon (and the failure list). Safe from any thread.</summary>
+    public void Clear()
+    {
+        _cache.Clear();
+        _failed.Clear();
+    }
+
     private static string Key(string path, int px) => px + "|" + path;
 
     private void Worker()
@@ -106,10 +122,14 @@ internal sealed class IconLoader : IDisposable
                         img = Load(path, px);
                         if (img != null)
                         {
-                            _cache[key] = img;
+                            _cache.Set(key, img);
                             _failed.TryRemove(key, out _);
                         }
-                        else _failed[key] = Environment.TickCount64 + RetryAfterMs;
+                        else
+                        {
+                            if (_failed.Count >= MaxFailed) _failed.Clear();
+                            _failed[key] = Environment.TickCount64 + RetryAfterMs;
+                        }
                     }
                     var result = img;
                     _dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
@@ -205,5 +225,64 @@ internal sealed class IconLoader : IDisposable
         var src = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, pixels, stride);
         src.Freeze();
         return src;
+    }
+}
+
+/// <summary>A small thread-safe LRU map from icon key to frozen image.</summary>
+internal sealed class IconCache
+{
+    private readonly int _capacity;
+    private readonly object _gate = new();
+    private readonly Dictionary<string, LinkedListNode<(string key, ImageSource img)>> _map = new(StringComparer.OrdinalIgnoreCase);
+    private readonly LinkedList<(string key, ImageSource img)> _order = new(); // most recently used first
+
+    public IconCache(int capacity) { _capacity = Math.Max(16, capacity); }
+
+    public int Count { get { lock (_gate) return _map.Count; } }
+
+    public bool TryGetValue(string key, out ImageSource? img)
+    {
+        lock (_gate)
+        {
+            if (_map.TryGetValue(key, out var node))
+            {
+                if (node != _order.First)
+                {
+                    _order.Remove(node);
+                    _order.AddFirst(node);
+                }
+                img = node.Value.img;
+                return true;
+            }
+        }
+        img = null;
+        return false;
+    }
+
+    public void Set(string key, ImageSource img)
+    {
+        lock (_gate)
+        {
+            if (_map.TryGetValue(key, out var existing))
+            {
+                _order.Remove(existing);
+                _map.Remove(key);
+            }
+            _map[key] = _order.AddFirst((key, img));
+            while (_map.Count > _capacity && _order.Last is { } last)
+            {
+                _order.RemoveLast();
+                _map.Remove(last.Value.key);
+            }
+        }
+    }
+
+    public void Clear()
+    {
+        lock (_gate)
+        {
+            _map.Clear();
+            _order.Clear();
+        }
     }
 }

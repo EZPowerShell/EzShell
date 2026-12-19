@@ -107,7 +107,10 @@ internal sealed class IndexSnapshot
 
 /// <summary>
 /// Indexes Start Menu shortcuts and shell:AppsFolder entries on a background STA thread.
-/// Re-indexes on file system changes (debounced) and every few minutes.
+/// Re-indexes on file system changes (debounced): the Start Menu folders, and the top level of the
+/// per-user Packages folder (a Store app install/uninstall adds/removes a folder there). There is no
+/// periodic timer: when the menu opens and the index is older than <see cref="StaleAfter"/>, it is
+/// rebuilt in the background (catches anything the watchers cannot see). The thread sleeps otherwise.
 /// </summary>
 internal sealed class AppIndex : IDisposable
 {
@@ -120,6 +123,11 @@ internal sealed class AppIndex : IDisposable
     private Timer? _debounce;
     private volatile bool _stop;
     private volatile IndexSnapshot _snapshot = IndexSnapshot.Empty;
+    private long _builtTick = long.MinValue / 2; // Environment.TickCount64 of the last finished pass
+    private int _pending;                         // a pass is scheduled or running
+
+    /// <summary>An index older than this is rebuilt the next time the menu opens.</summary>
+    public static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(30);
 
     /// <summary>Raised on the index thread after a new snapshot is available.</summary>
     public event Action? Updated;
@@ -137,6 +145,7 @@ internal sealed class AppIndex : IDisposable
         _thread.Start();
 
         _debounce = new Timer(_ => _wake.Set(), null, Timeout.Infinite, Timeout.Infinite);
+        WatchPackages();
         foreach (var dir in new[] { CommonPrograms, UserPrograms })
         {
             try
@@ -168,9 +177,47 @@ internal sealed class AppIndex : IDisposable
         }
     }
 
+    /// <summary>
+    /// %LOCALAPPDATA%\Packages, top level only, folder names only: a Store app install or uninstall adds or
+    /// removes its folder; apps writing their own data below it are not reported (no subdirectories).
+    /// </summary>
+    private void WatchPackages()
+    {
+        try
+        {
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages");
+            if (!Directory.Exists(dir)) return;
+            var w = new FileSystemWatcher(dir)
+            {
+                IncludeSubdirectories = false,
+                NotifyFilter = NotifyFilters.DirectoryName,
+                InternalBufferSize = 8 * 1024,
+            };
+            w.Created += (_, _) => ScheduleRefresh();
+            w.Deleted += (_, _) => ScheduleRefresh();
+            w.Error += (_, _) => ScheduleRefresh();
+            w.EnableRaisingEvents = true;
+            _watchers.Add(w);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Cannot watch the Packages folder: {ex.Message}");
+        }
+    }
+
     public void ScheduleRefresh()
     {
+        Interlocked.Exchange(ref _pending, 1);
         try { _debounce?.Change(3000, Timeout.Infinite); } catch (ObjectDisposedException) { }
+    }
+
+    /// <summary>Called when the menu opens: re-index in the background if the index is old.</summary>
+    public void RefreshIfStale()
+    {
+        if (_thread == null || _stop) return;
+        long age = Environment.TickCount64 - Interlocked.Read(ref _builtTick);
+        if (age < (long)StaleAfter.TotalMilliseconds || Volatile.Read(ref _pending) == 1) return;
+        ScheduleRefresh(); // a few seconds later, so it does not compete with opening the menu
     }
 
     public void RefreshNow() => _wake.Set();
@@ -194,9 +241,11 @@ internal sealed class AppIndex : IDisposable
         {
             try
             {
+                Interlocked.Exchange(ref _pending, 0);
                 var sw = Stopwatch.StartNew();
                 var snap = Build();
                 _snapshot = snap;
+                Interlocked.Exchange(ref _builtTick, Environment.TickCount64);
                 Log.Info($"App index: {snap.Apps.Count} entries in {sw.ElapsedMilliseconds} ms");
                 Updated?.Invoke();
             }
@@ -204,7 +253,8 @@ internal sealed class AppIndex : IDisposable
             {
                 Log.Error("Building the app index failed", ex);
             }
-            try { _wake.WaitOne(TimeSpan.FromMinutes(5)); } catch { return; }
+            // Sleep until a watcher, RefreshIfStale or Dispose wakes us: no periodic wake-ups.
+            try { _wake.WaitOne(); } catch { return; }
         }
     }
 

@@ -35,6 +35,7 @@ internal sealed class InputHooks : IDisposable
     // Private thread messages for the hook thread's own loop (posted by the hooks, handled outside them).
     private const uint WM_APP_VOLUME = WM_APP + 1; // wParam = signed number of steps
     private const uint WM_APP_MUTE = WM_APP + 2;
+    private const uint WM_APP_REHOOK = WM_APP + 3; // the set of wanted hooks changed
 
     private readonly Action<HookRequest, POINT> _post;
     private readonly StartButtonLocator _locator;
@@ -47,8 +48,30 @@ internal sealed class InputHooks : IDisposable
     private volatile int _wheelMode;          // (int)WheelVolumeMode
     private volatile bool _middleClickMute;
 
-    /// <summary>Set by the UI thread while the classic menu is shown.</summary>
-    public volatile bool MenuVisible;
+    private volatile bool _menuVisible;
+
+    /// <summary>
+    /// Set by the UI thread while the classic menu is shown. While it is, the mouse hook is installed even
+    /// when nothing else needs it (it reports clicks outside the menu).
+    /// </summary>
+    public bool MenuVisible
+    {
+        get => _menuVisible;
+        set
+        {
+            if (_menuVisible == value) return;
+            _menuVisible = value;
+            RequestRehook();
+        }
+    }
+
+    /// <summary>
+    /// Only the hooks a feature needs are installed: every low-level hook wakes this thread for each key
+    /// press or mouse move system-wide. Keyboard: the Win key / Ctrl+Esc. Mouse: the Start button, taskbar
+    /// volume, or the open menu (outside clicks).
+    /// </summary>
+    private bool WantKeyboard => _winKeyClassic;
+    private bool WantMouse => _startButtonClassic || _wheelMode != (int)WheelVolumeMode.Off || _menuVisible;
 
     private Thread? _thread;
     private uint _threadId;
@@ -100,6 +123,7 @@ internal sealed class InputHooks : IDisposable
         _winKeyClassic = winKeyClassic;
         _startButtonClassic = startButtonClassic;
         _shiftOpensWindows = shiftOpensWindows;
+        RequestRehook();
     }
 
     /// <summary>Updates the taskbar wheel volume / middle-click mute behavior. Safe to call from any thread.</summary>
@@ -107,6 +131,18 @@ internal sealed class InputHooks : IDisposable
     {
         _wheelMode = Enum.IsDefined(wheel) ? (int)wheel : (int)WheelVolumeMode.Off;
         _middleClickMute = middleClickMute && wheel != WheelVolumeMode.Off;
+        RequestRehook();
+    }
+
+    /// <summary>Asks the hook thread to add or remove hooks to match the configuration (any thread).</summary>
+    private void RequestRehook()
+    {
+        try
+        {
+            uint tid = _threadId;
+            if (_thread != null && tid != 0) PostThreadMessage(tid, WM_APP_REHOOK, IntPtr.Zero, IntPtr.Zero);
+        }
+        catch { }
     }
 
     /// <summary>The UI thread calls this after it handled a request (liveness check).</summary>
@@ -213,6 +249,11 @@ internal sealed class InputHooks : IDisposable
                     InjectVolumeKey(VK_VOLUME_MUTE, 1);
                     continue;
                 }
+                if (msg.hwnd == IntPtr.Zero && msg.message == WM_APP_REHOOK)
+                {
+                    UpdateHooks();
+                    continue;
+                }
                 TranslateMessage(ref msg);
                 DispatchMessage(ref msg);
             }
@@ -232,12 +273,56 @@ internal sealed class InputHooks : IDisposable
 
     private void SetHooks()
     {
-        IntPtr hMod = GetModuleHandle(null);
+        bool kb = WantKeyboard, mouse = WantMouse;
+        if (!kb && !mouse) kb = mouse = true; // not expected (the controller uninstalls instead); be safe
         _kbSeen = _mouseSeen = (uint)Environment.TickCount;
-        _kbHook = SetWindowsHookEx(WH_KEYBOARD_LL, _kbProc!, hMod, 0);
+        if (kb) InstallKeyboardHook();
+        if (mouse) InstallMouseHook();
+    }
+
+    private void InstallKeyboardHook()
+    {
+        _kbSeen = (uint)Environment.TickCount;
+        _kbHook = SetWindowsHookEx(WH_KEYBOARD_LL, _kbProc!, GetModuleHandle(null), 0);
         if (_kbHook == IntPtr.Zero) Log.Warn($"SetWindowsHookEx(WH_KEYBOARD_LL) failed: {Marshal.GetLastWin32Error()}");
-        _mouseHook = SetWindowsHookEx(WH_MOUSE_LL, _mouseProc!, hMod, 0);
+    }
+
+    private void InstallMouseHook()
+    {
+        _mouseSeen = (uint)Environment.TickCount;
+        _mouseHook = SetWindowsHookEx(WH_MOUSE_LL, _mouseProc!, GetModuleHandle(null), 0);
         if (_mouseHook == IntPtr.Zero) Log.Warn($"SetWindowsHookEx(WH_MOUSE_LL) failed: {Marshal.GetLastWin32Error()}");
+    }
+
+    /// <summary>Hook thread (message loop, never inside a hook callback): adds/removes hooks as configured.</summary>
+    private void UpdateHooks()
+    {
+        try
+        {
+            bool kb = WantKeyboard, mouse = WantMouse;
+            if (!kb && !mouse) return; // everything off: the controller uninstalls the whole thread
+            if (kb && _kbHook == IntPtr.Zero) InstallKeyboardHook();
+            else if (!kb && _kbHook != IntPtr.Zero)
+            {
+                ResetKeyState(); // never leave an injected Win down behind
+                UnhookWindowsHookEx(_kbHook);
+                _kbHook = IntPtr.Zero;
+            }
+            if (mouse && _mouseHook == IntPtr.Zero) InstallMouseHook();
+            else if (!mouse && _mouseHook != IntPtr.Zero)
+            {
+                _swallowLUp = false;
+                _swallowMUp = false;
+                _wheelAccum = 0;
+                UnhookWindowsHookEx(_mouseHook);
+                _mouseHook = IntPtr.Zero;
+            }
+            _missStreak = 0;
+        }
+        catch (Exception ex)
+        {
+            if (_errorCount++ < 20) Log.Error("Updating input hooks failed", ex);
+        }
     }
 
     private void RemoveHooks()
@@ -252,19 +337,30 @@ internal sealed class InputHooks : IDisposable
     /// key-up we may have missed, so the injected Win down cannot stay stuck).
     /// </summary>
     private int _missStreak;
+    private POINT _watchCursor;
 
     private void CheckHooksAlive()
     {
         try
         {
+            bool kb = _kbHook != IntPtr.Zero, mouse = _mouseHook != IntPtr.Zero;
+            if (!kb && !mouse) return;
             var lii = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf<LASTINPUTINFO>() };
             if (!GetLastInputInfo(ref lii)) return;
-            if ((int)(lii.dwTime - _kbSeen) <= HookDeadMs || (int)(lii.dwTime - _mouseSeen) <= HookDeadMs) { _missStreak = 0; return; }
+            // The cursor position tells mouse input from keyboard input when only one hook is installed.
+            bool cursorMoved = GetCursorPos(out var cur) && (cur.X != _watchCursor.X || cur.Y != _watchCursor.Y);
+            _watchCursor = cur;
+            if ((kb && (int)(lii.dwTime - _kbSeen) <= HookDeadMs) || (mouse && (int)(lii.dwTime - _mouseSeen) <= HookDeadMs)) { _missStreak = 0; return; }
+            // Recent input that the missing hook would have seen (moving mouse without a mouse hook, or a
+            // keyboard-only hook with the pointer moving) says nothing about the hook we have.
+            if (!mouse && cursorMoved) { _missStreak = 0; return; }
+            if (!kb && !cursorMoved) { _missStreak = 0; return; } // probably typing
             // Low-level hooks never see input aimed at an elevated window or the secure desktop (UAC prompt,
             // lock screen: no foreground window), while GetLastInputInfo still advances. That isn't a dead hook.
             if (GetForegroundWindow() == IntPtr.Zero || ForegroundIsElevated(Environment.TickCount64)) { _missStreak = 0; return; }
-            // Require two consecutive misses so one unlucky sample doesn't reset state.
-            if (++_missStreak < 2) return;
+            // Require consecutive misses so one unlucky sample doesn't reset state; a keyboard-only hook can't
+            // tell typing from clicks/wheel without movement, so it waits one sample longer.
+            if (++_missStreak < (kb && mouse ? 2 : 3)) return;
             _missStreak = 0;
             // Win is held (auto-repeat keeps _lastWinEventTick fresh): don't pull the rug out mid-press.
             if (_winPending && Environment.TickCount64 - _lastWinEventTick < StaleWinMs) return;
@@ -361,6 +457,9 @@ internal sealed class InputHooks : IDisposable
                 _comboInjected = false;
                 _comboConsumed = false;
                 if (combo) return false; // matches the Win down we injected
+                // Without a mouse hook, Win + click/drag is only visible as a button still held.
+                if (!consumed && _mouseHook == IntPtr.Zero && (IsKeyDown(0x01) || IsKeyDown(0x02) || IsKeyDown(0x04)))
+                    consumed = true;
                 if (!consumed) Post(HookRequest.ToggleFromKeyboard, default, track: true);
                 return true;
             }
@@ -472,7 +571,15 @@ internal sealed class InputHooks : IDisposable
         if (nCode >= 0)
         {
             int msg = (int)wParam;
-            if (msg != WM_MOUSEMOVE)
+            if (msg == WM_MOUSEMOVE)
+            {
+                if (_startButtonClassic)
+                {
+                    try { _locator.NotePointer(((MSLLHOOKSTRUCT*)lParam)->pt); }
+                    catch { }
+                }
+            }
+            else
             {
                 try
                 {
