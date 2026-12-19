@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Security;
+using System.Text.Json;
 using Microsoft.Win32;
 using EzShell.Core;
 
@@ -15,6 +16,8 @@ public sealed class ApplyResult
     public bool NeedsRestart { get; set; }
     public List<string> Changed { get; } = new();
     public List<TweakFailure> Failures { get; } = new();
+    /// <summary>Tweaks Windows refused to write (access denied): see <see cref="TweakEngine.AdoptRefused"/>.</summary>
+    public List<string> Refused { get; } = new();
 }
 
 internal sealed class Tweak
@@ -564,10 +567,19 @@ public static class TweakEngine
             foreach (var t in Tweaks)
             {
                 if (!CategoryEnabled(settings, t.Category)) continue; // off = leave that category alone
+                string? sig = null;
                 try
                 {
+                    var ops = t.Ops(settings);
+                    sig = Signature(ops);
+                    if (s_refused.TryGetValue(t.Id, out var refusedSig))
+                    {
+                        // Windows already refused exactly this: don't retry (and log) on every apply.
+                        if (refusedSig == sig) continue;
+                        s_refused.Remove(t.Id); // the user asked for something else: try again
+                    }
                     bool changed = false;
-                    foreach (var op in t.Ops(settings))
+                    foreach (var op in ops)
                         changed |= ApplyOp(op);
                     if (t.Id == "taskbar.alignment")
                         WriteAlignMarker(RegIo.GetDword(Adv, "TaskbarAl") ?? 1); // what EzShell wrote / agreed with
@@ -582,8 +594,10 @@ public static class TweakEngine
                 catch (Exception ex) when (ex is UnauthorizedAccessException or SecurityException)
                 {
                     Log.Warn($"Tweak '{t.Id}' blocked: {ex.Message}");
+                    if (sig != null) s_refused[t.Id] = sig;
+                    result.Refused.Add(t.Id);
                     result.Failures.Add(new TweakFailure(t.Id, t.Name,
-                        $"{t.Name}: couldn't change — Windows blocks this value"));
+                        $"{t.Name}: couldn't change — Windows blocks this value, so it stays as Windows has it"));
                 }
                 catch (Exception ex)
                 {
@@ -603,13 +617,65 @@ public static class TweakEngine
         return result;
     }
 
+    // ---- Values Windows refuses ----------------------------------------------------------------------
+    // Some values can't be written even in HKCU (e.g. TaskbarDa, the Widgets button, on 24H2+: access denied).
+    // EzShell remembers, per tweak, the exact ops Windows refused and doesn't retry them on every later apply
+    // (which would log a warning after every unrelated change). The settings owner then calls AdoptRefused so
+    // the switch shows the value Windows actually kept. Choosing a different value for that setting clears the
+    // memory and is tried again. In memory only: after a restart EzShell tries once more.
+    private static readonly Dictionary<string, string> s_refused = new();
+
+    private static string Signature(List<Op> ops) => string.Join("|", ops.Select(o =>
+        $"{o.Type}:{o.Key}\\{o.Name}:{o.Kind}=" + o.Data switch
+        {
+            null => "",
+            byte[] b => Convert.ToBase64String(b),
+            string[] a => string.Join("\0", a),
+            var d => Convert.ToString(d, System.Globalization.CultureInfo.InvariantCulture),
+        }));
+
+    /// <summary>
+    /// For each tweak Windows refused to write, reads the value Windows kept back into <paramref name="live"/>
+    /// (unless that setting was changed again meanwhile). Returns true if a setting changed (the caller saves).
+    /// Call on the thread that owns the live settings, after <see cref="ApplyAll"/>. Never throws.
+    /// </summary>
+    public static bool AdoptRefused(AppSettings live)
+    {
+        bool any = false;
+        lock (Gate)
+        {
+            foreach (var (id, sig) in s_refused.ToList())
+            {
+                var t = Tweaks.FirstOrDefault(x => x.Id == id);
+                if (t?.Capture == null) continue; // nothing to read back; the memory still stops the retries
+                try
+                {
+                    if (Signature(t.Ops(live)) != sig) continue; // changed again since: the next apply tries it
+                    var before = JsonSerializer.Serialize(live, AppSettings.JsonOptions);
+                    t.Capture(live);
+                    if (JsonSerializer.Serialize(live, AppSettings.JsonOptions) == before) continue;
+                    // The setting now matches Windows. If the user picks the refused value again, try again.
+                    s_refused.Remove(id);
+                    any = true;
+                    Log.Info($"Tweak '{id}': Windows kept its own value; EzShell's setting now shows it");
+                }
+                catch (Exception ex) { Log.Warn($"Reading back '{id}' failed: {ex.Message}"); }
+            }
+        }
+        return any;
+    }
+
     /// <summary>Puts back every value EzShell changed, then restarts Explorer once. Never throws.</summary>
     public static void RestoreAll()
     {
         try
         {
             int count;
-            lock (Gate) count = RegistryBackup.RestoreAll();
+            lock (Gate)
+            {
+                count = RegistryBackup.RestoreAll();
+                s_refused.Clear(); // back to Windows' values: nothing EzShell asked for is pending any more
+            }
             Log.Info($"Restored {count} registry entries");
             if (count > 0)
             {
@@ -635,6 +701,7 @@ public static class TweakEngine
             {
                 foreach (var t in Tweaks.Where(t => t.Category == category))
                 {
+                    s_refused.Remove(t.Id);
                     var (values, trees) = KeysOf(t);
                     int n = RegistryBackup.RevertMatching(e => e.Type == "tree"
                         ? trees.Contains(e.Key)

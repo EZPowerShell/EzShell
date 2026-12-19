@@ -127,7 +127,12 @@ public partial class App : Application
 
         if (_settings.General.ManageTweaks && !firstRun)
         {
-            try { TweakEngine.ApplyAll(_settings, restartExplorerIfNeeded: false); }
+            try
+            {
+                TweakEngine.ApplyAll(_settings, restartExplorerIfNeeded: false);
+                // A value Windows refused (e.g. the Widgets button on 24H2): show what Windows kept.
+                if (TweakEngine.AdoptRefused(_settings)) _settings.Save();
+            }
             catch (Exception ex) { Log.Error("ApplyAll at startup failed", ex); }
         }
 

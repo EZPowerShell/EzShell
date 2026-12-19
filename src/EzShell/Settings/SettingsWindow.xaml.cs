@@ -156,6 +156,7 @@ public partial class SettingsWindow : Window
         AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, _) => ScheduleSave()));
         PreviewKeyDown += Window_PreviewKeyDown;
         KeyDown += Window_KeyDown;
+        Activated += (_, _) => EnsureKeyboardFocus();
 
         ApplyTheme();
         Rebind();
@@ -230,12 +231,34 @@ public partial class SettingsWindow : Window
         return Color.FromRgb(a.R, a.G, a.B);
     }
 
+    /// <summary>The accent, lightened (dark theme) or darkened (light theme) until small text reaches 4.5:1 contrast.</summary>
+    private static Color ReadableAccent(Color accent, bool dark)
+    {
+        // Roughly what cards look like: #0DFFFFFF over #202020 in dark, #F3F3F3 page background in light.
+        var bg = dark ? Color.FromRgb(0x2B, 0x2B, 0x2B) : Color.FromRgb(0xF3, 0xF3, 0xF3);
+        var toward = dark ? Colors.White : Colors.Black;
+        var c = accent;
+        for (int i = 0; i < 30 && Contrast(c, bg) < 4.5; i++) c = Blend(c, toward, 0.1);
+        return c;
+    }
+
+    private static double Contrast(Color a, Color b)
+    {
+        static double Lin(byte v) { double x = v / 255.0; return x <= 0.03928 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4); }
+        static double L(Color c) => 0.2126 * Lin(c.R) + 0.7152 * Lin(c.G) + 0.0722 * Lin(c.B);
+        double la = L(a), lb = L(b);
+        return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
+    }
+
     private void ApplyTheme()
     {
         try
         {
             bool dark = IsDarkTheme();
             Resources["AccentBrush"] = Brush(AccentColor());
+            // Accent used for text and thin outlines (restart badges, Reset page links): the raw accent is often
+            // too dark on the dark background (and can be too light on the light one).
+            Resources["AccentTextBrush"] = Brush(ReadableAccent(AccentColor(), dark));
             if (dark)
             {
                 Resources["BgBrush"] = _mica ? Brushes.Transparent : Brush("#202020");
@@ -329,6 +352,7 @@ public partial class SettingsWindow : Window
         PageSearch.Visibility = searching ? Visibility.Visible : Visibility.Collapsed;
         for (int p = 0; p < _pages.Length; p++)
             _pages[p].Visibility = !searching && p == index ? Visibility.Visible : Visibility.Collapsed;
+        EnsureKeyboardFocus(); // focus may have been on the page just hidden
         if (searching) return;
         if (index == StartPage) BuildPreview();
         if (index == AboutPage && string.IsNullOrEmpty(WindowsText.Text))
@@ -450,11 +474,36 @@ public partial class SettingsWindow : Window
             GoToPage(n);
             e.Handled = true;
         }
-        else if (e.Key == Key.Z && Keyboard.FocusedElement is not TextBoxBase)
+        else if (e.Key == Key.Z && !(Keyboard.FocusedElement is TextBoxBase tb && tb.CanUndo))
         {
+            // A text box with its own typing to undo keeps Ctrl+Z; everywhere else it undoes the last setting change.
             Undo();
             e.Handled = true;
         }
+    }
+
+    /// <summary>
+    /// Keyboard shortcuts (Ctrl+Z, Ctrl+F, Ctrl+1..7, Esc) only reach the window while something in it has
+    /// keyboard focus. Nothing does when the window opens, after a button is pressed through UI Automation
+    /// (which doesn't focus it), or after the focused element was hidden (page switch) or disabled (Undo with
+    /// nothing left, a busy restore). Put focus on the selected page in the navigation list then.
+    /// </summary>
+    private void EnsureKeyboardFocus()
+    {
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            try
+            {
+                if (_closed || !IsActive) return;
+                var f = Keyboard.FocusedElement;
+                bool lost = f == null || ReferenceEquals(f, this)
+                    || f is UIElement u && (!u.IsVisible || !u.IsEnabled);
+                if (!lost) return;
+                if (Nav.ItemContainerGenerator.ContainerFromIndex(Math.Max(0, Nav.SelectedIndex)) is ListBoxItem item && item.Focus()) return;
+                Nav.Focus();
+            }
+            catch (Exception ex) { Log.Warn("Restoring keyboard focus failed: " + ex.Message); }
+        });
     }
 
     // Bubbling: an open ComboBox or the search box handles Esc first.
@@ -899,6 +948,20 @@ public partial class SettingsWindow : Window
                 OpenOwner()?.SetStatus("Applying...");
                 var result = await Track(Task.Run(() => TweakEngine.ApplyAll(copy, restartExplorerIfNeeded: false)));
                 var w = OpenOwner();
+                if (result.Refused.Count > 0 && s_live != null)
+                {
+                    // Windows refused a value: make the switch show what Windows kept (no retry, no undo step).
+                    bool hadPendingEdits = w != null && w.Snap() != w._lastSaved;
+                    if (TweakEngine.AdoptRefused(s_live))
+                    {
+                        if (w != null) w.ShowAdoptedFromWindows(hadPendingEdits);
+                        else
+                        {
+                            try { s_live.Save(); }
+                            catch (Exception ex) { Log.Error("Saving settings read back from Windows failed", ex); }
+                        }
+                    }
+                }
                 if (w != null)
                 {
                     if (result.NeedsRestart) w._pendingRestart = true;
@@ -911,6 +974,24 @@ public partial class SettingsWindow : Window
         }
         catch (Exception ex) { Log.Error("Apply failed", ex); }
         finally { s_applying = false; }
+    }
+
+    /// <summary>
+    /// Settings were changed to the values Windows kept after it refused a write. Saved as a correction of the
+    /// last saved state (no undo step); edits still waiting for the save timer are saved and applied as usual.
+    /// </summary>
+    private void ShowAdoptedFromWindows(bool hadPendingEdits)
+    {
+        if (_closed) return;
+        Rebind();
+        if (hadPendingEdits) { ScheduleSave(); return; }
+        try
+        {
+            _settings.Save();
+            _lastSaved = Snap();
+        }
+        catch (Exception ex) { Log.Error("Saving settings read back from Windows failed", ex); }
+        UpdateUndoState();
     }
 
     private static async Task WaitForApplyIdle()
@@ -926,6 +1007,7 @@ public partial class SettingsWindow : Window
     private void UpdateUndoState()
     {
         BtnUndo.IsEnabled = _history.Count > 0;
+        if (!BtnUndo.IsEnabled) EnsureKeyboardFocus(); // it may just have lost focus by being disabled
         string now;
         try { now = Snap(); } catch { now = ""; }
         BtnRevert.IsEnabled = now != _openSnapshot;
@@ -937,6 +1019,7 @@ public partial class SettingsWindow : Window
         _busy = busy;
         if (Content is UIElement root) root.IsEnabled = !busy;
         if (busy) SetStatus("Working...");
+        else EnsureKeyboardFocus();
     }
 
     private void UpdateInfoBar()
@@ -1120,6 +1203,7 @@ public partial class SettingsWindow : Window
             Rebind();
             Commit();
             SetStatus($"\"{name}\" applied. Use Undo to go back.");
+            EnsureKeyboardFocus(); // so Ctrl+Z works right away, even if the card was pressed without focusing it
         }
         catch (Exception ex) { Log.Error("Preset failed", ex); }
     }
@@ -1390,8 +1474,17 @@ public partial class SettingsWindow : Window
         static string On(bool v) => v ? "on" : "off";
         string windows;
         try { windows = SystemInfo.Describe(); } catch { windows = Environment.OSVersion.ToString(); }
-        int blocked = new[] { c.DisableStartSuggestions, c.DisableTips, c.DisableLockScreenTips, c.DisableSettingsSuggestions,
-            c.DisableWelcomeExperience, c.DisableExplorerAds, c.DisableStartAccountNotifications, c.DisableOneDrivePrompts }.Count(v => v == true);
+        var extras = new (string Name, bool? Blocked)[]
+        {
+            ("Start suggestions", c.DisableStartSuggestions), ("tips", c.DisableTips), ("lock screen tips", c.DisableLockScreenTips),
+            ("Settings suggestions", c.DisableSettingsSuggestions), ("welcome screens", c.DisableWelcomeExperience),
+            ("Explorer ads", c.DisableExplorerAds), ("Start account notifications", c.DisableStartAccountNotifications),
+            ("OneDrive prompts", c.DisableOneDrivePrompts),
+        };
+        var notBlocked = extras.Where(x => x.Blocked != true).Select(x => x.Name).ToList();
+        string extrasLine = notBlocked.Count == 0 ? $"all {extras.Length} blocked"
+            : notBlocked.Count == extras.Length ? "none blocked"
+            : $"{extras.Length - notBlocked.Count} of {extras.Length} blocked; not blocked: {string.Join(", ", notBlocked)}";
         var sb = new StringBuilder();
         sb.AppendLine($"EzShell {AppVersion()}");
         sb.AppendLine($"Windows: {windows}");
@@ -1400,8 +1493,9 @@ public partial class SettingsWindow : Window
         sb.AppendLine($"Windows tweaks: {On(g.ManageTweaks)} (taskbar {On(g.ManageTaskbar)}, Explorer {On(g.ManageExplorer)}, extras {On(g.ManageExtras)})");
         sb.AppendLine($"Taskbar style: {tb.Appearance}, wheel volume: {tb.WheelVolume}, middle-click mute: {On(tb.MiddleClickMute)}");
         sb.AppendLine($"Classic context menu: {On(s.Explorer.ClassicContextMenu)}, classic Alt+Tab: {On(s.Explorer.ClassicAltTab == true)}");
-        sb.AppendLine($"Windows extras blocked: {blocked} of 8 (OneDrive prompts {On(c.DisableOneDrivePrompts == true)})");
+        sb.AppendLine($"Windows extras: {extrasLine}");
         sb.AppendLine($"Run at startup: {On(g.RunAtStartup)}, tray icon: {On(g.ShowTrayIcon)}, trim memory: {On(g.TrimMemoryWhenIdle)}");
+        sb.AppendLine($"Respond to automated input: {On(g.AcceptAutomatedInput)}");
         return sb.ToString();
     }
 

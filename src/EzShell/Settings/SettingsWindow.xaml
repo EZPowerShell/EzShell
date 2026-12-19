@@ -17,6 +17,8 @@
         <SolidColorBrush x:Key="TextBrush" Color="#1A1A1A"/>
         <SolidColorBrush x:Key="SubtleBrush" Color="#5F5F5F"/>
         <SolidColorBrush x:Key="AccentBrush" Color="#0067C0"/>
+        <!-- Accent for text and thin outlines: adjusted from code for contrast on the current theme -->
+        <SolidColorBrush x:Key="AccentTextBrush" Color="#0067C0"/>
         <SolidColorBrush x:Key="NavSelBrush" Color="#0D000000"/>
         <SolidColorBrush x:Key="HoverBrush" Color="#08000000"/>
         <SolidColorBrush x:Key="ControlBgBrush" Color="#FFFFFF"/>
@@ -61,10 +63,10 @@
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                     <WrapPanel>
                                         <TextBlock Text="{TemplateBinding Title}" FontSize="14" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                        <Border x:Name="RestartBadge" Visibility="Collapsed" BorderBrush="{DynamicResource AccentBrush}"
+                                        <Border x:Name="RestartBadge" Visibility="Collapsed" BorderBrush="{DynamicResource AccentTextBrush}"
                                                 BorderThickness="1" CornerRadius="8" Padding="7,0,7,1" VerticalAlignment="Center"
                                                 ToolTip="Takes effect after Explorer restarts. A Restart Explorer button appears at the bottom when needed.">
-                                            <TextBlock Text="Explorer restart" FontSize="11" Foreground="{DynamicResource AccentBrush}" TextWrapping="NoWrap"/>
+                                            <TextBlock Text="Explorer restart" FontSize="11" Foreground="{DynamicResource AccentTextBrush}" TextWrapping="NoWrap"/>
                                         </Border>
                                     </WrapPanel>
                                     <TextBlock Text="{TemplateBinding Description}" Visibility="{TemplateBinding DescriptionVisibility}"
@@ -135,7 +137,7 @@
 
         <!-- Small "Reset page" button in page headers -->
         <Style x:Key="LinkButton" TargetType="Button">
-            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Padding" Value="8,4"/>
             <Setter Property="Template">
@@ -143,7 +145,7 @@
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="Bd" Background="Transparent" CornerRadius="4" Padding="{TemplateBinding Padding}"
                                 BorderBrush="Transparent" BorderThickness="1">
-                            <ContentPresenter TextElement.Foreground="{DynamicResource AccentBrush}"/>
+                            <ContentPresenter TextElement.Foreground="{DynamicResource AccentTextBrush}"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverBrush}"/></Trigger>
@@ -462,21 +464,21 @@
                         <UniformGrid Columns="3">
                             <Button Style="{StaticResource CardButton}" Tag="win7" Click="Preset_Click" AutomationProperties.Name="Windows 7 style preset">
                                 <StackPanel>
-                                    <TextBlock Text="&#xE7C4;" FontFamily="{DynamicResource IconFont}" FontSize="28" Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,8"/>
+                                    <TextBlock Text="&#xE7C4;" FontFamily="{DynamicResource IconFont}" FontSize="28" Foreground="{DynamicResource AccentTextBrush}" Margin="0,0,0,8"/>
                                     <TextBlock Text="Windows 7 style" FontSize="16" FontWeight="SemiBold"/>
                                     <TextBlock Text="Classic Start menu, left-aligned taskbar, never combine buttons, no extras, classic context menus." Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,6,0,0"/>
                                 </StackPanel>
                             </Button>
                             <Button Style="{StaticResource CardButton}" Tag="win10" Click="Preset_Click" AutomationProperties.Name="Windows 10 style preset">
                                 <StackPanel>
-                                    <TextBlock Text="&#xE80F;" FontFamily="{DynamicResource IconFont}" FontSize="28" Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,8"/>
+                                    <TextBlock Text="&#xE80F;" FontFamily="{DynamicResource IconFont}" FontSize="28" Foreground="{DynamicResource AccentTextBrush}" Margin="0,0,0,8"/>
                                     <TextBlock Text="Windows 10 style" FontSize="16" FontWeight="SemiBold"/>
                                     <TextBlock Text="Classic Start menu, left-aligned taskbar with a search icon, combine buttons when full." Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,6,0,0"/>
                                 </StackPanel>
                             </Button>
                             <Button Style="{StaticResource CardButton}" Tag="win11" Click="Preset_Click" Margin="0" AutomationProperties.Name="Proper Windows 11 preset">
                                 <StackPanel>
-                                    <TextBlock Text="&#xE713;" FontFamily="{DynamicResource IconFont}" FontSize="28" Foreground="{DynamicResource AccentBrush}" Margin="0,0,0,8"/>
+                                    <TextBlock Text="&#xE713;" FontFamily="{DynamicResource IconFont}" FontSize="28" Foreground="{DynamicResource AccentTextBrush}" Margin="0,0,0,8"/>
                                     <TextBlock Text="Proper Windows 11" FontSize="16" FontWeight="SemiBold"/>
                                     <TextBlock Text="Turns the Start menu replacement off and returns the taskbar and Explorer to Windows defaults." Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,6,0,0"/>
                                 </StackPanel>
@@ -809,6 +811,9 @@
                         </local:SettingRow>
                         <local:SettingRow Title="Manage Windows tweaks" Description="Master switch for the Taskbar, Explorer and Windows extras pages. Off = EzShell only runs the Start menu and leaves Windows settings alone.">
                             <CheckBox IsChecked="{Binding General.ManageTweaks}"/>
+                        </local:SettingRow>
+                        <local:SettingRow Title="Respond to automated input" Description="Let remote-control, accessibility and test tools open the classic Start menu and use taskbar volume gestures. Off: only your own keyboard and mouse do.">
+                            <CheckBox IsChecked="{Binding General.AcceptAutomatedInput}"/>
                         </local:SettingRow>
                         <TextBlock Text="Performance" Style="{StaticResource SectionHeader}"/>
                         <local:SettingRow Title="Trim memory when idle" Description="Give memory back to Windows while the Start menu is closed. The menu may open a little slower the first time afterwards.">

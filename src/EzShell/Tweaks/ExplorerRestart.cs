@@ -40,7 +40,13 @@ public static class ExplorerRestart
             while (DateTime.UtcNow < deadline)
             {
                 Thread.Sleep(200);
-                if (HasNewExplorer(session, old)) { Log.Info("Explorer restarted by Windows"); return; }
+                if (HasNewExplorer(session, old))
+                {
+                    Log.Info(old.Count > 0
+                        ? $"Explorer restarted: EzShell stopped {old.Count} explorer.exe process(es) and Windows started the shell again"
+                        : "Explorer restart: no explorer.exe was running; Windows started the shell");
+                    return;
+                }
             }
 
             // Don't start a second shell: the old one may have survived (elevated, access denied) or
@@ -55,7 +61,9 @@ public static class ExplorerRestart
 
             var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
-            Log.Info("Explorer started manually");
+            Log.Info(old.Count > 0
+                ? $"Explorer restarted: EzShell stopped {old.Count} explorer.exe process(es) and started the shell itself (Windows didn't)"
+                : "Explorer restart: no explorer.exe was running; EzShell started the shell");
         }
         catch (Exception ex)
         {
