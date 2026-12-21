@@ -161,10 +161,10 @@ public static class Updater
     // ---------- install ----------
 
     /// <summary>
-    /// Downloads <paramref name="info"/>, checks its SHA-256 and starts the installer silently. The installer
-    /// closes this process. Returns false (with Status Failed and a Message) if anything went wrong.
+    /// Downloads the update, checks its SHA-256 and runs the installer silently. The installer closes this process,
+    /// so this normally never returns; it returns false (with Status Failed and a Message) if anything went wrong.
     /// </summary>
-    public static async Task<bool> DownloadAndInstallAsync(UpdateInfo info)
+    public static async Task<bool> DownloadAndInstallAsync(UpdateInfo info, UpdateChannel channel)
     {
         if (!IsInstalled)
         {
@@ -175,37 +175,48 @@ public static class Updater
         try
         {
             Set(UpdateStatus.Downloading, $"Downloading EzShell {info.Version}…");
+            // Look the release up again: every push to main replaces the "latest" one, so the addresses found by
+            // the last check (up to a day ago) may no longer exist.
+            info = await FindNewerAsync(channel).ConfigureAwait(false)
+                ?? throw new InvalidDataException("that version is no longer available. Check for updates again.");
+            Available = info;
+            Set(UpdateStatus.Downloading, $"Downloading EzShell {info.Version}…");
             Directory.CreateDirectory(UpdatesDir);
             foreach (var old in Directory.EnumerateFiles(UpdatesDir))
                 try { File.Delete(old); } catch { }
 
-            string sums = Encoding.UTF8.GetString(await GetBytesAsync(info.SumsUrl).ConfigureAwait(false));
+            string sums = Encoding.UTF8.GetString(await GetAssetAsync(info.SumsUrl).ConfigureAwait(false));
             string? expected = ExpectedHash(sums, info.SetupName)
                 ?? throw new InvalidDataException($"SHA256SUMS.txt has no line for {info.SetupName}.");
 
             string path = Path.Combine(UpdatesDir, info.SetupName);
             long written = await DownloadToFileAsync(info.SetupUrl, path).ConfigureAwait(false);
             if (info.SetupSize > 0 && written != info.SetupSize)
-                throw new InvalidDataException("The download is incomplete.");
+                throw new InvalidDataException("the download is incomplete.");
             string actual;
             await using (var fs = File.OpenRead(path))
                 actual = Convert.ToHexString(await SHA256.HashDataAsync(fs).ConfigureAwait(false));
             if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
             {
                 try { File.Delete(path); } catch { }
-                throw new InvalidDataException("The download doesn't match its published checksum.");
+                throw new InvalidDataException("the download doesn't match its published checksum.");
             }
 
             Set(UpdateStatus.Installing, $"Installing EzShell {info.Version}. EzShell will restart…");
             Log.Info($"Installing update {info.Version} from {path}");
             // /VERYSILENT: no wizard. The installer runs "EzShell.exe --exit" to close this copy and, because it
             // is silent, starts the new one when it's done (see installer\EzShell.iss).
-            Process.Start(new ProcessStartInfo(path, "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-")
+            // /DIR: update this copy where it is, also when it was installed in another folder than the default.
+            string dir = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+            using var setup = Process.Start(new ProcessStartInfo(path, $"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR=\"{dir}\"")
             {
                 UseShellExecute = false,
                 WorkingDirectory = UpdatesDir,
-            });
-            return true;
+            }) ?? throw new InvalidOperationException("The installer didn't start.");
+            // A successful installer ends this process long before it finishes itself.
+            await setup.WaitForExitAsync().ConfigureAwait(false);
+            Log.Warn($"The installer ended with code {setup.ExitCode} while EzShell was still running");
+            throw new InvalidDataException("the installer stopped before it was done. You can also install it from the releases page.");
         }
         catch (Exception ex)
         {
@@ -274,11 +285,11 @@ public static class Updater
         return await JsonDocument.ParseAsync(s).ConfigureAwait(false);
     }
 
-    private static async Task<byte[]> GetBytesAsync(string assetApiUrl)
+    private static async Task<byte[]> GetAssetAsync(string assetApiUrl)
     {
         using var req = Request(assetApiUrl, "application/octet-stream");
         using var res = await Http.SendAsync(req).ConfigureAwait(false);
-        await EnsureOk(res).ConfigureAwait(false);
+        EnsureAssetOk(res);
         return await res.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
     }
 
@@ -286,17 +297,48 @@ public static class Updater
     {
         using var req = Request(assetApiUrl, "application/octet-stream");
         using var res = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
-        await EnsureOk(res).ConfigureAwait(false);
+        EnsureAssetOk(res);
         await using var src = await res.Content.ReadAsStreamAsync().ConfigureAwait(false);
         await using var dst = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
-        await src.CopyToAsync(dst).ConfigureAwait(false);
+        await CopyAsync(src, dst, IdleTimeout).ConfigureAwait(false);
         return dst.Length;
+    }
+
+    /// <summary>HttpClient.Timeout ends with the response headers, so a stalled download needs its own limit.</summary>
+    private static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>Copies until the end; throws TimeoutException when no data arrives for <paramref name="idle"/>.</summary>
+    internal static async Task CopyAsync(Stream src, Stream dst, TimeSpan idle)
+    {
+        var buffer = new byte[81920];
+        using var cts = new CancellationTokenSource();
+        while (true)
+        {
+            cts.CancelAfter(idle);
+            int n;
+            try { n = await src.ReadAsync(buffer, cts.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested)
+            {
+                throw new TimeoutException($"No data for {idle.TotalSeconds:0} seconds");
+            }
+            if (n == 0) return;
+            cts.CancelAfter(Timeout.InfiniteTimeSpan); // a slow disk isn't a stalled connection
+            await dst.WriteAsync(buffer.AsMemory(0, n)).ConfigureAwait(false);
+        }
     }
 
     private static Task EnsureOk(HttpResponseMessage res)
     {
         if (res.IsSuccessStatusCode) return Task.CompletedTask;
         throw new UpdateHttpException((int)res.StatusCode);
+    }
+
+    /// <summary>The release was found a moment ago, so a missing file means it was just replaced, not a missing token.</summary>
+    private static void EnsureAssetOk(HttpResponseMessage res)
+    {
+        if (res.StatusCode == System.Net.HttpStatusCode.NotFound)
+            throw new InvalidDataException("a newer build has just replaced this one. Check for updates again in a few minutes.");
+        if (!res.IsSuccessStatusCode) throw new UpdateHttpException((int)res.StatusCode);
     }
 
     private sealed class UpdateHttpException(int status) : Exception($"GitHub answered HTTP {status}")
@@ -310,6 +352,7 @@ public static class Updater
             $"{what}: the releases can't be reached. While the repository is private, add a GitHub token under About → Updates in EzShell's settings.",
         UpdateHttpException { Status: 401 or 404 } => $"{what}: GitHub didn't accept the token. Check it hasn't expired.",
         UpdateHttpException { Status: 403 or 429 } => $"{what}: GitHub is limiting requests. Try again in an hour.",
+        TimeoutException => $"{what}: the download stopped. Check your internet connection and try again.",
         HttpRequestException or TaskCanceledException => $"{what}: no connection to GitHub.",
         InvalidDataException => $"{what}: {ex.Message}",
         _ => $"{what}. Details are in the log.",
