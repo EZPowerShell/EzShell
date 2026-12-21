@@ -58,6 +58,7 @@ internal sealed class MenuFactory
         res["SR.MenuFg"] = _theme.Foreground;
         res["SR.MenuBorder"] = _theme.MenuBorder;
         res["SR.MenuHover"] = _theme.Hover;
+        res["SR.MenuHoverFg"] = _theme.HoverForeground ?? _theme.Foreground;
         res["SR.ScrollThumb"] = _theme.ScrollThumb;
     }
 
@@ -115,13 +116,40 @@ internal sealed class MenuFactory
         return mi;
     }
 
-    /// <summary>Fills <paramref name="parent"/> with "Open" plus the folder's subfolders and files.</summary>
+    /// <summary>How long opening a folder menu may wait for its contents before it shows "Loading..." instead.</summary>
+    private const int QuickListMs = 120;
+
+    /// <summary>
+    /// Fills <paramref name="parent"/> with "Open" plus the folder's subfolders and files. The folder is read in the
+    /// background: a disconnected network drive can take half a minute to answer. Normal folders are ready at once.
+    /// </summary>
     public void FillFolder(ItemsControl parent, string dir)
     {
         parent.Items.Clear();
         parent.Items.Add(Item("Open", () => _openPath(dir), bold: true));
         parent.Items.Add(new Separator());
 
+        var reading = Task.Run(() => ReadFolder(dir));
+        if (reading.Wait(QuickListMs))
+        {
+            AddFolderContents(parent, dir, reading.Result);
+            return;
+        }
+        var loading = Item("Loading...", null, enabled: false);
+        parent.Items.Add(loading);
+        reading.ContinueWith(t => parent.Dispatcher.BeginInvoke(() =>
+        {
+            if (!parent.Items.Contains(loading)) return; // filled again meanwhile
+            parent.Items.Remove(loading);
+            AddFolderContents(parent, dir, t.Result);
+        }), TaskScheduler.Default);
+    }
+
+    private sealed record FolderContents(List<string> Folders, List<string> Files, string? Problem);
+
+    /// <summary>Background thread. Never throws.</summary>
+    private static FolderContents ReadFolder(string dir)
+    {
         var dirs = new List<string>();
         var files = new List<string>();
         // Attributes come with the directory listing itself: the old per-entry File.GetAttributes call
@@ -140,16 +168,25 @@ internal sealed class MenuFactory
             foreach (var f in info.EnumerateFiles("*", options))
                 if (!string.Equals(f.Name, "desktop.ini", StringComparison.OrdinalIgnoreCase)) files.Add(f.FullName);
         }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException)
+        catch (Exception ex)
         {
-            parent.Items.Add(Item(ex is UnauthorizedAccessException or System.Security.SecurityException
-                ? "(Access denied)" : "(Not available)", null, enabled: false));
-            return;
+            return new FolderContents(dirs, files, ex is UnauthorizedAccessException or System.Security.SecurityException
+                ? "(Access denied)" : "(Not available)");
         }
 
         dirs.Sort(StringComparer.CurrentCultureIgnoreCase);
         files.Sort(StringComparer.CurrentCultureIgnoreCase);
+        return new FolderContents(dirs, files, null);
+    }
 
+    private void AddFolderContents(ItemsControl parent, string dir, FolderContents contents)
+    {
+        if (contents.Problem != null)
+        {
+            parent.Items.Add(Item(contents.Problem, null, enabled: false));
+            return;
+        }
+        var (dirs, files, _) = contents;
         int count = 0;
         foreach (var d in dirs)
         {

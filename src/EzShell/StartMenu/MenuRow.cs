@@ -1,4 +1,7 @@
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -111,7 +114,7 @@ internal sealed class MenuRow : Border
         {
             Content = content,
             Background = theme.MenuBackground,
-            Foreground = theme.Foreground,
+            Foreground = theme.TooltipForeground,
             BorderBrush = theme.MenuBorder,
             BorderThickness = new Thickness(1),
             Padding = new Thickness(8, 4, 8, 5),
@@ -240,13 +243,45 @@ internal sealed class MenuRow : Border
         if (_chevron != null) _chevron.Text = glyph;
     }
 
+    /// <summary>Runs when the arrow itself is clicked; the rest of the row keeps its own action (null = one target).</summary>
+    public Action? ChevronInvoked { get; set; }
+    /// <summary>Width at the end of the row that counts as the arrow: more than the glyph, so it is easy to hit.</summary>
+    private const double ChevronHitWidth = 30;
+
+    /// <summary>Shows or hides an arrow that only some rows of a kind have.</summary>
+    public bool ChevronVisible
+    {
+        set { if (_chevron != null) _chevron.Visibility = value ? Visibility.Visible : Visibility.Collapsed; }
+    }
+
+    /// <summary>The user started dragging this row (the click is then dropped).</summary>
+    public Action? DragStarted { get; set; }
+
+    private bool _isNew;
+    /// <summary>Marks a newly installed program, or a folder that holds one.</summary>
+    public bool IsNew
+    {
+        get => _isNew;
+        set
+        {
+            _isNew = value;
+            if (value && _theme.NewBackground == null) Label.FontWeight = FontWeights.SemiBold;
+            if (!_selected) Background = RestingBackground;
+        }
+    }
+
+    private Brush RestingBackground => _isNew && _theme.NewBackground is { } b ? b : Brushes.Transparent;
+
     public bool IsSelected
     {
         get => _selected;
         set
         {
             _selected = value;
-            Background = value ? _theme.Hover : Brushes.Transparent;
+            Background = value ? _theme.Hover : RestingBackground;
+            if (_theme.HoverForeground is not { } on || IsUnavailable) return;
+            Label.Foreground = value ? on : _theme.Foreground;
+            if (_chevron != null) _chevron.Foreground = value ? on : _theme.SecondaryForeground;
         }
     }
 
@@ -271,7 +306,21 @@ internal sealed class MenuRow : Border
     {
         base.OnMouseLeftButtonDown(e);
         _pressed = true;
+        _pressedAt = e.GetPosition(this);
         e.Handled = true;
+    }
+
+    private Point _pressedAt;
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (!_pressed || DragStarted == null || e.LeftButton != MouseButtonState.Pressed) return;
+        var moved = e.GetPosition(this) - _pressedAt;
+        if (Math.Abs(moved.X) < SystemParameters.MinimumHorizontalDragDistance
+            && Math.Abs(moved.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+        _pressed = false;
+        DragStarted();
     }
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
@@ -280,7 +329,8 @@ internal sealed class MenuRow : Border
         if (!_pressed) return;
         _pressed = false;
         e.Handled = true;
-        Invoked?.Invoke();
+        if (ChevronInvoked != null && e.GetPosition(this).X >= ActualWidth - ChevronHitWidth) ChevronInvoked();
+        else Invoked?.Invoke();
     }
 
     protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
@@ -326,5 +376,38 @@ internal sealed class MenuRow : Border
             menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
         }
         menu.IsOpen = true;
+    }
+
+    // ---- Screen readers ----
+
+    protected override AutomationPeer OnCreateAutomationPeer() => new RowPeer(this);
+
+    /// <summary>What a screen reader says for this row.</summary>
+    public string SpokenName
+    {
+        get
+        {
+            string name = AutomationProperties.GetName(this) is { Length: > 0 } given ? given : Label.Text;
+            if (IsUnavailable) name += ", not available";
+            else if (_isNew) name += ", new";
+            return name;
+        }
+    }
+
+    /// <summary>A Border has no role of its own: this makes each row a list item that can be activated.</summary>
+    private sealed class RowPeer(MenuRow row) : FrameworkElementAutomationPeer(row), IInvokeProvider
+    {
+        protected override string GetClassNameCore() => nameof(MenuRow);
+        protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.ListItem;
+        protected override string GetNameCore() => row.SpokenName;
+        protected override bool IsControlElementCore() => true;
+        protected override bool IsContentElementCore() => true;
+        // The name already holds the text: the icon, label and arrow inside would only be read again.
+        protected override List<AutomationPeer> GetChildrenCore() => new();
+
+        public override object GetPattern(PatternInterface pattern) =>
+            pattern == PatternInterface.Invoke ? this : base.GetPattern(pattern);
+
+        public void Invoke() => row.Dispatcher.BeginInvoke(new Action(() => row.Invoked?.Invoke()));
     }
 }

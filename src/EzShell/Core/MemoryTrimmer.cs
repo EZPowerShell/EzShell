@@ -73,7 +73,7 @@ public sealed class MemoryTrimmer : IDisposable
     /// 2. An aggressive, blocking, compacting full collection: collects what the finalizers released and makes
     ///    the GC decommit its free regions and shrink gen0 back to its minimum, instead of keeping them for
     ///    reuse. (The old Optimized + non-blocking call was allowed to skip the collection entirely.)
-    /// 3. Compact the native heaps so large free blocks are decommitted.
+    /// 3. Compact the process heap so large free blocks are decommitted.
     /// 4. Empty the working set (the cheap part; pages come back on demand).
     /// Runs on a thread-pool thread while nothing is open, so the pause (tens of ms) is not noticed.
     /// </summary>
@@ -83,7 +83,7 @@ public sealed class MemoryTrimmer : IDisposable
         GC.WaitForPendingFinalizers();
         GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
         GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-        CompactNativeHeaps();
+        CompactProcessHeap();
         SetProcessWorkingSetSize(GetCurrentProcess(), (IntPtr)(-1), (IntPtr)(-1));
     }
 
@@ -97,13 +97,13 @@ public sealed class MemoryTrimmer : IDisposable
         catch { return 0; }
     }
 
-    private static void CompactNativeHeaps()
+    private static void CompactProcessHeap()
     {
         try
         {
-            var heaps = new IntPtr[64];
-            int n = GetProcessHeaps(heaps.Length, heaps);
-            for (int i = 0; i < Math.Min(n, heaps.Length); i++) HeapCompact(heaps[i], 0);
+            // Only the default heap. Others belong to whoever created them: they may be destroyed at any moment,
+            // or be unsynchronized, and touching one then corrupts it.
+            HeapCompact(GetProcessHeap(), 0);
         }
         catch (Exception ex) { Log.Debug("HeapCompact failed: " + ex.Message); }
     }
@@ -126,7 +126,7 @@ public sealed class MemoryTrimmer : IDisposable
     private static extern bool SetProcessWorkingSetSize(IntPtr process, IntPtr min, IntPtr max);
 
     [DllImport("kernel32.dll")]
-    private static extern int GetProcessHeaps(int numberOfHeaps, [Out] IntPtr[] processHeaps);
+    private static extern IntPtr GetProcessHeap();
 
     [DllImport("kernel32.dll")]
     private static extern UIntPtr HeapCompact(IntPtr heap, uint flags);

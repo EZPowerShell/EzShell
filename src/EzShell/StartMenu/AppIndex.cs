@@ -5,7 +5,8 @@ using EzShell.Core;
 
 namespace EzShell.StartMenu;
 
-internal enum AppKind { Shortcut, StoreApp, Program, Setting }
+/// <summary>File = a search result from the Windows index; Command = something typed that can be run.</summary>
+internal enum AppKind { Shortcut, StoreApp, Program, Setting, File, Command }
 
 /// <summary>Something the menu can launch.</summary>
 internal sealed class AppEntry
@@ -49,16 +50,20 @@ internal sealed class AppEntry
     public string? Arguments { get; }
     /// <summary>Path used to load the icon when <see cref="Path"/> is not parseable by the shell.</summary>
     public string? IconPath { get; init; }
-    /// <summary>Extra lowercase keywords matched by search (settings only).</summary>
+    /// <summary>Extra lowercase keywords matched by search: topics of a settings page, the exe name of a program.</summary>
     public string[] Keywords { get; init; } = Array.Empty<string>();
+    /// <summary>The program a shortcut starts (null when unknown).</summary>
+    public string? TargetExe { get; init; }
+    /// <summary>Id under which Windows keeps this program's recent files (null when unknown).</summary>
+    public string? AppId { get; set; }
     public string SearchName { get; }
     public string[] Words { get; }
     public string Initials { get; }
 
     public string IconSource => IconPath ?? Path;
-    public bool CanPin => Kind != AppKind.Setting;
-    public bool CanRunAsAdmin => Kind is AppKind.Shortcut or AppKind.Program;
-    public bool HasFileLocation => Kind is AppKind.Shortcut or AppKind.Program;
+    public bool CanPin => Kind is not (AppKind.Setting or AppKind.File or AppKind.Command);
+    public bool CanRunAsAdmin => Kind is AppKind.Shortcut or AppKind.Program || (Kind == AppKind.Command && IconPath != null);
+    public bool HasFileLocation => Kind is AppKind.Shortcut or AppKind.Program or AppKind.File;
 }
 
 /// <summary>A merged Start Menu folder (common + per-user).</summary>
@@ -261,31 +266,44 @@ internal sealed class AppIndex : IDisposable
     private static IndexSnapshot Build()
     {
         var root = new FolderNode("Programs");
-        foreach (var dir in new[] { CommonPrograms, UserPrograms })
+        using (var links = new ShortcutReader())
         {
-            if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
-                ScanInto(root, dir, 0);
+            foreach (var dir in new[] { CommonPrograms, UserPrograms })
+            {
+                if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                    ScanInto(root, dir, 0, links);
+            }
         }
         SortTree(root);
 
         var apps = new List<AppEntry>();
         CollectApps(root, apps);
-        var names = new HashSet<string>(apps.Select(a => a.Name), StringComparer.OrdinalIgnoreCase);
+        var byName = new Dictionary<string, AppEntry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var a in apps) byName.TryAdd(a.Name, a);
 
         var appsFolder = EnumerateAppsFolder();
         foreach (var app in appsFolder)
         {
-            if (names.Add(app.Name))
+            bool listed = byName.TryGetValue(app.Name, out var shortcut);
+            // Desktop programs appear here too, under their shortcut's name and with the id Windows files their
+            // recent documents under. A Store app that shares its name with a desktop program is a different one.
+            if (listed && !(IsPackaged(app.AppId!) && shortcut!.TargetExe != null))
             {
-                apps.Add(app);
-                root.Items.Add(app);
+                shortcut!.AppId ??= app.AppId;
+                continue;
             }
+            if (!listed) byName[app.Name] = app;
+            apps.Add(app);
+            root.Items.Add(app);
         }
         root.Items.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase));
         return new IndexSnapshot(apps, root, appsFolder.Select(a => a.Path));
     }
 
-    private static void ScanInto(FolderNode node, string dir, int depth)
+    /// <summary>Ids of Store (packaged) apps look like "Family_hash!App".</summary>
+    private static bool IsPackaged(string appId) => appId.Contains('!');
+
+    private static void ScanInto(FolderNode node, string dir, int depth, ShortcutReader links)
     {
         if (depth > 8) return;
         node.Directories.Add(dir);
@@ -297,7 +315,8 @@ internal sealed class AppIndex : IDisposable
                 if (!ShortcutExtensions.Contains(ext, StringComparer.OrdinalIgnoreCase)) continue;
                 string name = DisplayName(file, stripExtension: true);
                 if (node.Items.Any(i => string.Equals(i.Name, name, StringComparison.OrdinalIgnoreCase))) continue;
-                node.Items.Add(new AppEntry(name, file, AppKind.Shortcut));
+                string? target = links.Target(file);
+                node.Items.Add(new AppEntry(name, file, AppKind.Shortcut) { TargetExe = target, Keywords = ExeKeywords(target) });
             }
             foreach (var sub in Directory.EnumerateDirectories(dir))
             {
@@ -319,7 +338,7 @@ internal sealed class AppIndex : IDisposable
                     child = new FolderNode(name);
                     node.Folders.Add(child);
                 }
-                ScanInto(child, sub, depth + 1);
+                ScanInto(child, sub, depth + 1, links);
             }
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
@@ -327,6 +346,9 @@ internal sealed class AppIndex : IDisposable
             // Skip unreadable folders.
         }
     }
+
+    private static string[] ExeKeywords(string? target) =>
+        ShortcutReader.ExeKeyword(target) is { } k ? new[] { k } : Array.Empty<string>();
 
     /// <summary>
     /// Localized shell display name of a Start Menu file or folder (desktop.ini LocalizedResourceName /
@@ -398,7 +420,7 @@ internal sealed class AppIndex : IDisposable
                     string? path = ComGet(item, "Path") as string;
                     if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(path)) continue;
                     if (path.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
-                    result.Add(new AppEntry(name, AppsFolderPrefix + path, AppKind.StoreApp));
+                    result.Add(new AppEntry(name, AppsFolderPrefix + path, AppKind.StoreApp) { AppId = path, Keywords = ExeKeywords(path) });
                 }
                 catch
                 {
@@ -467,7 +489,8 @@ internal sealed class AppIndex : IDisposable
             .ThenBy(x => x.e.Name.Length)
             .ThenBy(x => x.e.Name, StringComparer.CurrentCultureIgnoreCase)
             .Select(x => x.e)
-            .DistinctBy(e => e.Name.ToLowerInvariant())
+            // The same program can have several shortcuts; different programs can share a name.
+            .DistinctBy(e => (e.Name.ToLowerInvariant(), (e.TargetExe ?? (e.Kind == AppKind.StoreApp ? e.Path : "")).ToLowerInvariant()))
             .Take(max)
             .ToList();
     }
@@ -477,6 +500,7 @@ internal sealed class AppIndex : IDisposable
         string n = e.SearchName;
         if (n == q) return 1000;
         if (n.StartsWith(q, StringComparison.Ordinal)) return 900;
+        if (e.Keywords.Contains(q)) return 850;
         if (e.Words.Any(w => w.StartsWith(q, StringComparison.Ordinal))) return 700;
         if (tokens.Length > 1 && tokens.All(t => e.Words.Any(w => w.StartsWith(t, StringComparison.Ordinal)))) return 650;
         if (q.Length >= 2 && !q.Contains(' ') && e.Initials.StartsWith(q, StringComparison.Ordinal)) return 600;

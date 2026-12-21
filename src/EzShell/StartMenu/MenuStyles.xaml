@@ -79,6 +79,7 @@
                         </Trigger>
                         <Trigger Property="IsHighlighted" Value="True">
                             <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SR.MenuHover}" />
+                            <Setter Property="Foreground" Value="{DynamicResource SR.MenuHoverFg}" />
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter Property="Opacity" Value="0.45" />
