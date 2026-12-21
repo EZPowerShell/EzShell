@@ -31,7 +31,7 @@ internal sealed class InputHooks : IDisposable
     private const long BarCacheMs = 2000;     // how long the cached taskbar window handles are trusted
     private const long WheelResetMs = 600;    // a partial wheel delta older than this is forgotten
     private const int MaxVolumeSteps = 25;    // per posted request (a flung free-spinning wheel)
-    private const uint VerifyTimeoutMs = 600; // a held click near Start goes back to Windows if UIA takes longer
+    private const uint VerifyTimeoutMs = 600; // UIA takes longer than this: decide a held click by the last known place
     private const uint SlowHookMs = 200;      // a Win key handled later than this may also have reached Windows
 
     // Private thread messages for the hook thread's own loop (posted by the hooks, handled outside them).
@@ -255,8 +255,11 @@ internal sealed class InputHooks : IDisposable
                 {
                     if (_heldTimer != UIntPtr.Zero && (UIntPtr)(ulong)(long)msg.wParam == _heldTimer)
                     {
-                        if (_held) Log.Warn("Checking a click next to the Start button took too long; passing it to Windows");
-                        ResolveHeldClick(start: false);
+                        bool start = _held && _locator.IsInLastKnownStart(_heldPt);
+                        if (_held)
+                            Log.Warn("Checking a click next to the Start button took too long; "
+                                     + (start ? "it is where the Start button was last seen, so opening the menu" : "passing it to Windows"));
+                        ResolveHeldClick(start);
                         continue;
                     }
                     CheckHooksAlive();
@@ -737,6 +740,8 @@ internal sealed class InputHooks : IDisposable
 
         if (msg == WM_LBUTTONDOWN)
         {
+            // Same as the middle button above: an earlier swallowed press whose up never came must not eat this one's.
+            _swallowLUp = false;
             // A second press while one is held (a quick double click): the first one is dropped (its down and
             // up never reached anything), this one is judged on its own.
             if (_held) DropHeldClick();
@@ -812,14 +817,7 @@ internal sealed class InputHooks : IDisposable
             return;
         }
         // Replay it (marked, so this hook lets it through). The button-up, if it has not come yet, passes normally.
-        try
-        {
-            var inputs = new List<INPUT>(2) { MakeMouse(MOUSEEVENTF_LEFTDOWN) };
-            if (_heldUp) inputs.Add(MakeMouse(MOUSEEVENTF_LEFTUP));
-            uint sent = SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<INPUT>());
-            if (sent != inputs.Count && _injectErrors++ < 10)
-                Log.Warn($"SendInput(click) sent {sent} of {inputs.Count} events: {Marshal.GetLastWin32Error()}");
-        }
+        try { ReplayClick(_heldPt, _heldUp); }
         catch (Exception ex) { if (_injectErrors++ < 10) Log.Error("Replaying a click failed", ex); }
         if (MenuVisible) Post(HookRequest.OutsideClick, _heldPt, track: false);
     }
@@ -832,11 +830,45 @@ internal sealed class InputHooks : IDisposable
         _heldUp = false;
     }
 
-    private static INPUT MakeMouse(uint flags) => new()
+    /// <summary>
+    /// Presses (and releases) the primary button where the user pressed it, then puts the pointer back where it has
+    /// moved to since. All in one SendInput, so no real mouse input gets in between; with the button still held, the
+    /// move back simply continues the drag the user started.
+    /// </summary>
+    private void ReplayClick(POINT at, bool release)
+    {
+        if (!GetCursorPos(out var now)) return; // secure desktop: the click has no place to go any more
+        bool moved = now.X != at.X || now.Y != at.Y;
+        // Injected buttons are physical ones: with swapped buttons the primary click is the right button.
+        bool swapped = GetSystemMetrics(SM_SWAPBUTTON) != 0;
+        var inputs = new List<INPUT>(4);
+        if (moved) inputs.Add(MakeMouseMove(at));
+        inputs.Add(MakeMouse(swapped ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_LEFTDOWN));
+        if (release) inputs.Add(MakeMouse(swapped ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_LEFTUP));
+        if (moved) inputs.Add(MakeMouseMove(now));
+        uint sent = SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<INPUT>());
+        if (sent != inputs.Count && _injectErrors++ < 10)
+            Log.Warn($"SendInput(click) sent {sent} of {inputs.Count} events: {Marshal.GetLastWin32Error()}");
+    }
+
+    private static INPUT MakeMouse(uint flags, int dx = 0, int dy = 0) => new()
     {
         type = INPUT_MOUSE,
-        U = new InputUnion { mi = new MOUSEINPUT { dwFlags = flags, dwExtraInfo = Marker } },
+        U = new InputUnion { mi = new MOUSEINPUT { dx = dx, dy = dy, dwFlags = flags, dwExtraInfo = Marker } },
     };
+
+    /// <summary>
+    /// Absolute move: 0..65535 spans the whole virtual desktop, whose origin is negative when a monitor sits left of
+    /// or above the primary one. Aims at the middle of the pixel so rounding can't end up on its neighbour.
+    /// </summary>
+    private static INPUT MakeMouseMove(POINT p)
+    {
+        static int Normalize(int v, int origin, int size) =>
+            (int)Math.Clamp((((long)v - origin) * 65536 + 32768) / Math.Max(size, 1), 0, 65535);
+        return MakeMouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+            Normalize(p.X, GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN)),
+            Normalize(p.Y, GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN)));
+    }
 
     /// <summary>
     /// Watchdog tick (every few seconds, hook thread): runs the hooks' decision code once with an input nobody
