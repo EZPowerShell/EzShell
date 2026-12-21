@@ -59,7 +59,7 @@ Testing on real PCs is the most useful help right now: work through [TESTING.md]
 
 ## Building
 
-GitHub Actions builds the installer on every push and pull request ([RELEASING.md](RELEASING.md) describes the release channels). To build locally on Windows (needs the .NET 8 SDK and Inno Setup 6):
+GitHub Actions builds the installer on every push and pull request ([RELEASING.md](RELEASING.md) describes the release channels). To build locally on Windows (needs the .NET 10 SDK and Inno Setup 6):
 
 ```powershell
 dotnet publish src/EzShell/EzShell.csproj -c Release -r win-x64 --self-contained -p:PublishReadyToRun=true -o out/publish

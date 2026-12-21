@@ -13,7 +13,7 @@ By taking part you agree to the [Code of Conduct](CODE_OF_CONDUCT.md). Contribut
 
 ## Building
 
-You need Windows 10 or 11, the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0), and [Inno Setup 6](https://jrsoftware.org/isinfo.php) if you want to build the installer.
+You need Windows 10 or 11, the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), and [Inno Setup 6](https://jrsoftware.org/isinfo.php) if you want to build the installer.
 
 ```powershell
 # Build and run

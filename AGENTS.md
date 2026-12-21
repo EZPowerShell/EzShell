@@ -1,10 +1,10 @@
 # Instructions for coding agents
 
-EzShell is a Windows 11 tray app (C#, .NET 8, WPF, plus WinForms for the tray icon). It adds a classic Start menu and a few extras without injecting into Explorer. One project: `src/EzShell`. Installer: `installer/EzShell.iss` (Inno Setup).
+EzShell is a Windows 11 tray app (C#, .NET 10, WPF, plus WinForms for the tray icon). It adds a classic Start menu and a few extras without injecting into Explorer. One project: `src/EzShell`. Installer: `installer/EzShell.iss` (Inno Setup).
 
 ## Build and check
 
-- Building and running need Windows and the .NET 8 SDK: `dotnet build src/EzShell` or `dotnet run --project src/EzShell`. Exit any installed copy first (tray icon → Exit EzShell); only one instance runs.
+- Building and running need Windows and the .NET 10 SDK: `dotnet build src/EzShell` or `dotnet run --project src/EzShell`. Exit any installed copy first (tray icon → Exit EzShell); only one instance runs.
 - If you aren't on Windows, you can't build or run it. Say so in the pull request; CI (`.github/workflows/build.yml`) builds every pull request.
 - There are no automated tests. Verification is manual, against [TESTING.md](TESTING.md). List the sections you checked, or say you couldn't run it.
 - Nullable is enabled. Fix warnings; don't suppress them.
