@@ -22,12 +22,17 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read # SignPath reads the uploaded artifact and this run's details
     outputs:
       version: ${{ steps.ver.outputs.version }}
       prerelease: ${{ steps.ver.outputs.prerelease }}
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: 1
       DOTNET_NOLOGO: 1
+      # Version tags are signed once SignPath is set up (RELEASING.md); until then the signing steps are skipped.
+      SIGN: ${{ github.event_name == 'push' && github.ref_type == 'tag' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,6 +69,9 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      - name: Test
+        run: dotnet test tests/EzShell.Tests/EzShell.Tests.csproj -c Release
+
       - name: Publish (self-contained folder, ReadyToRun)
         # Memory, not download size, decides the layout (the installer and the zip compress either way):
         # - Not single-file. Windows cannot LoadLibrary an assembly that lives inside the bundle, so the runtime
@@ -94,6 +102,44 @@ jobs:
           "-p:EzShellChannel=$env:CHANNEL"
           -o out/publish
 
+      # Signed before packing, so the installer and the zip both hold the signed files. Only our own files:
+      # the .NET ones already carry Microsoft's signature.
+      - name: Upload the program for signing
+        id: unsigned-app
+        if: env.SIGN == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-app
+          path: |
+            out/publish/EzShell.exe
+            out/publish/EzShell.dll
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Sign the program
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: EzShell
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: app
+          github-artifact-id: ${{ steps.unsigned-app.outputs.artifact-id }}
+          # Someone has to approve the request on signpath.org first.
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: out/signed-app
+
+      - name: Use the signed program
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          Copy-Item out/signed-app/* out/publish -Force
+          foreach ($f in 'EzShell.exe', 'EzShell.dll') {
+            $s = Get-AuthenticodeSignature "out/publish/$f"
+            if ($s.Status -ne 'Valid') { throw "$f is not signed: $($s.StatusMessage)" }
+          }
+
       - name: Install Inno Setup if missing
         shell: pwsh
         run: |
@@ -108,6 +154,40 @@ jobs:
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$env:VERSION" "/DPublishDir=..\out\publish" installer\EzShell.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path out/publish/* -DestinationPath "installer/Output/EzShell-portable-$env:VERSION.zip"
+
+      - name: Upload the installer for signing
+        id: unsigned-installer
+        if: env.SIGN == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-installer
+          path: installer/Output/EzShell-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Sign the installer
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: EzShell
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.unsigned-installer.outputs.artifact-id }}
+          # Someone has to approve the request on signpath.org first.
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: out/signed-installer
+
+      - name: Use the signed installer
+        if: env.SIGN == 'true'
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          Copy-Item out/signed-installer/* installer/Output -Force
+          $s = Get-AuthenticodeSignature "installer/Output/EzShell-Setup-$env:VERSION.exe"
+          if ($s.Status -ne 'Valid') { throw "The installer is not signed: $($s.StatusMessage)" }
 
       - name: Write SHA256SUMS.txt
         shell: pwsh

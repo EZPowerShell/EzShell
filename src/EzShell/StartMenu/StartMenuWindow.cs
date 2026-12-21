@@ -1415,6 +1415,8 @@ internal sealed class StartMenuWindow : Window
     private UIElement BuildPowerButton()
     {
         var item = PowerActions.From(_settings.StartMenu.PowerButtonAction);
+        // A button that can't do anything is worse than one that shuts down, which it says on it.
+        if (!PowerActions.IsAvailable(item)) item = PowerItem.ShutDown;
         var border = new Border
         {
             Background = _theme.Right.PowerBackground,
@@ -1458,6 +1460,7 @@ internal sealed class StartMenuWindow : Window
                 foreach (var p in PowerActions.MenuOrder)
                 {
                     var pi = p;
+                    if (!PowerActions.IsAvailable(pi)) continue; // this PC can't sleep or hibernate
                     m.Items.Add(_menus.Item(PowerActions.Label(pi), () => { HideMenu(); PowerActions.Run(pi); }, bold: pi == item));
                     if (pi == PowerItem.Lock) m.Items.Add(new Separator());
                 }

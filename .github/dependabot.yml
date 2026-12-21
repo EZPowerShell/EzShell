@@ -14,7 +14,7 @@ updates:
       prefix: ci
 
   - package-ecosystem: nuget
-    directory: /src/EzShell
+    directories: [/src/EzShell, /tests/EzShell.Tests]
     schedule:
       interval: weekly
     cooldown:
