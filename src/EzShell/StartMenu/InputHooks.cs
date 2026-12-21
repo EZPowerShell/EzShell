@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using EzShell.Core;
 using static EzShell.StartMenu.Native;
@@ -97,6 +98,9 @@ internal sealed class InputHooks : IDisposable
     private uint _elevatedPid;     // cache for ForegroundIsElevated
     private bool _elevatedResult;
     private long _elevatedTick;
+    private uint _guestPid;        // cache for ForegroundWantsWinKey
+    private bool _guestResult;
+    private long _guestTick;
     private long _lastWinEventTick;
     private bool _swallowEscUp;
     private long _escTick;
@@ -1071,13 +1075,24 @@ internal sealed class InputHooks : IDisposable
         catch (Exception ex) { if (_errorCount++ < 20) Log.Error("Posting hook request failed", ex); }
     }
 
-    /// <summary>Remote desktop / VM windows forward the Win key to the guest: leave it alone.</summary>
-    private static bool ForegroundWantsWinKey()
+    /// <summary>
+    /// Remote desktop / VM windows forward the Win key to the guest: leave it alone. By window class where that is
+    /// known, else by program: Hyper-V's Virtual Machine Connection, VirtualBox's VM window (not its manager),
+    /// Citrix Desktop Viewer (not single published apps, which use the local Win key) and Parsec.
+    /// </summary>
+    private bool ForegroundWantsWinKey()
     {
         IntPtr fg = GetForegroundWindow();
         if (fg == IntPtr.Zero) return false;
-        string cls = GetClassName(fg);
-        return cls == "TscShellContainerClass" || cls == "VMUIFrame" || cls == "VMwareUnityHostWndClass";
+        if (GetClassName(fg) is "TscShellContainerClass" or "VMUIFrame" or "VMwareUnityHostWndClass") return true;
+        GetWindowThreadProcessId(fg, out uint pid);
+        if (pid == 0 || pid == (uint)Environment.ProcessId) return false;
+        long now = Environment.TickCount64;
+        if (pid == _guestPid && now - _guestTick < 2000) return _guestResult;
+        bool guest = GetProcessPath(pid) is string path
+            && Path.GetFileName(path).ToLowerInvariant() is "vmconnect.exe" or "virtualboxvm.exe" or "cdviewer.exe" or "parsecd.exe";
+        _guestPid = pid; _guestTick = now; _guestResult = guest;
+        return guest;
     }
 
     /// <summary>
