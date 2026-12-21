@@ -560,6 +560,36 @@ internal static class Native
         [MarshalAs(UnmanagedType.U1)] bool bForce,
         [MarshalAs(UnmanagedType.U1)] bool bWakeupEventsDisabled);
 
+    /// <summary>
+    /// SYSTEM_POWER_CAPABILITIES (winnt.h, 76 bytes): 32 one-byte fields, then three BATTERY_REPORTING_SCALE
+    /// (two DWORDs each) and five SYSTEM_POWER_STATE enums. Only the fields used here; BOOLEANs as bytes.
+    /// </summary>
+    [StructLayout(LayoutKind.Explicit, Size = 76)]
+    public struct SYSTEM_POWER_CAPABILITIES
+    {
+        [FieldOffset(3)] public byte SystemS1;
+        [FieldOffset(4)] public byte SystemS2;
+        [FieldOffset(5)] public byte SystemS3;
+        [FieldOffset(6)] public byte SystemS4;
+        [FieldOffset(8)] public byte HiberFilePresent;
+        [FieldOffset(18)] public byte Hiberboot; // fast startup is possible right now
+        [FieldOffset(20)] public byte AoAc;      // Modern Standby (S0 low power idle)
+    }
+
+    [DllImport("powrprof.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    public static extern bool GetPwrCapabilities(out SYSTEM_POWER_CAPABILITIES lpspc);
+
+    public const uint WM_SYSCOMMAND = 0x0112;
+    public const int SC_MONITORPOWER = 0xF170;
+
+    public const uint MB_ICONWARNING = 0x00000030;
+    public const uint MB_SETFOREGROUND = 0x00010000;
+    public const uint MB_TOPMOST = 0x00040000;
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "MessageBoxW")]
+    public static extern int MessageBox(IntPtr hWnd, string text, string caption, uint type);
+
     [DllImport("wtsapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool WTSDisconnectSession(IntPtr hServer, int sessionId, [MarshalAs(UnmanagedType.Bool)] bool bWait);
