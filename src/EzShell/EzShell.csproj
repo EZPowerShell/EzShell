@@ -54,5 +54,7 @@
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\EzShell.ico" />
+    <!-- Part of EzShell.dll, not satellite assemblies: they are small, and one file per language is easy to add. -->
+    <EmbeddedResource Include="Languages\*.json" LogicalName="EzShell.Languages.%(Filename)%(Extension)" WithCulture="false" />
   </ItemGroup>
 </Project>

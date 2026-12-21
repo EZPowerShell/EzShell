@@ -32,13 +32,13 @@ internal static class PowerActions
 
     public static string Label(PowerItem item) => item switch
     {
-        PowerItem.SwitchUser => "Switch user",
-        PowerItem.SignOut => "Sign out",
-        PowerItem.Lock => "Lock",
-        PowerItem.Restart => "Restart",
-        PowerItem.Sleep => "Sleep",
-        PowerItem.Hibernate => "Hibernate",
-        _ => "Shut down",
+        PowerItem.SwitchUser => L.T("Switch user"),
+        PowerItem.SignOut => L.T("Sign out"),
+        PowerItem.Lock => L.T("Lock"),
+        PowerItem.Restart => L.T("Restart"),
+        PowerItem.Sleep => L.T("Sleep"),
+        PowerItem.Hibernate => L.T("Hibernate"),
+        _ => L.T("Shut down"),
     };
 
     private const int CapsMaxAgeMs = 30_000; // hibernation can be switched on or off while EzShell runs
@@ -101,13 +101,13 @@ internal static class PowerActions
 
     private static string FailureText(PowerItem item) => item switch
     {
-        PowerItem.SwitchUser => "Windows couldn't switch users.",
-        PowerItem.SignOut => "Windows couldn't sign you out.",
-        PowerItem.Lock => "Windows couldn't lock this PC.",
-        PowerItem.Restart => "Windows couldn't restart this PC.",
-        PowerItem.Sleep => "Windows couldn't put this PC to sleep.",
-        PowerItem.Hibernate => "Windows couldn't hibernate this PC.",
-        _ => "Windows couldn't shut down this PC.",
+        PowerItem.SwitchUser => L.T("Windows couldn't switch users."),
+        PowerItem.SignOut => L.T("Windows couldn't sign you out."),
+        PowerItem.Lock => L.T("Windows couldn't lock this PC."),
+        PowerItem.Restart => L.T("Windows couldn't restart this PC."),
+        PowerItem.Sleep => L.T("Windows couldn't put this PC to sleep."),
+        PowerItem.Hibernate => L.T("Windows couldn't hibernate this PC."),
+        _ => L.T("Windows couldn't shut down this PC."),
     };
 
     /// <summary>Returns null when Windows accepted the action, else why not.</summary>

@@ -5,6 +5,7 @@ using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using EzShell.Core;
 
 namespace EzShell.StartMenu;
 
@@ -388,8 +389,8 @@ internal sealed class MenuRow : Border
         get
         {
             string name = AutomationProperties.GetName(this) is { Length: > 0 } given ? given : Label.Text;
-            if (IsUnavailable) name += ", not available";
-            else if (_isNew) name += ", new";
+            if (IsUnavailable) name += ", " + L.T("not available");
+            else if (_isNew) name += ", " + L.T("new");
             return name;
         }
     }

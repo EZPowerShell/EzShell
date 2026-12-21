@@ -45,10 +45,10 @@ internal static class CommandResolver
         }
     }
 
-    private static AppEntry Open(string label, string target) => new($"Open {label}", target, AppKind.Command);
+    private static AppEntry Open(string label, string target) => new(L.F("Open {0}", label), target, AppKind.Command);
 
     private static AppEntry Run(string label, string target, string args, string icon) =>
-        new($"Run {label}", target, AppKind.Command, args.Length > 0 ? args : null, icon);
+        new(L.F("Run {0}", label), target, AppKind.Command, args.Length > 0 ? args : null, icon);
 
     /// <summary>First word (or quoted part) and the rest.</summary>
     internal static (string Name, string Args) Split(string text)

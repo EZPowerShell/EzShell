@@ -124,7 +124,7 @@ internal sealed class StartMenuWindow : Window
     private MenuRow? _polledRow;
     private bool _polledOverWindow;
 
-    private const string UnavailableText = "This item is no longer available";
+    private static string UnavailableText => L.T("This item is no longer available");
 
     private readonly NewPrograms _newPrograms = new();
     private IndexSnapshot? _newProgramsFor;
@@ -919,7 +919,7 @@ internal sealed class StartMenuWindow : Window
         Grid.SetRow(_toggleSeparator, 1);
         grid.Children.Add(_toggleSeparator);
 
-        _toggleRow = new MenuRow(_theme, HoverSelect, "All Programs", 0, MenuRow.ChevronRight, bold: true,
+        _toggleRow = new MenuRow(_theme, HoverSelect, L.T("All Programs"), 0, MenuRow.ChevronRight, bold: true,
                                  padding: new Thickness(12, 8, 10, 8));
         if (!_settings.StartMenu.ShowAllPrograms)
         {
@@ -966,7 +966,7 @@ internal sealed class StartMenuWindow : Window
             FontSize = M.FontSize,
         };
         if (MenuFactory.Styles?["SR.SearchBox"] is Style st) _search.Style = st;
-        AutomationProperties.SetName(_search, "Search");
+        AutomationProperties.SetName(_search, L.T("Search"));
         _search.TextChanged += (_, _) => OnSearchChanged();
         // The Apps key / Shift+F10 open the selected row's menu (OnPreviewKeyDown); keep the search box's
         // own Cut/Copy/Paste menu from popping up on top of it. CursorLeft/Top are -1 for keyboard requests.
@@ -990,8 +990,8 @@ internal sealed class StartMenuWindow : Window
 
         _searchHint = new TextBlock
         {
-            Text = _settings.StartMenu.SearchIncludesFiles ? "Search programs and files"
-                 : _settings.StartMenu.SearchIncludesSettings ? "Search programs and settings" : "Search programs",
+            Text = _settings.StartMenu.SearchIncludesFiles ? L.T("Search programs and files")
+                 : _settings.StartMenu.SearchIncludesSettings ? L.T("Search programs and settings") : L.T("Search programs"),
             Foreground = _theme.SecondaryForeground,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(32, 0, 0, 0),
@@ -1066,7 +1066,7 @@ internal sealed class StartMenuWindow : Window
                 if (e.Handled) return;
                 e.Handled = true;
                 var m = _menus.Create();
-                m.Items.Add(_menus.Item("Add folder to Start menu...", PickFolderToAdd));
+                m.Items.Add(_menus.Item(L.T("Add folder to Start menu..."), PickFolderToAdd));
                 m.PlacementTarget = grid;
                 m.Placement = PlacementMode.MousePoint;
                 m.IsOpen = true;
@@ -1112,14 +1112,14 @@ internal sealed class StartMenuWindow : Window
     private ContextMenu BuildCustomFolderContextMenu(CustomFolder cf, RightItemDef def)
     {
         var m = _menus.Create();
-        m.Items.Add(_menus.Item("Open", () => { RunSafely(def.Label, def.Open); HideMenu(); }, bold: true));
+        m.Items.Add(_menus.Item(L.T("Open"), () => { RunSafely(def.Label, def.Open); HideMenu(); }, bold: true));
         m.Items.Add(new Separator());
         m.Items.Add(cf.Mode == RightItemMode.Menu
-            ? _menus.Item("Show as link", () => SetCustomFolderMode(cf.Path, RightItemMode.Link))
-            : _menus.Item("Show as menu", () => SetCustomFolderMode(cf.Path, RightItemMode.Menu)));
-        m.Items.Add(_menus.Item("Remove from Start menu", () => RemoveCustomFolder(cf.Path)));
+            ? _menus.Item(L.T("Show as link"), () => SetCustomFolderMode(cf.Path, RightItemMode.Link))
+            : _menus.Item(L.T("Show as menu"), () => SetCustomFolderMode(cf.Path, RightItemMode.Menu)));
+        m.Items.Add(_menus.Item(L.T("Remove from Start menu"), () => RemoveCustomFolder(cf.Path)));
         m.Items.Add(new Separator());
-        m.Items.Add(_menus.Item("Add folder to Start menu...", PickFolderToAdd));
+        m.Items.Add(_menus.Item(L.T("Add folder to Start menu..."), PickFolderToAdd));
         return m;
     }
 
@@ -1262,7 +1262,7 @@ internal sealed class StartMenuWindow : Window
             {
                 var dlg = new Microsoft.Win32.OpenFolderDialog
                 {
-                    Title = "Add folder to Start menu",
+                    Title = L.T("Add folder to Start menu"),
                     Multiselect = false,
                 };
                 try
@@ -1288,7 +1288,7 @@ internal sealed class StartMenuWindow : Window
     /// <summary>"EzShell settings" row: opens this app's settings window.</summary>
     private MenuRow BuildSettingsLink()
     {
-        var row = new MenuRow(_theme.Right, HoverSelect, "EzShell settings", SmallIcon, padding: new Thickness(10, 5, 8, 5));
+        var row = new MenuRow(_theme.Right, HoverSelect, L.T("EzShell settings"), SmallIcon, padding: new Thickness(10, 5, 8, 5));
         try
         {
             string? exe = Environment.ProcessPath;
@@ -1299,7 +1299,7 @@ internal sealed class StartMenuWindow : Window
         row.ContextMenuFactory = () =>
         {
             var m = _menus.Create();
-            m.Items.Add(_menus.Item("Open", OpenEzShellSettings, bold: true));
+            m.Items.Add(_menus.Item(L.T("Open"), OpenEzShellSettings, bold: true));
             return m;
         };
         _rightRows.Add(row);
@@ -1337,7 +1337,7 @@ internal sealed class StartMenuWindow : Window
             CornerRadius = new CornerRadius(picSize / 2),
             Background = _theme.Right.PowerBackground,
             Cursor = Cursors.Hand,
-            ToolTip = MenuRow.MakeToolTip(_theme, "Account settings"),
+            ToolTip = MenuRow.MakeToolTip(_theme, L.T("Account settings")),
         };
         try
         {
@@ -1382,7 +1382,7 @@ internal sealed class StartMenuWindow : Window
 
     private MenuRow BuildRightRow(RightItemDef def, bool asMenu, Func<ContextMenu>? contextMenu = null)
     {
-        string label = def.Id == "UserFolder" ? "Personal folder" : def.Label;
+        string label = def.Id == "UserFolder" ? L.T("Personal folder") : def.Label;
         int iconSize = def.IconPath != null ? SmallIcon : 0;
         var row = new MenuRow(_theme.Right, HoverSelect, label, iconSize, asMenu ? MenuRow.ChevronRight : null,
                               padding: new Thickness(10, iconSize > 0 ? 5 : 7, 8, iconSize > 0 ? 5 : 7));
@@ -1406,7 +1406,7 @@ internal sealed class StartMenuWindow : Window
         row.ContextMenuFactory = contextMenu ?? (() =>
         {
             var m = _menus.Create();
-            m.Items.Add(_menus.Item("Open", () => { RunSafely(def.Label, def.Open); HideMenu(); }, bold: true));
+            m.Items.Add(_menus.Item(L.T("Open"), () => { RunSafely(def.Label, def.Open); HideMenu(); }, bold: true));
             return m;
         });
         return row;
@@ -1443,9 +1443,9 @@ internal sealed class StartMenuWindow : Window
         {
             Margin = new Thickness(0),
             Width = 30,
-            ToolTip = MenuRow.MakeToolTip(_theme, "More power options"),
+            ToolTip = MenuRow.MakeToolTip(_theme, L.T("More power options")),
         };
-        AutomationProperties.SetName(arrow, "More power options");
+        AutomationProperties.SetName(arrow, L.T("More power options"));
         void OpenPowerMenu(bool focusFirst)
         {
             try
@@ -1519,12 +1519,12 @@ internal sealed class StartMenuWindow : Window
         _toggleSeparator.Visibility = showToggle ? Visibility.Visible : Visibility.Collapsed;
         if (v == View.AllPrograms)
         {
-            _toggleRow.Label.Text = "Back";
+            _toggleRow.Label.Text = L.T("Back");
             _toggleRow.SetChevron(MenuRow.ChevronLeft);
         }
         else
         {
-            _toggleRow.Label.Text = "All Programs";
+            _toggleRow.Label.Text = L.T("All Programs");
             _toggleRow.SetChevron(MenuRow.ChevronRight);
         }
         _toggleRow.IsNew = v == View.Main && _anyNewPrograms;
@@ -1589,10 +1589,10 @@ internal sealed class StartMenuWindow : Window
         if (_mainPanel.Children.Count == 0)
         {
             string text = !s.ShowRecentPrograms || s.RecentProgramsCount <= 0
-                ? (s.ShowPinned ? "Right-click a program to pin it here." : "")
+                ? (s.ShowPinned ? L.T("Right-click a program to pin it here.") : "")
                 : s.ShowPinned && s.ShowAllPrograms
-                    ? "Programs you open from this menu appear here.\n\nRight-click a program in All Programs to pin it."
-                    : "Programs you open from this menu appear here.";
+                    ? L.T("Programs you open from this menu appear here.\n\nRight-click a program in All Programs to pin it.")
+                    : L.T("Programs you open from this menu appear here.");
             if (text.Length > 0)
             _mainPanel.Children.Add(new TextBlock
             {
@@ -1708,7 +1708,7 @@ internal sealed class StartMenuWindow : Window
     private ContextMenu BuildUnavailableContextMenu(AppEntry e)
     {
         var m = _menus.Create();
-        m.Items.Add(_menus.Item("Remove from list", () => SetPinned(e.Path, false), bold: true));
+        m.Items.Add(_menus.Item(L.T("Remove from list"), () => SetPinned(e.Path, false), bold: true));
         AddPinnedMoveItems(m, e);
         return m;
     }
@@ -1719,21 +1719,21 @@ internal sealed class StartMenuWindow : Window
         int idx = order.FindIndex(p => string.Equals(p, e.Path, StringComparison.OrdinalIgnoreCase));
         if (idx >= 0 && order.Count > 1)
         {
-            m.Items.Add(_menus.Item("Move up", () => MovePinned(e.Path, -1), enabled: idx > 0));
-            m.Items.Add(_menus.Item("Move down", () => MovePinned(e.Path, +1), enabled: idx < order.Count - 1));
+            m.Items.Add(_menus.Item(L.T("Move up"), () => MovePinned(e.Path, -1), enabled: idx > 0));
+            m.Items.Add(_menus.Item(L.T("Move down"), () => MovePinned(e.Path, +1), enabled: idx < order.Count - 1));
             if (idx > 1)
-                m.Items.Add(_menus.Item("Move to top", () => MovePinned(e.Path, -idx)));
+                m.Items.Add(_menus.Item(L.T("Move to top"), () => MovePinned(e.Path, -idx)));
         }
     }
 
     private ContextMenu BuildAppContextMenu(AppEntry e, RowContext ctx)
     {
         var m = _menus.Create();
-        m.Items.Add(_menus.Item("Open", () => LaunchEntry(e, false), bold: true));
+        m.Items.Add(_menus.Item(L.T("Open"), () => LaunchEntry(e, false), bold: true));
         if (e.CanRunAsAdmin)
-            m.Items.Add(_menus.Item("Run as administrator", () => LaunchEntry(e, true)));
+            m.Items.Add(_menus.Item(L.T("Run as administrator"), () => LaunchEntry(e, true)));
         if (e.HasFileLocation)
-            m.Items.Add(_menus.Item("Open file location", () => { Launcher.OpenFileLocation(e.Path); HideMenu(); }));
+            m.Items.Add(_menus.Item(L.T("Open file location"), () => { Launcher.OpenFileLocation(e.Path); HideMenu(); }));
         bool canPin = e.CanPin && _settings.StartMenu.ShowPinned; // no pin commands while pins are not shown
         if (canPin || ctx == RowContext.Recent) m.Items.Add(new Separator());
         if (canPin)
@@ -1741,12 +1741,12 @@ internal sealed class StartMenuWindow : Window
             bool pinned = (_settings.StartMenu.PinnedItems ?? new List<string>())
                 .Any(p => string.Equals(p, e.Path, StringComparison.OrdinalIgnoreCase));
             m.Items.Add(pinned
-                ? _menus.Item("Unpin from Start menu", () => SetPinned(e.Path, false))
-                : _menus.Item("Pin to Start menu", () => SetPinned(e.Path, true)));
+                ? _menus.Item(L.T("Unpin from Start menu"), () => SetPinned(e.Path, false))
+                : _menus.Item(L.T("Pin to Start menu"), () => SetPinned(e.Path, true)));
         }
         if (ctx == RowContext.Pinned) AddPinnedMoveItems(m, e);
         if (ctx == RowContext.Recent)
-            m.Items.Add(_menus.Item("Remove from this list", () => { _recents.Remove(e.Path); RebuildMainView(); }));
+            m.Items.Add(_menus.Item(L.T("Remove from this list"), () => { _recents.Remove(e.Path); RebuildMainView(); }));
         return m;
     }
 
@@ -1919,7 +1919,7 @@ internal sealed class StartMenuWindow : Window
             try
             {
                 var m = _menus.Create();
-                m.Items.Add(_menus.Item("Recent files", null, enabled: false));
+                m.Items.Add(_menus.Item(L.T("Recent files"), null, enabled: false));
                 foreach (var file in files)
                 {
                     string name = Path.GetFileName(file.TrimEnd('\\'));
@@ -2071,7 +2071,7 @@ internal sealed class StartMenuWindow : Window
         if (_allPanel.Children.Count == 0)
             _allPanel.Children.Add(new TextBlock
             {
-                Text = "Loading programs...",
+                Text = L.T("Loading programs..."),
                 Foreground = _theme.SecondaryForeground,
                 Margin = new Thickness(18, 12, 18, 0),
             });
@@ -2100,12 +2100,12 @@ internal sealed class StartMenuWindow : Window
                 row.ContextMenuFactory = () =>
                 {
                     var m = _menus.Create();
-                    m.Items.Add(_menus.Item(state.Expanded ? "Collapse" : "Expand", () => ToggleFolder(row, state, null), bold: true));
+                    m.Items.Add(_menus.Item(state.Expanded ? L.T("Collapse") : L.T("Expand"), () => ToggleFolder(row, state, null), bold: true));
                     foreach (var dir in state.Node.Directories)
                     {
                         string d = dir;
                         bool common = d.StartsWith(AppIndex.CommonPrograms, StringComparison.OrdinalIgnoreCase);
-                        m.Items.Add(_menus.Item(common ? "Open all users folder" : "Open folder", () => { Launcher.OpenFolder(d); HideMenu(); }));
+                        m.Items.Add(_menus.Item(common ? L.T("Open all users folder") : L.T("Open folder"), () => { Launcher.OpenFolder(d); HideMenu(); }));
                     }
                     if (state.Node.Directories.Count > 0)
                     {
@@ -2115,7 +2115,7 @@ internal sealed class StartMenuWindow : Window
                         {
                             string d = dir;
                             bool common = d.StartsWith(AppIndex.CommonPrograms, StringComparison.OrdinalIgnoreCase);
-                            m.Items.Add(_menus.Item(several && common ? "Add all users folder to Start menu" : "Add folder to Start menu",
+                            m.Items.Add(_menus.Item(several && common ? L.T("Add all users folder to Start menu") : L.T("Add folder to Start menu"),
                                                     () => AddCustomFolder(d)));
                         }
                     }
@@ -2229,14 +2229,14 @@ internal sealed class StartMenuWindow : Window
         }
 
         if (command != null && commandFirst) Add(command.Entry);
-        AddGroup("Programs", apps);
-        AddGroup("Settings", sets);
-        AddGroup("Files", _files);
+        AddGroup(L.T("Programs"), apps);
+        AddGroup(L.T("Settings"), sets);
+        AddGroup(L.T("Files"), _files);
         if (first == null)
         {
             _searchPanel.Children.Add(new TextBlock
             {
-                Text = snap.Apps.Count == 0 ? "Still indexing programs..." : "No items match your search.",
+                Text = snap.Apps.Count == 0 ? L.T("Still indexing programs...") : L.T("No items match your search."),
                 Foreground = _theme.SecondaryForeground,
                 Margin = new Thickness(18, 12, 18, 6),
             });
@@ -2244,7 +2244,7 @@ internal sealed class StartMenuWindow : Window
 
         _searchPanel.Children.Add(MakeSeparator());
         if (command != null && !commandFirst) Add(command.Entry);
-        var more = new MenuRow(_theme, HoverSelect, "See more results", 0, MenuRow.ChevronRight, padding: new Thickness(12, 7, 10, 7));
+        var more = new MenuRow(_theme, HoverSelect, L.T("See more results"), 0, MenuRow.ChevronRight, padding: new Thickness(12, 7, 10, 7));
         more.Invoked = () => { Launcher.SearchInExplorer(text); HideMenu(); };
         _searchPanel.Children.Add(more);
         first ??= more;

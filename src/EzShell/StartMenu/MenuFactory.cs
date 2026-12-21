@@ -126,7 +126,7 @@ internal sealed class MenuFactory
     public void FillFolder(ItemsControl parent, string dir)
     {
         parent.Items.Clear();
-        parent.Items.Add(Item("Open", () => _openPath(dir), bold: true));
+        parent.Items.Add(Item(L.T("Open"), () => _openPath(dir), bold: true));
         parent.Items.Add(new Separator());
 
         var reading = Task.Run(() => ReadFolder(dir));
@@ -135,7 +135,7 @@ internal sealed class MenuFactory
             AddFolderContents(parent, dir, reading.Result);
             return;
         }
-        var loading = Item("Loading...", null, enabled: false);
+        var loading = Item(L.T("Loading..."), null, enabled: false);
         parent.Items.Add(loading);
         reading.ContinueWith(t => parent.Dispatcher.BeginInvoke(() =>
         {
@@ -171,7 +171,7 @@ internal sealed class MenuFactory
         catch (Exception ex)
         {
             return new FolderContents(dirs, files, ex is UnauthorizedAccessException or System.Security.SecurityException
-                ? "(Access denied)" : "(Not available)");
+                ? L.T("(Access denied)") : L.T("(Not available)"));
         }
 
         dirs.Sort(StringComparer.CurrentCultureIgnoreCase);
@@ -201,9 +201,9 @@ internal sealed class MenuFactory
             parent.Items.Add(Item(name, () => _openPath(path), iconPath: f));
         }
         if (count > MaxFolderEntries)
-            parent.Items.Add(Item("More...", () => _openPath(dir)));
+            parent.Items.Add(Item(L.T("More..."), () => _openPath(dir)));
         if (dirs.Count == 0 && files.Count == 0)
-            parent.Items.Add(Item("(Empty)", null, enabled: false));
+            parent.Items.Add(Item(L.T("(Empty)"), null, enabled: false));
     }
 
     /// <summary>A submenu for a folder that lists its contents when first opened.</summary>
@@ -249,9 +249,9 @@ internal sealed class MenuFactory
         var add = AddFolderToStartMenu;
         if (add == null) return;
         var menu = Create();
-        menu.Items.Add(Item("Open", () => _openPath(dir), bold: true));
+        menu.Items.Add(Item(L.T("Open"), () => _openPath(dir), bold: true));
         menu.Items.Add(new Separator());
-        menu.Items.Add(Item("Add folder to Start menu", () => add(dir)));
+        menu.Items.Add(Item(L.T("Add folder to Start menu"), () => add(dir)));
         menu.PlacementTarget = owner;
         menu.Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint;
         menu.IsOpen = true;
@@ -268,7 +268,7 @@ internal sealed class MenuFactory
     public void FillDrives(ItemsControl parent)
     {
         parent.Items.Clear();
-        parent.Items.Add(Item("Open", () => Launcher.Explorer("shell:MyComputerFolder"), bold: true));
+        parent.Items.Add(Item(L.T("Open"), () => Launcher.Explorer("shell:MyComputerFolder"), bold: true));
         parent.Items.Add(new Separator());
         try
         {
@@ -277,11 +277,11 @@ internal sealed class MenuFactory
                 string letter = d.Name.TrimEnd('\\');
                 string kind = d.DriveType switch
                 {
-                    DriveType.Fixed => "Local Disk",
-                    DriveType.Removable => "Removable Disk",
-                    DriveType.Network => "Network Drive",
-                    DriveType.CDRom => "DVD Drive",
-                    _ => "Drive",
+                    DriveType.Fixed => L.T("Local Disk"),
+                    DriveType.Removable => L.T("Removable Disk"),
+                    DriveType.Network => L.T("Network Drive"),
+                    DriveType.CDRom => L.T("DVD Drive"),
+                    _ => L.T("Drive"),
                 };
                 parent.Items.Add(FolderItem($"{kind} ({letter})", d.Name));
             }
