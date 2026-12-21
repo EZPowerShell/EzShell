@@ -214,6 +214,7 @@ internal static class Native
     public const uint MONITOR_DEFAULTTONULL = 0;
     public const int MDT_EFFECTIVE_DPI = 0;
     public const uint GA_ROOT = 2;
+    public const uint GA_ROOTOWNER = 3;
 
     public static readonly IntPtr HWND_TOPMOST = new(-1);
     public const uint SWP_NOSIZE = 0x0001;
