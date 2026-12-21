@@ -266,6 +266,7 @@ internal sealed class InputHooks : IDisposable
                         ResolveHeldClick(start);
                         continue;
                     }
+                    RecoverLostWinUp(Environment.TickCount64);
                     CheckHooksAlive();
                     WarmHookPaths();
                     continue;
@@ -480,13 +481,25 @@ internal sealed class InputHooks : IDisposable
     private bool HandleKey(int msg, in KBDLLHOOKSTRUCT k)
     {
         if (k.dwExtraInfo == Marker) return false;              // our own injection
-        if ((k.flags & LLKHF_INJECTED) != 0 && !_acceptInjected) return false; // other software's input: leave alone unless opted in
-
         bool down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+        if ((k.flags & LLKHF_INJECTED) != 0 && !_acceptInjected)
+        {
+            // Other software's input: leave alone unless opted in. One exception: a key injected while the user
+            // holds a Win key we are holding back, typically a remapped key (PowerToys, AutoHotkey). Windows has not
+            // seen that Win, so without the replay the shortcut would be lost. VK_PACKET is injected text, not a key.
+            bool comboKey = down && _winPending && !_comboInjected && k.vkCode is not (VK_LWIN or VK_RWIN or VK_PACKET)
+                            && Environment.TickCount64 - _lastWinEventTick <= StaleWinMs;
+            return comboKey && OnComboKey(k);
+        }
+
         bool up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
         uint vk = k.vkCode;
         bool isWin = vk == VK_LWIN || vk == VK_RWIN;
         long now = Environment.TickCount64;
+
+        // Only the reliable half of RecoverLostWinUp here: the code below already deals with a stale press that
+        // was held back, and a Win up after a long hold without auto-repeat must still open the menu.
+        if (_winPending && _comboInjected && !IsKeyDown((int)_pendingVk)) ForgetWin();
 
         if (isWin && down)
         {
@@ -605,23 +618,26 @@ internal sealed class InputHooks : IDisposable
             try { LockWorkStation(); } catch { }
             _swallowWinUpVk = _pendingVk;
             _swallowWinUpUntil = Environment.TickCount64 + 1000;
-            _winPending = false;
-            _comboInjected = false;
-            _comboConsumed = false;
+            ForgetWin();
             return true;
         }
 
         var inputs = new INPUT[2];
         inputs[0] = MakeKey((ushort)_pendingVk, (ushort)(_pendingVk == VK_LWIN ? 0x5B : 0x5C), KEYEVENTF_EXTENDEDKEY);
         inputs[1] = MakeKey((ushort)k.vkCode, (ushort)k.scanCode, (k.flags & LLKHF_EXTENDED) != 0 ? KEYEVENTF_EXTENDEDKEY : 0);
+        // A key another program injected keeps that program's own mark: remappers recognise their output by it, and
+        // would remap our copy a second time. Our hook then sees the copy unmarked, so the combination must already
+        // count as replayed when it arrives (SendInput calls the hooks before it returns).
+        if ((k.flags & LLKHF_INJECTED) != 0) inputs[1].U.ki.dwExtraInfo = k.dwExtraInfo;
+        _comboInjected = true;
         uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
         if (sent == 0)
         {
             // Injection blocked (e.g. UIPI). Let the key through on its own; Win up will be swallowed silently.
+            _comboInjected = false;
             _comboConsumed = true;
             return false;
         }
-        _comboInjected = true;
         return sent >= 2;
     }
 
@@ -646,6 +662,31 @@ internal sealed class InputHooks : IDisposable
         catch { }
     }
 
+    /// <summary>
+    /// Mouse hook and watchdog: ends a Win press whose key-up never reached us (released while an elevated window
+    /// or the UAC prompt had the focus). Left pending, it would make Start clicks, wheel volume and Ctrl+Esc be
+    /// ignored until the next Win press.
+    /// </summary>
+    private void RecoverLostWinUp(long now)
+    {
+        if (!_winPending) return;
+        // Windows knows about the press only when we injected it for a combination; then its key state is the truth
+        // (should it wrongly say "up", forgetting the press is harmless: the real key-up just passes through).
+        // A press that is still held back was swallowed, so its key state always reads "up": go by the time since
+        // the last auto-repeat instead.
+        bool lost = _comboInjected ? !IsKeyDown((int)_pendingVk) : now - _lastWinEventTick > StaleWinMs;
+        if (!lost) return;
+        ForgetWin();
+        SyncMouseHookForWin();
+    }
+
+    private void ForgetWin()
+    {
+        _winPending = false;
+        _comboInjected = false;
+        _comboConsumed = false;
+    }
+
     /// <summary>If the system believes Win is down because of our injection, release it.</summary>
     private void ReleaseInjectedWin()
     {
@@ -658,9 +699,7 @@ internal sealed class InputHooks : IDisposable
             }
         }
         catch { }
-        _winPending = false;
-        _comboInjected = false;
-        _comboConsumed = false;
+        ForgetWin();
     }
 
     private void ResetKeyState()
@@ -711,6 +750,7 @@ internal sealed class InputHooks : IDisposable
         long now = Environment.TickCount64;
 
         bool anyDown = msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN || msg == WM_XBUTTONDOWN;
+        if (anyDown || msg == WM_MOUSEWHEEL) RecoverLostWinUp(now);
         if (anyDown && _winPending && !_comboInjected)
             _comboConsumed = true; // Win + click: do not open the menu on Win up
 

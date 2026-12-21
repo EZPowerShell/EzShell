@@ -38,6 +38,7 @@ internal static class Native
     public const int VK_ESCAPE = 0x1B;
     public const int VK_LWIN = 0x5B;
     public const int VK_RWIN = 0x5C;
+    public const int VK_PACKET = 0xE7;     // carries a Unicode character injected as text
     public const int VK_UNASSIGNED = 0xE8; // documented as "Unassigned"; used as a no-op key
     public const int VK_VOLUME_MUTE = 0xAD;
     public const int VK_VOLUME_DOWN = 0xAE;
