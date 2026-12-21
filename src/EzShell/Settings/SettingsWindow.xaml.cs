@@ -970,7 +970,7 @@ public partial class SettingsWindow : Window
                     break;
                 case MenuSkin.Classic:
                     (dark, corner) = (false, 0);
-                    bg = right = Color.FromRgb(0xD4, 0xD0, 0xC8);
+                    (bg, right) = (Colors.White, Color.FromRgb(0xD4, 0xD0, 0xC8));
                     textColor = rightTextColor = Colors.Black;
                     accent = Color.FromRgb(0x0A, 0x24, 0x6A);
                     break;
@@ -978,8 +978,8 @@ public partial class SettingsWindow : Window
                     bg = Rgb(sm.CustomBackgroundColor);
                     textColor = rightTextColor = Rgb(sm.CustomTextColor);
                     accent = Rgb(sm.CustomHighlightColor);
-                    right = Blend(bg, textColor, 0.08);
                     dark = Contrast(bg, Colors.White) > Contrast(bg, Colors.Black);
+                    right = dark ? Blend(bg, Colors.Black, 0.2) : Blend(bg, textColor, 0.07);
                     break;
             }
             var text = Brush(textColor);

@@ -163,8 +163,8 @@ public sealed class AppSettings
     public ExplorerSettings Explorer { get; set; } = new();
 
     [JsonIgnore]
-    public static string DataDir { get; } = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "EzShell");
+    public static string DataDir { get; internal set; } = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "EzShell"); // settable for tests
 
     [JsonIgnore]
     public static string FilePath => Path.Combine(DataDir, "settings.json");

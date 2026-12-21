@@ -78,6 +78,7 @@ public partial class App : Application
             bool restored = false;
             try
             {
+                TaskbarAutoHide.RestoreIfNeeded(); // first: RestoreAll may restart Explorer, which reads this option
                 restored = TweakEngine.RestoreAll();
                 restored &= StartupRegistration.Set(false);
             }
