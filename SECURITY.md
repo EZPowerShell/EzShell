@@ -24,15 +24,18 @@ This is what a reviewer or a security product will see. All of it is by design.
 
 | Behaviour | Detail |
 |---|---|
-| Runs as you | Never asks for admin rights. The installer is per-user (`%LocalAppData%\Programs\EzShell`). |
+| Runs as you | Never asks for admin rights. The installer is per-user (`%LocalAppData%\Programs\EzShell`; a copy that an earlier version installed in another folder stays there). |
 | Network access: updates only | EzShell asks `api.github.com` for its own releases at startup and once a day (**About → Check for updates automatically** turns this off), and downloads an installer only when you choose **Install**. The installer must match the release's `SHA256SUMS.txt` before it runs silently as you. No telemetry. An optional GitHub token for a private repository is stored DPAPI-encrypted in `%AppData%\EzShell\update-token.bin`, is sent only to `api.github.com`, and is never exported. Downloads go to `%LocalAppData%\EzShell\Updates`. |
 | No code injection | EzShell doesn't inject into or patch Explorer or any other process. |
 | Global keyboard and mouse hooks | Low-level hooks (`WH_KEYBOARD_LL`, `WH_MOUSE_LL`) watch for the Win key, clicks on the Start button, and the wheel and middle button over the taskbar. Key presses aren't recorded or logged. |
 | Sends key presses | Replays Win key shortcuts it held back, and sends volume keys. |
-| Registry | Writes only under `HKEY_CURRENT_USER`, including the per-user `Run` key for start at sign-in. It changes Windows settings only when you flip a switch, never at startup. Every original value is saved first and restored by **Restore all Windows defaults** or uninstalling. |
+| Registry | Writes only under `HKEY_CURRENT_USER`, including the per-user `Run` key for start at sign-in. It changes Windows settings only when you flip a switch, never at startup. (At startup it only repairs its own `Run` entry, when **Run at startup** is on and the entry is missing or points to a copy that is gone.) Every original value is saved first and restored by **Restore all Windows defaults** or uninstalling. |
+| Taskbar auto-hide | With **Hide the taskbar while a window is maximized** on (off by default), EzShell switches Windows' auto-hide option on and off through the documented `SHAppBarMessage`. A marker file records that it did, so the option is put back after a crash too. |
+| Reads recent files and the search index | The Start menu shows the files you last opened with a program, from the lists Windows keeps for the taskbar, and finds files through the Windows search index. Both only happen while the menu is used, can be turned off, and are never stored or sent. |
+| Runs what you type | Text in the menu's search box can be run as a command or opened as a path, like the Run box, only when you choose that result. |
 | Restarts Explorer | Some Explorer switches only take effect after Explorer restarts. EzShell ends and restarts `explorer.exe` when you apply them. |
 | Power and launch actions | Shut down, restart, sleep, sign out and lock from the Start menu, and **Run as administrator** (Windows shows its normal prompt). |
-| Local files | Settings, the registry backup and a log in `%AppData%\EzShell`. The log records your Windows version and what EzShell did; it is never sent anywhere. |
+| Local files | In `%AppData%\EzShell`: settings, the registry backup (and its previous copy, `backup.json.bak`), the programs you started from the menu, the list of known programs used to highlight new ones, a log, and `settings.json.bad` if the settings file was ever damaged. The log records your Windows version and what EzShell did; it is never sent anywhere. |
 
 **Respond to automated input** (off by default) lets other programs' simulated key presses and clicks open the menu. Leave it off unless you need it for automation or remote-control tools.
 

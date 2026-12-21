@@ -1,6 +1,6 @@
 # EzShell test checklist
 
-EzShell has been built and reviewed, but never run on a real PC. Work through this list on Windows 11 and tick each item (`[x]`) as it passes. Note anything that fails, with your Windows version (**Settings → System → About**), and attach `%AppData%\EzShell\ezshell.log`.
+EzShell has been built, reviewed and covered by some automated tests, but never run on a real PC. Work through this list on Windows 11 and tick each item (`[x]`) as it passes. Note anything that fails, with your Windows version (**Settings → System → About**), and attach `%AppData%\EzShell\ezshell.log`.
 
 **Before you start**
 - [ ] Note your Windows version and build: ______
@@ -19,6 +19,11 @@ EzShell has been built and reviewed, but never run on a real PC. Work through th
 - [ ] **In-app update** (installed copy, a newer build published): **About → Check now** finds it, and about a minute after EzShell starts a tray notification announces it once. **Install** downloads it, EzShell closes, and the new version starts by itself with your settings kept. **About** then shows the new version.
 - [ ] While the repository is private: without a token, **Check now** says to add one; with a read-only token it works. **Remove** deletes it, and **Export settings** never contains it.
 - [ ] Turning off **Check for updates automatically** stops the startup and daily checks; **Check now** still works.
+- [ ] Update a default install and one in a custom folder (made with an older installer): each stays in its folder, with one copy running afterwards.
+- [ ] Disconnect the network in the middle of an update download: it fails with a message after about a minute, and **Check now** works again.
+- [ ] Start a portable copy on a PC with an installed one: the installed copy still starts at sign-in.
+- [ ] Lock `%AppData%\EzShell\settings.json` (open it in a program that blocks others), then start EzShell: a notification says the settings couldn't be read, and the file stays as it was. Unlock it and restart EzShell: your settings and pins are back.
+- [ ] Change `"Theme"` to `"Purple"` in settings.json: only the theme is reset, pins and other options stay.
 - [ ] The portable zip doesn't install updates itself: **Download** opens the release page.
 
 ## 2. Classic Start menu
@@ -42,7 +47,37 @@ EzShell has been built and reviewed, but never run on a real PC. Work through th
 - [ ] Turn on taskbar auto-hide in Windows Settings: clicking Start still opens the classic menu, including when a maximized window is open.
 - [ ] Full-screen video or game: clicking the bottom-left corner doesn't open the menu.
 
+- [ ] Rest the pointer where a result will appear, press Win and type: the first result stays selected and **Enter** opens it. Rest it on **Shut down** and type `a b`: nothing shuts down.
+- [ ] Release Win while a User Account Control prompt is in front, then cancel the prompt: Start clicks and volume scrolling work at once.
+- [ ] With a centred taskbar, open or close a program and click the button next to Start right away while moving the mouse: the button you clicked reacts, and the pointer doesn't jump. Also with swapped mouse buttons and a monitor to the left of the main one.
+- [ ] Remap a key with PowerToys or AutoHotkey, then use it in a Win shortcut.
+- [ ] Restart Explorer and click Start as soon as it appears: the classic menu opens at the button.
+- [ ] In Hyper-V, VirtualBox, Citrix Desktop Viewer or Parsec, the Win key goes to the other PC.
+- [ ] Taskbar on the left, right and top of the screen, if your Windows offers it: the menu opens next to the Start button and stays on screen.
+- [ ] Power menu: Sleep and Hibernate are only listed when the PC can do them. Sleep works on a Modern Standby laptop and on a desktop PC.
+- [ ] Shut down with Fast Startup on, and with it off: both work.
+- [ ] Open a program that is on a disconnected network drive, and a folder menu with such a drive: the menu doesn't freeze, and you get a message or "(Not available)".
+- [ ] Start a program from the menu: its window comes to the front.
+- [ ] Install a program that changes PATH, then start a terminal from the menu: the new PATH is there without restarting EzShell.
+
+### Search
+- [ ] `winword`, `excel` or another program's file name finds the program. `cmd`, `ping 1.1.1.1`, `C:\`, `%temp%` and `\\server\share` offer **Run** or **Open** and work.
+- [ ] Typing the name of an indexed file lists it under **Files**; while the results come in, the selection stays where you moved it.
+- [ ] **Page Up**, **Page Down** move by a page; **Home** and **End** jump to the ends while the search box is empty.
+
+### Recent files, pinning and new programs
+- [ ] Pinned and recent programs with recent files (for example Word, Notepad, Paint) show an arrow. Clicking it, pointing at it or pressing **Right** lists them, and a file opens in that program.
+- [ ] Drag a program from All Programs to the pinned list: a line shows where it goes, and it is pinned there. Drag pins to reorder them. Press **Esc** while dragging: nothing changes.
+- [ ] Drag a program to the desktop: a copy or link of the shortcut appears there, and it is still in the Start menu.
+- [ ] Install a program: it, its folder and **All Programs** are highlighted until you start it. Right after installing EzShell nothing is highlighted.
+
+### Accessibility
+- [ ] With Narrator on, arrow keys in the menu read each item once, "new" for new programs, and the first search result.
+- [ ] With a Windows contrast theme, the menu uses its colors and the selected item is readable.
+
 ## 3. Start menu options (each on and off)
+- [ ] **Colors:** the Windows 11, Windows 7 style, classic gray and custom colors look right, with and without translucency, in every submenu and tooltip. The preview in settings roughly matches.
+- [ ] Files in search, recent files of a program and highlighting new programs can each be turned off.
 - [ ] Pinned items, search box, All Programs, account picture and name, power button and the **EzShell settings** link can each be hidden and shown.
 - [ ] With the search box hidden, typing after Win still searches.
 - [ ] Search including Settings pages can be turned off.
@@ -56,21 +91,28 @@ EzShell has been built and reviewed, but never run on a real PC. Work through th
 - [ ] **Appearance** (experimental): transparent, acrylic, blur and opaque. Does it flicker? Does it survive Explorer restarting?
 - [ ] **Volume:** scrolling over the clock/tray (or anywhere, depending on the option) changes the volume and shows the Windows volume pop-up.
 - [ ] Middle-click on the clock area mutes. Middle-clicking an app button still opens a new window.
+- [ ] **Click a program to open its last used window** (after the Explorer restart): with two windows open, one click opens the last one. **Reset page** turns it off again if EzShell turned it on.
+- [ ] **Hide the taskbar while a window is maximized:** maximize, restore, minimize, switch with Alt+Tab and open Start. The taskbar hides and returns without flickering.
+- [ ] With it hidden: turn the option off, exit EzShell, sign out and in, restart Explorer, and end EzShell in Task Manager and start it again. Each time, auto-hide in Windows Settings ends up off as before.
+- [ ] With Windows' own auto-hide already on, EzShell's option changes nothing.
 - [ ] **Open Windows taskbar settings** opens the Windows taskbar page.
 
 ## 5. Explorer and right-click menus
-- [ ] **Classic context menus:** right-clicking a file shows the full old menu right away (after the Explorer restart).
+- [ ] **Classic context menus:** right-clicking a file shows the full old menu right away (after the Explorer restart). Try it on a PC with the November 2026 update (KB5132061) and note your build: this fix is untested.
+- [ ] With classic menus turned on by an older EzShell, that PC shows **Classic context menus stopped working?** and **Add it** fixes them. Turning the switch off brings the new menu back.
 - [ ] Hide Home and hide Gallery in the left pane.
-- [ ] **Classic Alt+Tab** shows the icon grid after an Explorer restart. Note your Windows version if it doesn't.
+- [ ] **Classic Alt+Tab** shows the icon grid after an Explorer restart (before 24H2). On 24H2 and newer it can't be turned on.
+- [ ] Change the menu theme or pin a program: no Explorer switch or registry value changes.
+- [ ] Tray icon → **Restart Explorer** asks first, and the Start menu and hotkeys keep working while it restarts.
 - [ ] No web results in Windows search, when that option is on.
-- [ ] Change one of these five switches in EzShell, then change the same thing back outside EzShell (for example delete the registry value, or use **Restore**). Restart EzShell: it must not apply the switch again, and the settings window must show the current Windows state.
+- [ ] Change one of these switches in EzShell, then change the same thing back outside EzShell (for example delete the registry value, or use **Restore**). Restart EzShell: it must not apply the switch again, and the settings window must show the current Windows state.
 - [ ] **Open File Explorer options** opens the Windows folder options.
 
 ## 6. Settings window
 - [ ] Opens from the tray icon, from the **EzShell Settings** shortcut, and from the **EzShell settings** link at the bottom of the classic Start menu.
 - [ ] Every page opens without errors; light and dark themes both look right.
 - [ ] Every option has an on/off control or a choice.
-- [ ] The five Explorer switches show what Windows has now each time you open the window.
+- [ ] The Explorer switches and the last used window switch show what Windows has now each time you open the window.
 - [ ] Changes apply by themselves about half a second after you change something (no Apply button), and the window never freezes.
 - [ ] **Undo** (and **Ctrl+Z**) steps back through your changes; **Revert all** goes back to how things were when you opened the window.
 - [ ] Settings that need it show an **Explorer restart** badge, and the **Restart Explorer now** button works (the taskbar comes back).
@@ -80,6 +122,9 @@ EzShell has been built and reviewed, but never run on a real PC. Work through th
 - [ ] The **Classic** and **Plain Windows 11** presets each apply cleanly, and change only EzShell's own features, not other Windows settings.
 - [ ] Each **Open Windows ... settings** link (Start menu, Taskbar, Advanced) opens the matching Windows page.
 - [ ] Export settings, change something, import: it comes back. Importing a random `.json` is refused politely.
+- [ ] Pin some programs, import a file with other pins, then **Undo**: your pins are back. A pin added from the menu survives undoing something else.
+- [ ] Type `#12` as a color and change another setting: the other change is saved, and the color goes back to the last valid one when you leave the box.
+- [ ] **Language:** choose each language and restart EzShell. Settings, menu and tray menu are translated, and nothing is cut off. **Same as Windows** follows Windows.
 - [ ] **Restore all Windows defaults** puts everything back the way it was before EzShell.
 - [ ] **Restore all Windows defaults** also undoes changes made by an older build of EzShell.
 - [ ] Close and reopen: the window remembers its size, position and last page. Unplug a second monitor: it still opens on screen.
@@ -98,4 +143,5 @@ EzShell has been built and reviewed, but never run on a real PC. Work through th
 ## 8. Uninstall
 - [ ] **Settings → Apps → Installed apps → EzShell → Uninstall**: every Windows setting goes back to how it was, Explorer restarts, and the Win key and Start button are back to normal.
 - [ ] The uninstaller asks whether to delete settings and logs; both answers work.
+- [ ] Put a file of your own in the install folder before uninstalling: it is still there afterwards.
 - [ ] Nothing EzShell-related starts at the next sign-in.

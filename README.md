@@ -22,17 +22,36 @@ Windows SmartScreen will warn because the installer is unsigned: choose **More i
 
 | Area | What you get |
 |---|---|
-| Start menu | Windows 7-style two-column menu: pinned and recent programs, All Programs tree, instant search, right-column folders and system links (as link, cascading menu or hidden), plus your own folders as links or cascading menus, power button with Sleep, Restart, Sign out, Lock and others. Opens from the Win key and the taskbar Start button. **Shift+Win** or **Shift+click** opens the normal Windows Start. |
-| Taskbar | Scroll the mouse wheel over the taskbar (or just the clock and tray area) to change the volume; middle-click the clock area to mute; transparent, acrylic or blur appearance (experimental). |
+| Start menu | Windows 7-style two-column menu: pinned and recent programs, All Programs tree, recent files of each program, search, right-column folders and system links (as link, cascading menu or hidden), plus your own folders as links or cascading menus, power button with Sleep, Restart, Sign out, Lock and others. Drag a program onto the pinned list to pin it or change the order. New programs are highlighted until you start them. Opens from the Win key and the taskbar Start button. **Shift+Win** or **Shift+click** opens the normal Windows Start. |
+| Search | Finds programs (also by file name, such as `winword`), Windows Settings pages, and your files and folders. Also runs commands and opens paths, like the Run box: `cmd`, `ping 1.1.1.1`, `%temp%`, `\\server\share`. |
+| Menu colors | Follows your Windows theme and accent color, or use the Windows 7 style glass blue, classic gray, or your own colors. Windows contrast themes are respected. |
+| Taskbar | Scroll the mouse wheel over the taskbar (or just the clock and tray area) to change the volume; middle-click the clock area to mute; click a program to go straight to its last used window; hide the taskbar only while a window is maximized. |
 | Explorer | Classic (full) right-click menus, hide Home or Gallery in the left pane, no web results in search. |
-| Alt+Tab | Classic icon-grid Alt+Tab. |
+| Languages | English, German, Spanish and French. The translations are new and need [a native speaker's check](src/EzShell/Languages/README.md). |
 | Settings | Each feature has its own switch. Changes apply as you make them, with Undo, Revert all, Reset page, search (Ctrl+F) and a live Start menu preview. Links open the matching Windows Settings page for everything Windows already controls. Open it from the tray icon, the Start menu's **EzShell settings** link or the **EzShell Settings** shortcut. |
 | Lightweight | No timers or polling when idle unless a feature needs them. Nothing is written to Windows at startup. The Start menu is built on first use and frees its memory after a few idle minutes (**Advanced → Trim memory when idle**). |
 | Safety | EzShell records the original value before changing it. **Advanced → Restore all Windows defaults** or uninstalling puts everything back. |
 
+## Depends on your Windows version
+
+Some Windows updates remove what a feature relies on. EzShell tells you in its settings where it can.
+
+- **Classic right-click menus:** Windows updates since November 2026 (KB5132061) need a second registry value, which EzShell now writes. Microsoft doesn't document it, so a later update may change it again.
+- **Classic Alt+Tab** (icon grid) only works before Windows 11 24H2.
+- **Taskbar style** (transparent, acrylic, blur; experimental) has no visible effect on current Windows 11 versions, because Windows draws the taskbar background itself.
+- **No web results in search:** newer Windows versions have their own switch for this. Use that one if you have it.
+
+## Known limits
+
+- Touch and pen taps on the Start button open the Windows Start menu. Mouse clicks and the Win key open the classic one.
+- While a program that runs as administrator is in front, Windows doesn't let EzShell see all input, so the Windows Start menu may open instead.
+- The Win key goes to the remote PC in Remote Desktop, VMware, Hyper-V, VirtualBox, Citrix Desktop Viewer and Parsec windows.
+- File search uses the Windows search index, so it only finds files in folders Windows indexes.
+- Hiding the taskbar for a maximized window hides it on every monitor: Windows has one auto-hide option for all of them.
+
 ## Works alongside Windows
 
-EzShell changes a Windows setting only when you flip that switch in EzShell. It reads the current state from Windows each time the settings window opens, and it never changes anything back on its own. For taskbar alignment, combining buttons, auto-hide, file extensions, tips and suggestions and similar options, use Windows Settings. EzShell's settings pages link to the right Windows page.
+EzShell changes a Windows setting only when you flip that switch in EzShell. It reads the current state from Windows each time the settings window opens, and it never changes anything back on its own. The one exception is **Hide the taskbar while a window is maximized**, which is off by default: while it is on, EzShell switches Windows' auto-hide option on and off for you, and puts it back when you turn it off or exit. For taskbar alignment, combining buttons, auto-hide, file extensions, tips and suggestions and similar options, use Windows Settings. EzShell's settings pages link to the right Windows page.
 
 ## Not included (needs Explorer injection)
 
@@ -62,6 +81,7 @@ Testing on real PCs is the most useful help right now: work through [TESTING.md]
 GitHub Actions builds the installer on every push and pull request ([RELEASING.md](RELEASING.md) describes the release channels). To build locally on Windows (needs the .NET 10 SDK and Inno Setup 6):
 
 ```powershell
+dotnet test tests/EzShell.Tests
 dotnet publish src/EzShell/EzShell.csproj -c Release -r win-x64 --self-contained -p:PublishReadyToRun=true -o out/publish
 & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\EzShell.iss
 ```
