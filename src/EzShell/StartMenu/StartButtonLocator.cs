@@ -629,6 +629,9 @@ internal sealed class StartButtonLocator : IDisposable
     /// busy / exclusive Direct3D / presentation, for the foreground window on this monitor.</item>
     /// <item>The foreground window covers the monitor and has no caption (borderless players and games).</item>
     /// </list>
+    /// Except for exclusive Direct3D, the last two do not count while the taskbar is slid in on top of that window:
+    /// the user then sees and clicks the taskbar. That is an auto-hide taskbar over a maximized window without a
+    /// caption (browsers, Electron apps); a real full-screen window has the taskbar below it.
     /// </summary>
     internal static bool IsFullScreenOver(POINT pt, IntPtr taskbar)
     {
@@ -644,6 +647,8 @@ internal sealed class StartButtonLocator : IDisposable
         int quns = RecentNotificationState();
         if (quns == QUNS_RUNNING_D3D_FULL_SCREEN) return true;
         if (!GetWindowRect(fg, out var r) || !Covers(r, m)) return false;
+        if (taskbar != IntPtr.Zero && GetWindowRect(taskbar, out var bar) && IsBarOnScreen(taskbar, bar)
+            && !IsAbove(fg, taskbar)) return false;
         if (quns is QUNS_BUSY or QUNS_PRESENTATION_MODE) return true;
         // A maximized window with a caption covers the whole monitor when the taskbar auto-hides; not full screen.
         // Captionless maximized windows are how many players and games go full screen: keep treating those as such.
@@ -695,6 +700,18 @@ internal sealed class StartButtonLocator : IDisposable
             if (IsCloaked(h)) continue;
             return true;
         }
+        return false;
+    }
+
+    /// <summary>
+    /// Whether a window is above the taskbar in z-order, whatever its styles (<see cref="IsCoveredInZOrder"/> skips
+    /// layered windows, which some games use). True as well when the walk is cut short: then nothing is known.
+    /// </summary>
+    private static bool IsAbove(IntPtr window, IntPtr taskbar)
+    {
+        IntPtr h = GetWindow(taskbar, GW_HWNDPREV);
+        for (int i = 0; h != IntPtr.Zero; i++, h = GetWindow(h, GW_HWNDPREV))
+            if (h == window || i >= 256) return true;
         return false;
     }
 
