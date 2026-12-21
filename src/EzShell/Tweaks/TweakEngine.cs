@@ -20,40 +20,51 @@ internal sealed class Tweak
     /// <summary>Registry values this tweak may touch that Ops can't reveal without reading the registry (for RestoreTweaks).</summary>
     public (string Key, string Name)[]? Also { get; init; }
     public bool NeedsRestart { get; init; }
-    /// <summary>Desired registry state for the given settings; no ops while the setting is null.</summary>
-    public required Func<AppSettings, List<Op>> Ops { get; init; }
-    /// <summary>Reads the current Windows state into the settings (always sets a non-null value).</summary>
-    public required Action<AppSettings> Capture { get; init; }
+    /// <summary>The switch in the settings.</summary>
+    public required Func<ExplorerSettings, bool?> Get { get; init; }
+    public required Action<ExplorerSettings, bool> Set { get; init; }
+    /// <summary>The registry changes that turn it on or off.</summary>
+    public required Func<bool, List<Op>> Ops { get; init; }
+    /// <summary>Whether Windows has it on now.</summary>
+    public required Func<bool> Capture { get; init; }
 }
 
 /// <summary>
 /// The few Windows values EzShell can change: File Explorer options Windows has no switch for. Windows is the
 /// source of truth: nothing here runs at startup. The settings window reads the live state when it opens
-/// (<see cref="CaptureCurrentState"/>) and writes only what the user switches there (<see cref="ApplyAll"/>).
+/// (<see cref="CaptureCurrentState"/>) and writes only what the user switches there (<see cref="ApplyAll"/>):
+/// a switch that still has the value last read from or written to Windows is left alone.
 /// Every value is backed up before EzShell first changes it, so it can be put back (<see cref="RestoreAll"/>).
 /// </summary>
 public static class TweakEngine
 {
     private const string SearchKey = @"Software\Microsoft\Windows\CurrentVersion\Search";
     private const string ClassicMenuRoot = @"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}";
+    /// <summary>Windows ignores the first override alone since the November 2026 update (KB5132061). Undocumented.</summary>
+    private const string ClassicMenuRoot2 = @"Software\Classes\CLSID\{51668040-5e31-4023-bbe3-149163bd80f1}";
+    private const string ClassicMenuId = "explorer.classicmenu";
+    private const string LastActiveClickId = "taskbar.lastactiveclick";
     private const string HomeClsid = @"Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}";
     private const string GalleryClsid = @"Software\Classes\CLSID\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}";
     private const string ExplorerKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer";
+    private const string AdvancedKey = ExplorerKey + @"\Advanced";
     private const string PinnedValue = "System.IsPinnedToNameSpaceTree";
 
     private static readonly object Gate = new();
 
-    private static List<Op> One(Op op) => new() { op };
+    /// <summary>
+    /// What each switch was when it was last read from or written to Windows. Anything can save the settings (a pin,
+    /// the theme), and on/off doesn't describe every registry state, so writing on every save would change values
+    /// the user never touched. Only a switch that differs from this is written.
+    /// </summary>
+    private static readonly Dictionary<string, bool?> Known = new();
 
-    private static List<Op> None() => new();
+    /// <summary>Hide = pin flag 0; show = remove the value (Windows' default).</summary>
+    private static List<Op> Pinned(string clsid, bool hide) =>
+        new() { hide ? Op.Dword(clsid, PinnedValue, 0) : Op.Delete(clsid, PinnedValue) };
 
-    /// <summary>Hide = pin flag 0; show = remove the value (Windows' default). Null = leave Windows alone.</summary>
-    private static List<Op> Pinned(string clsid, bool? hide) => hide switch
-    {
-        true => One(Op.Dword(clsid, PinnedValue, 0)),
-        false => One(Op.Delete(clsid, PinnedValue)),
-        null => None(),
-    };
+    /// <summary>An empty InprocServer32 for this user hides the machine-wide class, so Explorer can't load the new menu.</summary>
+    private static Op HideClass(string root) => new(OpType.Set, root + @"\InprocServer32", "", RegistryValueKind.String, "", root);
 
     private static readonly List<Tweak> Tweaks = BuildTweaks();
 
@@ -61,53 +72,57 @@ public static class TweakEngine
     {
         new Tweak
         {
-            Id = "explorer.classicmenu", Name = "Classic context menu", NeedsRestart = true,
-            Ops = s => s.Explorer.ClassicContextMenu switch
-            {
-                true => One(new Op(OpType.Set, ClassicMenuRoot + @"\InprocServer32", "", RegistryValueKind.String, "", ClassicMenuRoot)),
-                false => One(new Op(OpType.DeleteTree, ClassicMenuRoot, BackupRoot: ClassicMenuRoot)),
-                null => None(),
-            },
-            Capture = s => s.Explorer.ClassicContextMenu = RegIo.KeyExists(ClassicMenuRoot + @"\InprocServer32"),
+            Id = ClassicMenuId, Name = "Classic context menu", NeedsRestart = true,
+            Get = e => e.ClassicContextMenu, Set = (e, on) => e.ClassicContextMenu = on,
+            Ops = on => on
+                ? new() { HideClass(ClassicMenuRoot), HideClass(ClassicMenuRoot2) }
+                : new() { new Op(OpType.DeleteTree, ClassicMenuRoot, BackupRoot: ClassicMenuRoot),
+                          new Op(OpType.DeleteTree, ClassicMenuRoot2, BackupRoot: ClassicMenuRoot2) },
+            // The first key alone counts as on: that is what earlier EzShell versions and most guides write.
+            Capture = () => RegIo.KeyExists(ClassicMenuRoot + @"\InprocServer32"),
         },
         new Tweak
         {
             Id = "explorer.hidehome", Name = "Hide Home in navigation pane", NeedsRestart = true,
-            Ops = s => Pinned(HomeClsid, s.Explorer.HideHomeInNavPane),
-            Capture = s => s.Explorer.HideHomeInNavPane = RegIo.GetDword(HomeClsid, PinnedValue) == 0,
+            Get = e => e.HideHomeInNavPane, Set = (e, on) => e.HideHomeInNavPane = on,
+            Ops = on => Pinned(HomeClsid, on),
+            Capture = () => RegIo.GetDword(HomeClsid, PinnedValue) == 0,
         },
         new Tweak
         {
             Id = "explorer.hidegallery", Name = "Hide Gallery in navigation pane", NeedsRestart = true,
-            Ops = s => Pinned(GalleryClsid, s.Explorer.HideGalleryInNavPane),
-            Capture = s => s.Explorer.HideGalleryInNavPane = RegIo.GetDword(GalleryClsid, PinnedValue) == 0,
+            Get = e => e.HideGalleryInNavPane, Set = (e, on) => e.HideGalleryInNavPane = on,
+            Ops = on => Pinned(GalleryClsid, on),
+            Capture = () => RegIo.GetDword(GalleryClsid, PinnedValue) == 0,
         },
         new Tweak
         {
             Id = "explorer.websearch", Name = "Web search in Start", NeedsRestart = true,
+            Get = e => e.DisableWebSearchInStart, Set = (e, on) => e.DisableWebSearchInStart = on,
             Also = new[] { (SearchKey, "BingSearchEnabled"), (SearchKey, "CortanaConsent") },
             // HKCU\Software\Policies is read-only for standard users, so use the per-user Search values.
             // When off, only remove values that are 0 (what we write); never delete a user's own non-zero value.
-            Ops = s => s.Explorer.DisableWebSearchInStart switch
-            {
-                true => new List<Op> { Op.Dword(SearchKey, "BingSearchEnabled", 0), Op.Dword(SearchKey, "CortanaConsent", 0) },
-                false => new[] { "BingSearchEnabled", "CortanaConsent" }
+            Ops = on => on
+                ? new() { Op.Dword(SearchKey, "BingSearchEnabled", 0), Op.Dword(SearchKey, "CortanaConsent", 0) }
+                : new[] { "BingSearchEnabled", "CortanaConsent" }
                     .Where(n => RegIo.GetDword(SearchKey, n) == 0).Select(n => Op.Delete(SearchKey, n)).ToList(),
-                null => None(),
-            },
-            Capture = s => s.Explorer.DisableWebSearchInStart = RegIo.GetDword(SearchKey, "BingSearchEnabled") == 0,
+            Capture = () => RegIo.GetDword(SearchKey, "BingSearchEnabled") == 0,
         },
         new Tweak
         {
             Id = "explorer.classicalttab", Name = "Classic Alt+Tab", NeedsRestart = true,
+            Get = e => e.ClassicAltTab, Set = (e, on) => e.ClassicAltTab = on,
             // 1 = classic grid; absent = modern. Off deletes the value.
-            Ops = s => s.Explorer.ClassicAltTab switch
-            {
-                true => One(Op.Dword(ExplorerKey, "AltTabSettings", 1)),
-                false => One(Op.Delete(ExplorerKey, "AltTabSettings")),
-                null => None(),
-            },
-            Capture = s => s.Explorer.ClassicAltTab = RegIo.GetDword(ExplorerKey, "AltTabSettings") == 1,
+            Ops = on => new() { on ? Op.Dword(ExplorerKey, "AltTabSettings", 1) : Op.Delete(ExplorerKey, "AltTabSettings") },
+            Capture = () => RegIo.GetDword(ExplorerKey, "AltTabSettings") == 1,
+        },
+        new Tweak
+        {
+            Id = LastActiveClickId, Name = "Taskbar button opens the last used window", NeedsRestart = true,
+            Get = e => e.LastActiveClick, Set = (e, on) => e.LastActiveClick = on,
+            // 1 = go to the last used window; absent = show the window previews. Off deletes the value.
+            Ops = on => new() { on ? Op.Dword(AdvancedKey, "LastActiveClick", 1) : Op.Delete(AdvancedKey, "LastActiveClick") },
+            Capture = () => RegIo.GetDword(AdvancedKey, "LastActiveClick") == 1,
         },
     };
 
@@ -121,14 +136,51 @@ public static class TweakEngine
     {
         foreach (var t in Tweaks)
         {
-            try { t.Capture(settings); }
-            catch (Exception ex) { Log.Error($"Capture of '{t.Id}' failed", ex); }
+            bool? state;
+            try
+            {
+                bool on = t.Capture();
+                t.Set(settings.Explorer, on);
+                state = on;
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"Capture of '{t.Id}' failed", ex);
+                state = t.Get(settings.Explorer); // unread, but still only written when the user flips it
+            }
+            lock (Known) Known[t.Id] = state;
         }
     }
 
     /// <summary>
-    /// Writes each tweak whose setting is non-null and differs from the registry (null = leave Windows alone).
-    /// Never throws.
+    /// True when classic context menus were turned on without the second key that newer Windows updates need
+    /// (by an earlier EzShell version or another tool).
+    /// </summary>
+    public static bool ClassicMenuIncomplete()
+    {
+        try
+        {
+            return RegIo.KeyExists(ClassicMenuRoot + @"\InprocServer32") && !RegIo.KeyExists(ClassicMenuRoot2 + @"\InprocServer32");
+        }
+        catch (Exception ex) { Log.Warn("Checking the classic context menu keys failed: " + ex.Message); return false; }
+    }
+
+    /// <summary>Makes the next <see cref="ApplyAll"/> write the classic context menu switch again, adding what is missing.</summary>
+    public static void RepairClassicMenu()
+    {
+        lock (Known) Known.Remove(ClassicMenuId);
+    }
+
+    /// <summary>True when EzShell changed the "last used window" value and it still differs from its original.</summary>
+    public static bool ChangedLastActiveClick()
+    {
+        try { return RegistryBackup.Any(EntriesOf(Tweaks.First(t => t.Id == LastActiveClickId))); }
+        catch (Exception ex) { Log.Warn("Reading the tweak backup failed: " + ex.Message); return false; }
+    }
+
+    /// <summary>
+    /// Writes each tweak whose switch was changed since it was last read or applied (null = leave Windows alone).
+    /// A failed one is tried again on the next call. Never throws.
     /// </summary>
     public static ApplyResult ApplyAll(AppSettings settings, bool restartExplorerIfNeeded)
     {
@@ -137,11 +189,18 @@ public static class TweakEngine
         {
             foreach (var t in Tweaks)
             {
+                bool? known;
+                bool hasKnown;
+                lock (Known) hasKnown = Known.TryGetValue(t.Id, out known);
+                if (t.Get(settings.Explorer) is not bool wanted || (hasKnown && known == wanted)) continue;
                 try
                 {
                     bool changed = false;
-                    foreach (var op in t.Ops(settings))
+                    foreach (var op in t.Ops(wanted))
                         changed |= ApplyOp(op);
+                    lock (Known) Known[t.Id] = wanted;
+                    try { RegistryBackup.DropRestored(EntriesOf(t)); }
+                    catch (Exception ex) { Log.Warn($"Tidying the backup of '{t.Id}' failed: {ex.Message}"); }
                     if (changed)
                     {
                         result.Changed.Add(t.Id);
@@ -172,26 +231,29 @@ public static class TweakEngine
 
     /// <summary>
     /// Puts back every value EzShell ever changed (every backup entry, including ones written by older versions
-    /// for settings that no longer exist), then restarts Explorer once. Never throws.
+    /// for settings that no longer exist), then restarts Explorer once. Never throws; returns false when something
+    /// couldn't be put back.
     /// </summary>
-    public static void RestoreAll()
+    public static bool RestoreAll()
     {
         try
         {
             int count;
-            lock (Gate) count = RegistryBackup.RestoreAll();
-            Log.Info($"Restored {count} registry entries");
+            bool complete;
+            lock (Gate) (count, complete) = RegistryBackup.RestoreAll();
+            Log.Info($"Restored {count} registry entries{(complete ? "" : ", but not all of them")}");
             if (count > 0)
             {
                 NativeMethods.BroadcastSettingChange();
                 ExplorerRestart.Restart();
             }
+            return complete;
         }
-        catch (Exception ex) { Log.Error("RestoreAll failed", ex); }
+        catch (Exception ex) { Log.Error("RestoreAll failed", ex); return false; }
     }
 
     /// <summary>
-    /// Reverts only the values EzShell backed up for the current tweaks ("Reset this page"), then restarts
+    /// Reverts only the values EzShell backed up for the Explorer page's tweaks ("Reset page"), then restarts
     /// Explorer if one was reverted (and <paramref name="restartExplorerIfNeeded"/>). Returns the number of
     /// restored registry entries. Never throws; blocks (registry + possibly Explorer restart), so call off the UI thread.
     /// </summary>
@@ -205,10 +267,8 @@ public static class TweakEngine
             {
                 foreach (var t in Tweaks)
                 {
-                    var (values, trees) = KeysOf(t);
-                    int n = RegistryBackup.RevertMatching(e => e.Type == "tree"
-                        ? trees.Contains(e.Key)
-                        : values.Contains(e.Key + "\\" + e.Name));
+                    if (t.Id == LastActiveClickId) continue; // its switch is on the Taskbar page
+                    int n = RegistryBackup.RevertMatching(EntriesOf(t));
                     if (n == 0) continue;
                     count += n;
                     needsRestart |= t.NeedsRestart;
@@ -225,6 +285,13 @@ public static class TweakEngine
         catch (Exception ex) { Log.Error("RestoreTweaks failed", ex); return 0; }
     }
 
+    /// <summary>Matches the backup entries that belong to a tweak.</summary>
+    private static Func<BackupEntry, bool> EntriesOf(Tweak t)
+    {
+        var (values, trees) = KeysOf(t);
+        return e => e.Type == "tree" ? trees.Contains(e.Key) : values.Contains(e.Key + "\\" + e.Name);
+    }
+
     /// <summary>
     /// Every (key\name) value and tree root a tweak can touch: probes Ops with every switch on and every switch
     /// off, plus the explicitly declared <see cref="Tweak.Also"/> values.
@@ -237,13 +304,7 @@ public static class TweakEngine
         {
             try
             {
-                var probe = new AppSettings();
-                probe.Explorer.ClassicContextMenu = on;
-                probe.Explorer.HideHomeInNavPane = on;
-                probe.Explorer.HideGalleryInNavPane = on;
-                probe.Explorer.DisableWebSearchInStart = on;
-                probe.Explorer.ClassicAltTab = on;
-                foreach (var op in t.Ops(probe))
+                foreach (var op in t.Ops(on))
                 {
                     if (op.BackupRoot != null || op.Type == OpType.DeleteTree) trees.Add(op.BackupRoot ?? op.Key);
                     else values.Add(op.Key + "\\" + op.Name);

@@ -5,6 +5,11 @@ namespace EzShell.Core;
 /// <summary>Windows version details for the log, so reports can be matched to 23H2 / 24H2 behaviour.</summary>
 public static class SystemInfo
 {
+    /// <summary>Windows 11 24H2, the first version that ignores the classic Alt+Tab value.</summary>
+    private const int Build24H2 = 26100;
+
+    public static bool HasClassicAltTab => Environment.OSVersion.Version.Build < Build24H2;
+
     public static string Describe()
     {
         try
