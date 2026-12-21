@@ -5,7 +5,7 @@
 [![Latest release](https://img.shields.io/github/v/release/EZPowerShell/EzShell?include_prereleases&label=release)](https://github.com/EZPowerShell/EzShell/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A classic Start menu and a few extras for Windows 11. EzShell adds what Windows 11 doesn't offer and works alongside Windows' own Settings. It doesn't replace or take over settings Windows already has. Free and open source, in the spirit of tools like StartAllBack, and built without injecting code into Explorer.
+A classic Start menu and a few extras for Windows 11. EzShell adds what Windows 11 doesn't offer and works alongside Windows' own Settings. It doesn't replace or take over settings Windows already has. Free and open source, and built without injecting code into Explorer.
 
 > EzShell is in early testing. It only changes per-user settings and can undo them, but create a restore point before you try it.
 
@@ -36,7 +36,7 @@ EzShell changes a Windows setting only when you flip that switch in EzShell. It 
 
 ## Not included (needs Explorer injection)
 
-Taskbar labels and icon sizes, Windows 7 tray, restyled Explorer command bar and ribbon, and rounded or acrylic classic menus. StartAllBack patches Explorer's own code for these; EzShell deliberately doesn't. Recent versions of Windows 11 let you move the taskbar in Windows Settings.
+Taskbar labels and icon sizes, Windows 7 tray, restyled Explorer command bar and ribbon, and rounded or acrylic classic menus. These need code running inside Explorer itself, which EzShell deliberately avoids. Recent versions of Windows 11 let you move the taskbar in Windows Settings.
 
 ## Troubleshooting
 
@@ -70,4 +70,4 @@ dotnet publish src/EzShell/EzShell.csproj -c Release -r win-x64 --self-contained
 
 [MIT](LICENSE). EzShell is provided as is, with no warranty.
 
-EzShell is an independent project. It is not affiliated with, endorsed by or derived from StartAllBack or Microsoft. Windows is a trademark of the Microsoft group of companies; other names belong to their owners. The self-contained build includes the [.NET runtime](https://github.com/dotnet/runtime) (MIT License), and the installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php).
+EzShell is an independent project. It is not affiliated with, endorsed by or derived from Microsoft or any other Start menu product. Windows is a trademark of the Microsoft group of companies; other names belong to their owners. The self-contained build includes the [.NET runtime](https://github.com/dotnet/runtime) (MIT License), and the installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php).
