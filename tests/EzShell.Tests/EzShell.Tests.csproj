@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\EzShell\EzShell.csproj" />
+    <!-- The app is built for x64 Windows; a test process on, say, an Arm Mac can't load that. -->
+    <ProjectReference Update="..\..\src\EzShell\EzShell.csproj" Condition="'$(OS)' != 'Windows_NT'" AdditionalProperties="PlatformTarget=AnyCPU" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+  <!-- Elsewhere than on Windows there is no WPF runtime: don't ask for it, so the tests that don't need it still run.
+       The others are marked [WindowsFact] and skipped. -->
+  <Target Name="RunWithoutWpfRuntime" BeforeTargets="GenerateBuildRuntimeConfigurationFiles" Condition="'$(OS)' != 'Windows_NT'">
+    <ItemGroup>
+      <RuntimeFramework Remove="@(RuntimeFramework)" Condition="'%(RuntimeFramework.FrameworkName)' != 'Microsoft.NETCore.App'" />
+    </ItemGroup>
+  </Target>
+</Project>

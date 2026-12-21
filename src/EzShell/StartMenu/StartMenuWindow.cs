@@ -2043,7 +2043,7 @@ internal sealed class StartMenuWindow : Window
         try
         {
             var order = PinnedOrder();
-            if (!MovePin(order, path, index)) return;
+            if (!PinList.Move(order, path, index)) return;
             var list = _settings.StartMenu.PinnedItems ??= new List<string>();
             list.Clear();
             list.AddRange(order);
@@ -2051,21 +2051,6 @@ internal sealed class StartMenuWindow : Window
         }
         catch (Exception ex) { Log.Error("Saving pinned items failed", ex); }
         RebuildMainView();
-    }
-
-    /// <summary>Puts <paramref name="path"/> before the item now at <paramref name="index"/>. False if nothing changes.</summary>
-    internal static bool MovePin(List<string> order, string path, int index)
-    {
-        int old = order.FindIndex(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
-        if (old >= 0)
-        {
-            if (index == old || index == old + 1) return false;
-            path = order[old];
-            order.RemoveAt(old);
-            if (old < index) index--;
-        }
-        order.Insert(Math.Clamp(index, 0, order.Count), path);
-        return true;
     }
 
     private static void RunSafely(string what, Action a)

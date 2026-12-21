@@ -50,6 +50,9 @@
     <AssemblyMetadata Include="UpdateChannel" Value="$(EzShellChannel)" Condition="'$(EzShellChannel)' != ''" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="EzShell.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <Resource Include="Assets\EzShell.ico" />
   </ItemGroup>
 </Project>
