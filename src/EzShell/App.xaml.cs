@@ -14,12 +14,13 @@ namespace EzShell;
 /// Entry point. Command line:
 ///   (none)        run the background host (tray icon, classic Start menu, taskbar features)
 ///   --settings    open the settings window (in the running instance if there is one)
-///   --exit        ask a running instance to quit (used by the installer)
+///   --exit        ask a running instance to quit
 ///   --restore     undo every tweak EzShell made and remove autostart, then quit (used by the uninstaller);
 ///                 exit code 1 when something couldn't be put back
 /// </summary>
 public partial class App : Application
 {
+    // installer\EzShell.iss uses the mutex and the exit event by name to close a running copy.
     private const string MutexName = @"Local\EzShell.SingleInstance";
     private const string ShowSettingsEventName = @"Local\EzShell.ShowSettings";
     private const string ExitEventName = @"Local\EzShell.Exit";

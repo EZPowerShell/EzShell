@@ -32,7 +32,7 @@ public sealed record UpdateInfo(string Version, string ReleasePageUrl, string Se
 /// <summary>
 /// Updates EzShell from the GitHub releases of EZPowerShell/EzShell: finds a newer installer for the chosen
 /// channel, downloads it, checks it against the release's SHA256SUMS.txt and runs it silently. The installer
-/// closes this copy (EzShell.exe --exit) and starts the new one. Only installed copies update themselves; the
+/// closes this copy and starts the new one. Only installed copies update themselves; the
 /// portable zip opens the release page instead.
 /// Nothing is sent but the HTTPS requests to api.github.com (and the download redirect to GitHub's file
 /// storage), with an optional read-only token while the repository is private.
@@ -204,7 +204,7 @@ public static class Updater
 
             Set(UpdateStatus.Installing, $"Installing EzShell {info.Version}. EzShell will restart…");
             Log.Info($"Installing update {info.Version} from {path}");
-            // /VERYSILENT: no wizard. The installer runs "EzShell.exe --exit" to close this copy and, because it
+            // /VERYSILENT: no wizard. The installer asks this copy to exit and, because it
             // is silent, starts the new one when it's done (see installer\EzShell.iss).
             // /DIR: update this copy where it is, also when it was installed in another folder than the default.
             string dir = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
