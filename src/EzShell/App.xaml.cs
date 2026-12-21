@@ -110,7 +110,7 @@ public partial class App : Application
             // Without this, an exception here is swallowed by OnDispatcherUnhandledException and leaves an
             // invisible process (no tray icon) that holds the single-instance mutex until logoff.
             Log.Error("Fatal error during startup", ex);
-            MessageBox.Show($"EzShell could not start:\n\n{ex.Message}\n\nDetails are in {AppSettings.DataDir}\\ezshell.log",
+            MessageBox.Show(L.F("EzShell could not start:\n\n{0}\n\nDetails are in {1}", ex.Message, AppSettings.DataDir + "\\ezshell.log"),
                 "EzShell", MessageBoxButton.OK, MessageBoxImage.Error);
             ExitApp();
             return;
@@ -124,6 +124,7 @@ public partial class App : Application
     {
         Log.Info($"EzShell {typeof(App).Assembly.GetName().Version} starting on {SystemInfo.Describe()}");
         _settings = AppSettings.Load();
+        L.Init(_settings.General.Language);
 
         bool firstRun = !_settings.General.FirstRunCompleted && !_settings.FileUnreadable;
         if (firstRun)
@@ -165,8 +166,8 @@ public partial class App : Application
 
         CreateTray();
         if (_settings.FileUnreadable && _tray is { Visible: true })
-            _tray.ShowBalloonTip(10_000, "EzShell couldn't read your settings",
-                "Another program may be using the file. EzShell runs with its standard settings for now and won't overwrite yours. Exit EzShell and start it again to try once more.",
+            _tray.ShowBalloonTip(10_000, L.T("EzShell couldn't read your settings"),
+                L.T("Another program may be using the file. EzShell runs with its standard settings for now and won't overwrite yours. Exit EzShell and start it again to try once more."),
                 WinForms.ToolTipIcon.Warning);
         StartUpdateChecks();
         ListenForSignals();
@@ -216,8 +217,8 @@ public partial class App : Application
         if (!notify || found == null || found.Version == _notifiedVersion || _tray is not { Visible: true }) return;
         _notifiedVersion = found.Version;
         _balloonIsUpdate = true;
-        _tray.ShowBalloonTip(10_000, $"EzShell {found.Version} is available",
-            Updater.IsInstalled ? "Click here to install it. EzShell will restart by itself." : "Click here to open the download page.",
+        _tray.ShowBalloonTip(10_000, L.F("EzShell {0} is available", found.Version),
+            Updater.IsInstalled ? L.T("Click here to install it. EzShell will restart by itself.") : L.T("Click here to open the download page."),
             WinForms.ToolTipIcon.Info);
     }
 
@@ -231,7 +232,7 @@ public partial class App : Application
         if (!installed && _tray is { Visible: true })
         {
             _balloonIsUpdate = false;
-            _tray.ShowBalloonTip(10_000, "EzShell couldn't update", Updater.Message, WinForms.ToolTipIcon.Warning);
+            _tray.ShowBalloonTip(10_000, L.T("EzShell couldn't update"), Updater.Message, WinForms.ToolTipIcon.Warning);
         }
     }
 
@@ -240,19 +241,19 @@ public partial class App : Application
         if (_updateMenuItem == null) return;
         var info = Updater.Status == UpdateStatus.Available ? Updater.Available : null;
         _updateMenuItem.Visible = info != null;
-        if (info != null) _updateMenuItem.Text = $"Install EzShell {info.Version}";
+        if (info != null) _updateMenuItem.Text = L.F("Install EzShell {0}", info.Version);
     }
 
     private void CreateTray()
     {
         var menu = new WinForms.ContextMenuStrip();
-        menu.Items.Add("Open Start menu", null, (_, _) => _startMenu?.Toggle());
-        menu.Items.Add("Settings…", null, (_, _) => ShowSettings());
-        menu.Items.Add("Restart Explorer", null, (_, _) => RestartExplorerFromTray());
-        _updateMenuItem = new WinForms.ToolStripMenuItem("Install update", null, (_, _) => _ = InstallUpdateAsync()) { Visible = false };
+        menu.Items.Add(L.T("Open Start menu"), null, (_, _) => _startMenu?.Toggle());
+        menu.Items.Add(L.T("Settings…"), null, (_, _) => ShowSettings());
+        menu.Items.Add(L.T("Restart Explorer"), null, (_, _) => RestartExplorerFromTray());
+        _updateMenuItem = new WinForms.ToolStripMenuItem(L.T("Install update"), null, (_, _) => _ = InstallUpdateAsync()) { Visible = false };
         menu.Items.Add(_updateMenuItem);
         menu.Items.Add(new WinForms.ToolStripSeparator());
-        menu.Items.Add("Exit EzShell", null, (_, _) => ExitApp());
+        menu.Items.Add(L.T("Exit EzShell"), null, (_, _) => ExitApp());
 
         _tray = new WinForms.NotifyIcon
         {
@@ -286,7 +287,7 @@ public partial class App : Application
         _askingExplorerRestart = true;
         try
         {
-            var ok = MessageBox.Show("Restart Explorer now?\n\nThe taskbar disappears for a moment, and open File Explorer windows will close.",
+            var ok = MessageBox.Show(L.T("Restart Explorer now?\n\nThe taskbar disappears for a moment, and open File Explorer windows will close."),
                 "EzShell", MessageBoxButton.YesNo, MessageBoxImage.Question);
             // Off the UI thread: it takes seconds, and the keyboard and mouse hooks need this thread to respond.
             if (ok == MessageBoxResult.Yes) _explorerRestart = Task.Run(ExplorerRestart.Restart);
@@ -420,7 +421,7 @@ public partial class App : Application
             Log.Error("Could not open the settings window", ex);
             _settingsWindow = null;
             _settingsOpen = false;
-            MessageBox.Show($"The settings window could not open:\n\n{ex.Message}", "EzShell",
+            MessageBox.Show(L.F("The settings window could not open:\n\n{0}", ex.Message), "EzShell",
                 MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }

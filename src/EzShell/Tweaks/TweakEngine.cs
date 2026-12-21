@@ -72,7 +72,7 @@ public static class TweakEngine
     {
         new Tweak
         {
-            Id = ClassicMenuId, Name = "Classic context menu", NeedsRestart = true,
+            Id = ClassicMenuId, Name = L.T("Classic context menu"), NeedsRestart = true,
             Get = e => e.ClassicContextMenu, Set = (e, on) => e.ClassicContextMenu = on,
             Ops = on => on
                 ? new() { HideClass(ClassicMenuRoot), HideClass(ClassicMenuRoot2) }
@@ -83,21 +83,21 @@ public static class TweakEngine
         },
         new Tweak
         {
-            Id = "explorer.hidehome", Name = "Hide Home in navigation pane", NeedsRestart = true,
+            Id = "explorer.hidehome", Name = L.T("Hide Home in navigation pane"), NeedsRestart = true,
             Get = e => e.HideHomeInNavPane, Set = (e, on) => e.HideHomeInNavPane = on,
             Ops = on => Pinned(HomeClsid, on),
             Capture = () => RegIo.GetDword(HomeClsid, PinnedValue) == 0,
         },
         new Tweak
         {
-            Id = "explorer.hidegallery", Name = "Hide Gallery in navigation pane", NeedsRestart = true,
+            Id = "explorer.hidegallery", Name = L.T("Hide Gallery in navigation pane"), NeedsRestart = true,
             Get = e => e.HideGalleryInNavPane, Set = (e, on) => e.HideGalleryInNavPane = on,
             Ops = on => Pinned(GalleryClsid, on),
             Capture = () => RegIo.GetDword(GalleryClsid, PinnedValue) == 0,
         },
         new Tweak
         {
-            Id = "explorer.websearch", Name = "Web search in Start", NeedsRestart = true,
+            Id = "explorer.websearch", Name = L.T("Web search in Start"), NeedsRestart = true,
             Get = e => e.DisableWebSearchInStart, Set = (e, on) => e.DisableWebSearchInStart = on,
             Also = new[] { (SearchKey, "BingSearchEnabled"), (SearchKey, "CortanaConsent") },
             // HKCU\Software\Policies is read-only for standard users, so use the per-user Search values.
@@ -110,7 +110,7 @@ public static class TweakEngine
         },
         new Tweak
         {
-            Id = "explorer.classicalttab", Name = "Classic Alt+Tab", NeedsRestart = true,
+            Id = "explorer.classicalttab", Name = L.T("Classic Alt+Tab"), NeedsRestart = true,
             Get = e => e.ClassicAltTab, Set = (e, on) => e.ClassicAltTab = on,
             // 1 = classic grid; absent = modern. Off deletes the value.
             Ops = on => new() { on ? Op.Dword(ExplorerKey, "AltTabSettings", 1) : Op.Delete(ExplorerKey, "AltTabSettings") },
@@ -118,7 +118,7 @@ public static class TweakEngine
         },
         new Tweak
         {
-            Id = LastActiveClickId, Name = "Taskbar button opens the last used window", NeedsRestart = true,
+            Id = LastActiveClickId, Name = L.T("Taskbar button opens the last used window"), NeedsRestart = true,
             Get = e => e.LastActiveClick, Set = (e, on) => e.LastActiveClick = on,
             // 1 = go to the last used window; absent = show the window previews. Off deletes the value.
             Ops = on => new() { on ? Op.Dword(AdvancedKey, "LastActiveClick", 1) : Op.Delete(AdvancedKey, "LastActiveClick") },
@@ -212,12 +212,12 @@ public static class TweakEngine
                 {
                     Log.Warn($"Tweak '{t.Id}' blocked: {ex.Message}");
                     result.Failures.Add(new TweakFailure(t.Id, t.Name,
-                        $"{t.Name}: couldn't change — Windows blocks this value, so it stays as Windows has it"));
+                        L.F("{0}: couldn't change. Windows blocks this value, so it stays as Windows has it.", t.Name)));
                 }
                 catch (Exception ex)
                 {
                     Log.Error($"Tweak '{t.Id}' failed", ex);
-                    result.Failures.Add(new TweakFailure(t.Id, t.Name, $"{t.Name}: couldn't change ({ex.Message})"));
+                    result.Failures.Add(new TweakFailure(t.Id, t.Name, L.F("{0}: couldn't change ({1})", t.Name, ex.Message)));
                 }
             }
         }

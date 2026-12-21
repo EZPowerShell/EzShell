@@ -301,18 +301,17 @@ public sealed class TaskbarStyler : IDisposable
         {
             LogApply($"Taskbar style {style} applied to {_handles.Count} taskbar(s) [{where}], but this taskbar draws " +
                      $"its own XAML background over it (build {OsBuild()}), so it has no visible effect; not re-applying");
-            SetStatus($"Not supported on this Windows build ({OsBuild()}): Windows 11 draws the taskbar background itself, " +
-                      "on top of this style, so nothing changes. Changing that would mean injecting code into Explorer, which EzShell doesn't do.");
+            SetStatus(L.F("Not supported on this Windows build ({0}): Windows 11 draws the taskbar background itself, on top of this style, so nothing changes. Changing that would mean injecting code into Explorer, which EzShell doesn't do.", OsBuild()));
         }
         else if (failed > 0 && ok == 0)
         {
             LogApply($"Taskbar style {style}: Windows refused it on all {_handles.Count} taskbar(s) [{where}]");
-            SetStatus($"Windows refused this style (error {firstError}). See the log for details.");
+            SetStatus(L.F("Windows refused this style (error {0}). See the log for details.", firstError));
         }
         else
         {
             LogApply($"Taskbar style {style} applied to {_handles.Count} taskbar(s) [{where}]");
-            SetStatus(failed > 0 ? $"Applied to {ok} of {_handles.Count} taskbars; Windows refused the rest (error {firstError})." : null);
+            SetStatus(failed > 0 ? L.F("Applied to {0} of {1} taskbars; Windows refused the rest (error {2}).", ok, _handles.Count, firstError) : null);
         }
         UpdateWatching();
     }
@@ -337,7 +336,7 @@ public sealed class TaskbarStyler : IDisposable
         {
             var main = NativeMethods.FindWindow("Shell_TrayWnd", null);
             if (main == IntPtr.Zero || !XamlDrawsBackground(main)) return null;
-            return $"Probably has no effect on this Windows build ({OsBuild()}): Windows 11 draws the taskbar background itself, on top of this style.";
+            return L.F("Probably has no effect on this Windows build ({0}): Windows 11 draws the taskbar background itself, on top of this style.", OsBuild());
         }
         catch { return null; }
     }

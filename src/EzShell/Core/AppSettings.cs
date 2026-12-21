@@ -139,6 +139,8 @@ public sealed class ExplorerSettings
 
 public sealed class GeneralSettings
 {
+    /// <summary>A code from <see cref="L.Available"/>; empty = the language Windows is shown in.</summary>
+    public string Language { get; set; } = "";
     public bool RunAtStartup { get; set; } = true;
     public bool ShowTrayIcon { get; set; } = true;
     /// <summary>Give memory back to Windows when EzShell is idle (Start menu closed).</summary>
@@ -326,6 +328,7 @@ public sealed class AppSettings
         if (!Enum.IsDefined(StartMenu.Skin)) StartMenu.Skin = MenuSkin.Modern;
         if (!Enum.IsDefined(StartMenu.Size)) StartMenu.Size = MenuSize.Normal;
         if (!Enum.IsDefined(Taskbar.Appearance)) Taskbar.Appearance = TaskbarAppearance.Default;
+        if (!L.Available.Any(l => l.Code == General.Language)) General.Language = "";
         if (!Enum.IsDefined(General.UpdateChannel)) General.UpdateChannel = UpdateChannel.Auto;
 
         StartMenu.PinnedItems = (StartMenu.PinnedItems ?? new())

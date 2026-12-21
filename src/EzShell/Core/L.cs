@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Markup;
 
 namespace EzShell.Core;
 
@@ -86,4 +87,13 @@ internal static class L
     {
         if (o.ReadLocalValue(p) is string text && s_texts.TryGetValue(text, out var t)) o.SetCurrentValue(p, t);
     }
+}
+
+/// <summary>For texts inside control templates, which <see cref="L.Apply"/> can't reach: {core:T 'English text'}.</summary>
+[MarkupExtensionReturnType(typeof(string))]
+public sealed class TExtension(string text) : MarkupExtension
+{
+    [ConstructorArgument("text")]
+    public string Text { get; } = text;
+    public override object ProvideValue(IServiceProvider serviceProvider) => L.T(Text);
 }

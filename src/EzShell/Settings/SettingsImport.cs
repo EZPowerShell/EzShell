@@ -22,24 +22,24 @@ internal static class SettingsImport
             using (var doc = JsonDocument.Parse(text))
             {
                 if (doc.RootElement.ValueKind != JsonValueKind.Object)
-                    throw new InvalidDataException("This doesn't look like an EzShell settings file.");
+                    throw new InvalidDataException(L.T("This doesn't look like an EzShell settings file."));
                 // Same letter-case rule as AppSettings.JsonOptions, which reads the file below.
                 var present = doc.RootElement.EnumerateObject()
                     .Where(p => p.Value.ValueKind == JsonValueKind.Object).Select(p => p.Name)
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
                 int found = Sections.Count(present.Contains);
-                if (found == 0) throw new InvalidDataException("This doesn't look like an EzShell settings file.");
-                if (found < Sections.Length) throw new InvalidDataException("The file is missing some of the settings, so nothing was imported.");
+                if (found == 0) throw new InvalidDataException(L.T("This doesn't look like an EzShell settings file."));
+                if (found < Sections.Length) throw new InvalidDataException(L.T("The file is missing some of the settings, so nothing was imported."));
             }
             return JsonSerializer.Deserialize<AppSettings>(text, AppSettings.JsonOptions)?.Normalize()
-                ?? throw new InvalidDataException("The file is empty.");
+                ?? throw new InvalidDataException(L.T("The file is empty."));
         }
         catch (JsonException ex)
         {
             Log.Warn("Import: " + ex.Message);
             throw new InvalidDataException(ex.Path is { Length: > 2 } path
-                ? $"The file has a value EzShell doesn't know ({path.TrimStart('$', '.')}). It may come from a newer version."
-                : "The file is damaged.");
+                ? L.F("The file has a value EzShell doesn't know ({0}). It may come from a newer version.", path.TrimStart('$', '.'))
+                : L.T("The file is damaged."));
         }
     }
 
