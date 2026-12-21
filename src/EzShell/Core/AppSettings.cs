@@ -12,6 +12,8 @@ public enum TaskbarAppearance { Default, Transparent, Acrylic, Blur, Opaque }
 /// <summary>Where the mouse wheel changes the volume: nowhere, anywhere over the taskbar, or only over the tray/clock area.</summary>
 public enum WheelVolumeMode { Off, Taskbar, TrayArea }
 public enum MenuSize { Compact, Normal, Large }
+/// <summary>Colors of the classic menu. Modern = Windows' own light/dark theme and accent; Custom = the user's three colors.</summary>
+public enum MenuSkin { Modern, Aero, Classic, Custom }
 
 /// <summary>A user-chosen folder shown in the Start menu's right column ("Quick Launch"-style).</summary>
 public sealed class CustomFolder
@@ -55,6 +57,12 @@ public sealed class StartMenuSettings
     public bool ShowSearchBox { get; set; } = true;
     /// <summary>Search results include Settings and Control Panel pages, not only apps.</summary>
     public bool SearchIncludesSettings { get; set; } = true;
+    /// <summary>Search results include files and folders from the Windows Search index.</summary>
+    public bool SearchIncludesFiles { get; set; } = true;
+    /// <summary>Pinned and recent programs offer the files last opened with them.</summary>
+    public bool ShowRecentFiles { get; set; } = true;
+    /// <summary>Newly installed programs are marked in All Programs until they are started once.</summary>
+    public bool HighlightNewPrograms { get; set; } = true;
     public bool ShowAllPrograms { get; set; } = true;
     /// <summary>Account picture and name at the top of the right column.</summary>
     public bool ShowUserHeader { get; set; } = true;
@@ -64,6 +72,11 @@ public sealed class StartMenuSettings
     /// <summary>Open/close animation.</summary>
     public bool Animations { get; set; } = true;
     public MenuSize Size { get; set; } = MenuSize.Normal;
+    public MenuSkin Skin { get; set; } = MenuSkin.Modern;
+    /// <summary>Colors of <see cref="MenuSkin.Custom"/>, "#RRGGBB".</summary>
+    public string CustomBackgroundColor { get; set; } = "#1F2A3A";
+    public string CustomTextColor { get; set; } = "#FFFFFF";
+    public string CustomHighlightColor { get; set; } = "#3A6EA5";
     /// <summary>Right column items by id (Documents, Pictures, Music, Videos, Downloads, Computer, Network,
     /// ControlPanel, Settings, DevicesAndPrinters, DefaultPrograms, Run, UserFolder).</summary>
     public Dictionary<string, RightItemMode> RightColumn { get; set; } = new()
@@ -96,6 +109,8 @@ public sealed class TaskbarSettings
     public WheelVolumeMode WheelVolume { get; set; } = WheelVolumeMode.Off;
     /// <summary>Middle-click on the taskbar's tray/clock area toggles mute. Only when WheelVolume is not Off.</summary>
     public bool MiddleClickMute { get; set; } = false;
+    /// <summary>Auto-hide the taskbar only while a maximized window is in front. Off by default.</summary>
+    public bool AutoHideWhenMaximized { get; set; } = false;
 }
 
 /// <summary>
@@ -115,6 +130,8 @@ public sealed class ExplorerSettings
     public bool? DisableWebSearchInStart { get; set; }
     /// <summary>Classic (Windows XP/7-style icon grid) Alt+Tab.</summary>
     public bool? ClassicAltTab { get; set; }
+    /// <summary>Clicking a grouped taskbar button goes straight to its last used window.</summary>
+    public bool? LastActiveClick { get; set; }
 }
 
 public sealed class GeneralSettings
