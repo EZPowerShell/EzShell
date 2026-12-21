@@ -38,6 +38,7 @@ internal static class Native
     public const int VK_ESCAPE = 0x1B;
     public const int VK_LWIN = 0x5B;
     public const int VK_RWIN = 0x5C;
+    public const int VK_PACKET = 0xE7;     // carries a Unicode character injected as text
     public const int VK_UNASSIGNED = 0xE8; // documented as "Unassigned"; used as a no-op key
     public const int VK_VOLUME_MUTE = 0xAD;
     public const int VK_VOLUME_DOWN = 0xAE;
@@ -47,6 +48,11 @@ internal static class Native
     public const uint INPUT_KEYBOARD = 1;
     public const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
     public const uint MOUSEEVENTF_LEFTUP = 0x0004;
+    public const uint MOUSEEVENTF_MOVE = 0x0001;
+    public const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
+    public const uint MOUSEEVENTF_RIGHTUP = 0x0010;
+    public const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
+    public const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
     public const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     public const uint KEYEVENTF_KEYUP = 0x0002;
 
@@ -208,6 +214,7 @@ internal static class Native
     public const uint MONITOR_DEFAULTTONULL = 0;
     public const int MDT_EFFECTIVE_DPI = 0;
     public const uint GA_ROOT = 2;
+    public const uint GA_ROOTOWNER = 3;
 
     public static readonly IntPtr HWND_TOPMOST = new(-1);
     public const uint SWP_NOSIZE = 0x0001;
@@ -261,6 +268,14 @@ internal static class Native
     public static extern uint GetDpiForSystem();
 
     public const int SM_CXSMICON = 49;
+    public const int SM_SWAPBUTTON = 23;
+    public const int SM_XVIRTUALSCREEN = 76;
+    public const int SM_YVIRTUALSCREEN = 77;
+    public const int SM_CXVIRTUALSCREEN = 78;
+    public const int SM_CYVIRTUALSCREEN = 79;
+
+    [DllImport("user32.dll")]
+    public static extern int GetSystemMetrics(int nIndex);
 
     [DllImport("user32.dll")]
     public static extern int GetSystemMetricsForDpi(int nIndex, uint dpi);
@@ -546,6 +561,36 @@ internal static class Native
         [MarshalAs(UnmanagedType.U1)] bool bForce,
         [MarshalAs(UnmanagedType.U1)] bool bWakeupEventsDisabled);
 
+    /// <summary>
+    /// SYSTEM_POWER_CAPABILITIES (winnt.h, 76 bytes): 32 one-byte fields, then three BATTERY_REPORTING_SCALE
+    /// (two DWORDs each) and five SYSTEM_POWER_STATE enums. Only the fields used here; BOOLEANs as bytes.
+    /// </summary>
+    [StructLayout(LayoutKind.Explicit, Size = 76)]
+    public struct SYSTEM_POWER_CAPABILITIES
+    {
+        [FieldOffset(3)] public byte SystemS1;
+        [FieldOffset(4)] public byte SystemS2;
+        [FieldOffset(5)] public byte SystemS3;
+        [FieldOffset(6)] public byte SystemS4;
+        [FieldOffset(8)] public byte HiberFilePresent;
+        [FieldOffset(18)] public byte Hiberboot; // fast startup is possible right now
+        [FieldOffset(20)] public byte AoAc;      // Modern Standby (S0 low power idle)
+    }
+
+    [DllImport("powrprof.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    public static extern bool GetPwrCapabilities(out SYSTEM_POWER_CAPABILITIES lpspc);
+
+    public const uint WM_SYSCOMMAND = 0x0112;
+    public const int SC_MONITORPOWER = 0xF170;
+
+    public const uint MB_ICONWARNING = 0x00000030;
+    public const uint MB_SETFOREGROUND = 0x00010000;
+    public const uint MB_TOPMOST = 0x00040000;
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "MessageBoxW")]
+    public static extern int MessageBox(IntPtr hWnd, string text, string caption, uint type);
+
     [DllImport("wtsapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool WTSDisconnectSession(IntPtr hServer, int sessionId, [MarshalAs(UnmanagedType.Bool)] bool bWait);
@@ -596,6 +641,24 @@ internal static class Native
 
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern IntPtr OpenProcess(uint desiredAccess, [MarshalAs(UnmanagedType.Bool)] bool inheritHandle, uint processId);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder exeName, ref uint size);
+
+    /// <summary>Full path of a process's program, or null when it can't be read.</summary>
+    public static string? GetProcessPath(uint pid)
+    {
+        IntPtr h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (h == IntPtr.Zero) return null;
+        try
+        {
+            var sb = new StringBuilder(1024);
+            uint size = (uint)sb.Capacity;
+            return QueryFullProcessImageName(h, 0, sb, ref size) ? sb.ToString() : null;
+        }
+        finally { CloseHandle(h); }
+    }
 
     [DllImport("advapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

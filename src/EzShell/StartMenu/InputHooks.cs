@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using EzShell.Core;
 using static EzShell.StartMenu.Native;
@@ -31,7 +32,7 @@ internal sealed class InputHooks : IDisposable
     private const long BarCacheMs = 2000;     // how long the cached taskbar window handles are trusted
     private const long WheelResetMs = 600;    // a partial wheel delta older than this is forgotten
     private const int MaxVolumeSteps = 25;    // per posted request (a flung free-spinning wheel)
-    private const uint VerifyTimeoutMs = 600; // a held click near Start goes back to Windows if UIA takes longer
+    private const uint VerifyTimeoutMs = 600; // UIA takes longer than this: decide a held click by the last known place
     private const uint SlowHookMs = 200;      // a Win key handled later than this may also have reached Windows
 
     // Private thread messages for the hook thread's own loop (posted by the hooks, handled outside them).
@@ -97,6 +98,9 @@ internal sealed class InputHooks : IDisposable
     private uint _elevatedPid;     // cache for ForegroundIsElevated
     private bool _elevatedResult;
     private long _elevatedTick;
+    private uint _guestPid;        // cache for ForegroundWantsWinKey
+    private bool _guestResult;
+    private long _guestTick;
     private long _lastWinEventTick;
     private bool _swallowEscUp;
     private long _escTick;
@@ -255,10 +259,14 @@ internal sealed class InputHooks : IDisposable
                 {
                     if (_heldTimer != UIntPtr.Zero && (UIntPtr)(ulong)(long)msg.wParam == _heldTimer)
                     {
-                        if (_held) Log.Warn("Checking a click next to the Start button took too long; passing it to Windows");
-                        ResolveHeldClick(start: false);
+                        bool start = _held && _locator.IsInLastKnownStart(_heldPt);
+                        if (_held)
+                            Log.Warn("Checking a click next to the Start button took too long; "
+                                     + (start ? "it is where the Start button was last seen, so opening the menu" : "passing it to Windows"));
+                        ResolveHeldClick(start);
                         continue;
                     }
+                    RecoverLostWinUp(Environment.TickCount64);
                     CheckHooksAlive();
                     WarmHookPaths();
                     continue;
@@ -473,13 +481,25 @@ internal sealed class InputHooks : IDisposable
     private bool HandleKey(int msg, in KBDLLHOOKSTRUCT k)
     {
         if (k.dwExtraInfo == Marker) return false;              // our own injection
-        if ((k.flags & LLKHF_INJECTED) != 0 && !_acceptInjected) return false; // other software's input: leave alone unless opted in
-
         bool down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+        if ((k.flags & LLKHF_INJECTED) != 0 && !_acceptInjected)
+        {
+            // Other software's input: leave alone unless opted in. One exception: a key injected while the user
+            // holds a Win key we are holding back, typically a remapped key (PowerToys, AutoHotkey). Windows has not
+            // seen that Win, so without the replay the shortcut would be lost. VK_PACKET is injected text, not a key.
+            bool comboKey = down && _winPending && !_comboInjected && k.vkCode is not (VK_LWIN or VK_RWIN or VK_PACKET)
+                            && Environment.TickCount64 - _lastWinEventTick <= StaleWinMs;
+            return comboKey && OnComboKey(k);
+        }
+
         bool up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
         uint vk = k.vkCode;
         bool isWin = vk == VK_LWIN || vk == VK_RWIN;
         long now = Environment.TickCount64;
+
+        // Only the reliable half of RecoverLostWinUp here: the code below already deals with a stale press that
+        // was held back, and a Win up after a long hold without auto-repeat must still open the menu.
+        if (_winPending && _comboInjected && !IsKeyDown((int)_pendingVk)) ForgetWin();
 
         if (isWin && down)
         {
@@ -598,23 +618,26 @@ internal sealed class InputHooks : IDisposable
             try { LockWorkStation(); } catch { }
             _swallowWinUpVk = _pendingVk;
             _swallowWinUpUntil = Environment.TickCount64 + 1000;
-            _winPending = false;
-            _comboInjected = false;
-            _comboConsumed = false;
+            ForgetWin();
             return true;
         }
 
         var inputs = new INPUT[2];
         inputs[0] = MakeKey((ushort)_pendingVk, (ushort)(_pendingVk == VK_LWIN ? 0x5B : 0x5C), KEYEVENTF_EXTENDEDKEY);
         inputs[1] = MakeKey((ushort)k.vkCode, (ushort)k.scanCode, (k.flags & LLKHF_EXTENDED) != 0 ? KEYEVENTF_EXTENDEDKEY : 0);
+        // A key another program injected keeps that program's own mark: remappers recognise their output by it, and
+        // would remap our copy a second time. Our hook then sees the copy unmarked, so the combination must already
+        // count as replayed when it arrives (SendInput calls the hooks before it returns).
+        if ((k.flags & LLKHF_INJECTED) != 0) inputs[1].U.ki.dwExtraInfo = k.dwExtraInfo;
+        _comboInjected = true;
         uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
         if (sent == 0)
         {
             // Injection blocked (e.g. UIPI). Let the key through on its own; Win up will be swallowed silently.
+            _comboInjected = false;
             _comboConsumed = true;
             return false;
         }
-        _comboInjected = true;
         return sent >= 2;
     }
 
@@ -639,6 +662,31 @@ internal sealed class InputHooks : IDisposable
         catch { }
     }
 
+    /// <summary>
+    /// Mouse hook and watchdog: ends a Win press whose key-up never reached us (released while an elevated window
+    /// or the UAC prompt had the focus). Left pending, it would make Start clicks, wheel volume and Ctrl+Esc be
+    /// ignored until the next Win press.
+    /// </summary>
+    private void RecoverLostWinUp(long now)
+    {
+        if (!_winPending) return;
+        // Windows knows about the press only when we injected it for a combination; then its key state is the truth
+        // (should it wrongly say "up", forgetting the press is harmless: the real key-up just passes through).
+        // A press that is still held back was swallowed, so its key state always reads "up": go by the time since
+        // the last auto-repeat instead.
+        bool lost = _comboInjected ? !IsKeyDown((int)_pendingVk) : now - _lastWinEventTick > StaleWinMs;
+        if (!lost) return;
+        ForgetWin();
+        SyncMouseHookForWin();
+    }
+
+    private void ForgetWin()
+    {
+        _winPending = false;
+        _comboInjected = false;
+        _comboConsumed = false;
+    }
+
     /// <summary>If the system believes Win is down because of our injection, release it.</summary>
     private void ReleaseInjectedWin()
     {
@@ -651,9 +699,7 @@ internal sealed class InputHooks : IDisposable
             }
         }
         catch { }
-        _winPending = false;
-        _comboInjected = false;
-        _comboConsumed = false;
+        ForgetWin();
     }
 
     private void ResetKeyState()
@@ -704,6 +750,7 @@ internal sealed class InputHooks : IDisposable
         long now = Environment.TickCount64;
 
         bool anyDown = msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN || msg == WM_XBUTTONDOWN;
+        if (anyDown || msg == WM_MOUSEWHEEL) RecoverLostWinUp(now);
         if (anyDown && _winPending && !_comboInjected)
             _comboConsumed = true; // Win + click: do not open the menu on Win up
 
@@ -737,6 +784,8 @@ internal sealed class InputHooks : IDisposable
 
         if (msg == WM_LBUTTONDOWN)
         {
+            // Same as the middle button above: an earlier swallowed press whose up never came must not eat this one's.
+            _swallowLUp = false;
             // A second press while one is held (a quick double click): the first one is dropped (its down and
             // up never reached anything), this one is judged on its own.
             if (_held) DropHeldClick();
@@ -812,14 +861,7 @@ internal sealed class InputHooks : IDisposable
             return;
         }
         // Replay it (marked, so this hook lets it through). The button-up, if it has not come yet, passes normally.
-        try
-        {
-            var inputs = new List<INPUT>(2) { MakeMouse(MOUSEEVENTF_LEFTDOWN) };
-            if (_heldUp) inputs.Add(MakeMouse(MOUSEEVENTF_LEFTUP));
-            uint sent = SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<INPUT>());
-            if (sent != inputs.Count && _injectErrors++ < 10)
-                Log.Warn($"SendInput(click) sent {sent} of {inputs.Count} events: {Marshal.GetLastWin32Error()}");
-        }
+        try { ReplayClick(_heldPt, _heldUp); }
         catch (Exception ex) { if (_injectErrors++ < 10) Log.Error("Replaying a click failed", ex); }
         if (MenuVisible) Post(HookRequest.OutsideClick, _heldPt, track: false);
     }
@@ -832,11 +874,45 @@ internal sealed class InputHooks : IDisposable
         _heldUp = false;
     }
 
-    private static INPUT MakeMouse(uint flags) => new()
+    /// <summary>
+    /// Presses (and releases) the primary button where the user pressed it, then puts the pointer back where it has
+    /// moved to since. All in one SendInput, so no real mouse input gets in between; with the button still held, the
+    /// move back simply continues the drag the user started.
+    /// </summary>
+    private void ReplayClick(POINT at, bool release)
+    {
+        if (!GetCursorPos(out var now)) return; // secure desktop: the click has no place to go any more
+        bool moved = now.X != at.X || now.Y != at.Y;
+        // Injected buttons are physical ones: with swapped buttons the primary click is the right button.
+        bool swapped = GetSystemMetrics(SM_SWAPBUTTON) != 0;
+        var inputs = new List<INPUT>(4);
+        if (moved) inputs.Add(MakeMouseMove(at));
+        inputs.Add(MakeMouse(swapped ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_LEFTDOWN));
+        if (release) inputs.Add(MakeMouse(swapped ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_LEFTUP));
+        if (moved) inputs.Add(MakeMouseMove(now));
+        uint sent = SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<INPUT>());
+        if (sent != inputs.Count && _injectErrors++ < 10)
+            Log.Warn($"SendInput(click) sent {sent} of {inputs.Count} events: {Marshal.GetLastWin32Error()}");
+    }
+
+    private static INPUT MakeMouse(uint flags, int dx = 0, int dy = 0) => new()
     {
         type = INPUT_MOUSE,
-        U = new InputUnion { mi = new MOUSEINPUT { dwFlags = flags, dwExtraInfo = Marker } },
+        U = new InputUnion { mi = new MOUSEINPUT { dx = dx, dy = dy, dwFlags = flags, dwExtraInfo = Marker } },
     };
+
+    /// <summary>
+    /// Absolute move: 0..65535 spans the whole virtual desktop, whose origin is negative when a monitor sits left of
+    /// or above the primary one. Aims at the middle of the pixel so rounding can't end up on its neighbour.
+    /// </summary>
+    private static INPUT MakeMouseMove(POINT p)
+    {
+        static int Normalize(int v, int origin, int size) =>
+            (int)Math.Clamp((((long)v - origin) * 65536 + 32768) / Math.Max(size, 1), 0, 65535);
+        return MakeMouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+            Normalize(p.X, GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN)),
+            Normalize(p.Y, GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN)));
+    }
 
     /// <summary>
     /// Watchdog tick (every few seconds, hook thread): runs the hooks' decision code once with an input nobody
@@ -1039,13 +1115,24 @@ internal sealed class InputHooks : IDisposable
         catch (Exception ex) { if (_errorCount++ < 20) Log.Error("Posting hook request failed", ex); }
     }
 
-    /// <summary>Remote desktop / VM windows forward the Win key to the guest: leave it alone.</summary>
-    private static bool ForegroundWantsWinKey()
+    /// <summary>
+    /// Remote desktop / VM windows forward the Win key to the guest: leave it alone. By window class where that is
+    /// known, else by program: Hyper-V's Virtual Machine Connection, VirtualBox's VM window (not its manager),
+    /// Citrix Desktop Viewer (not single published apps, which use the local Win key) and Parsec.
+    /// </summary>
+    private bool ForegroundWantsWinKey()
     {
         IntPtr fg = GetForegroundWindow();
         if (fg == IntPtr.Zero) return false;
-        string cls = GetClassName(fg);
-        return cls == "TscShellContainerClass" || cls == "VMUIFrame" || cls == "VMwareUnityHostWndClass";
+        if (GetClassName(fg) is "TscShellContainerClass" or "VMUIFrame" or "VMwareUnityHostWndClass") return true;
+        GetWindowThreadProcessId(fg, out uint pid);
+        if (pid == 0 || pid == (uint)Environment.ProcessId) return false;
+        long now = Environment.TickCount64;
+        if (pid == _guestPid && now - _guestTick < 2000) return _guestResult;
+        bool guest = GetProcessPath(pid) is string path
+            && Path.GetFileName(path).ToLowerInvariant() is "vmconnect.exe" or "virtualboxvm.exe" or "cdviewer.exe" or "parsecd.exe";
+        _guestPid = pid; _guestTick = now; _guestResult = guest;
+        return guest;
     }
 
     /// <summary>
