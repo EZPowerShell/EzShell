@@ -113,6 +113,11 @@ public partial class SettingsWindow : Window
         {
             new(MenuSize.Compact, "Compact"), new(MenuSize.Normal, "Normal"), new(MenuSize.Large, "Large"),
         };
+        CbSkin.ItemsSource = new Choice[]
+        {
+            new(MenuSkin.Modern, "Windows 11 (follows Windows colors)"), new(MenuSkin.Aero, "Windows 7 style glass blue"),
+            new(MenuSkin.Classic, "Classic gray"), new(MenuSkin.Custom, "Custom"),
+        };
         CbPower.ItemsSource = PowerChoices;
         CbAppearance.ItemsSource = new Choice[]
         {
@@ -132,6 +137,14 @@ public partial class SettingsWindow : Window
             new(WheelVolumeMode.TrayArea, "Over the clock and tray icons"),
         };
 
+        _colorFields = new ColorField[]
+        {
+            new(TintBox, TintSwatch, s => s.Taskbar.TintColor, (s, v) => s.Taskbar.TintColor = v, AppSettings.IsTint),
+            new(CustomBackgroundBox, CustomBackgroundSwatch, s => s.StartMenu.CustomBackgroundColor, (s, v) => s.StartMenu.CustomBackgroundColor = v, AppSettings.IsRgb),
+            new(CustomTextBox, CustomTextSwatch, s => s.StartMenu.CustomTextColor, (s, v) => s.StartMenu.CustomTextColor = v, AppSettings.IsRgb),
+            new(CustomHighlightBox, CustomHighlightSwatch, s => s.StartMenu.CustomHighlightColor, (s, v) => s.StartMenu.CustomHighlightColor = v, AppSettings.IsRgb),
+        };
+
         // Windows is the source of truth for the Explorer page: show what it uses right now. Done before the
         // snapshots below, so this is not an edit (no undo step, no save, nothing applied). Skipped while an
         // earlier window's last change is still being applied (it would read the old value); the next
@@ -144,7 +157,11 @@ public partial class SettingsWindow : Window
         RefreshUpdateUi();
 
         _saveTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(400) };
-        _saveTimer.Tick += (_, _) => Commit();
+        _saveTimer.Tick += (_, _) =>
+        {
+            if (Commit() && _colorFields.Any(f => !f.IsValid(f.Box.Text)))
+                SetStatus("That isn't a complete color yet. The last valid one is still used.");
+        };
 
         // Any edit anywhere in the window restarts the save timer; Commit() compares against the last saved
         // state, so events that change nothing (navigation, search typing) cost one cheap serialization.
@@ -191,7 +208,7 @@ public partial class SettingsWindow : Window
             BuildRightColumn();
             BuildCustomFolders();
             UpdateDependents();
-            UpdateSwatch();
+            ShowColors(alsoFocused: true);
             BuildPreview();
         }
         finally { _suppress = false; }
@@ -201,7 +218,8 @@ public partial class SettingsWindow : Window
 
     /// <summary>
     /// The live settings were saved (any thread). Usually by this window (then nothing differs from the last
-    /// saved state by the time this runs), but also by the app: pins and folders changed from the Start menu. Show those values without an undo step.
+    /// saved state by the time this runs), but also by the app: pins and folders changed from the Start menu. Show
+    /// those values without an undo step.
     /// Background priority: after pending input, so never between a click's button-down and button-up.
     /// </summary>
     private void OnLiveSettingsSaved(object? sender, EventArgs e)
@@ -218,6 +236,7 @@ public partial class SettingsWindow : Window
             var now = Snap();
             if (now == _lastSaved) return;
             RefreshControls();
+            CarryOutsidePins();
             // With an edit of the user's still waiting for the save timer (or invalid), the next save records it
             // with an undo step as usual. Otherwise the outside change becomes part of the saved state, and the
             // undo history and "Revert all" keep it, so they don't silently undo what was changed elsewhere.
@@ -259,6 +278,34 @@ public partial class SettingsWindow : Window
         }
         for (int i = 0; i < _history.Count; i++) _history[i] = Patch(_history[i]);
         _openSnapshot = Patch(_openSnapshot);
+    }
+
+    /// <summary>
+    /// Carries pins changed in the Start menu into every saved state, so undoing something else keeps them. Separate
+    /// from <see cref="CarryOutsideChange"/> because pins can only change outside this window, also while an edit is
+    /// waiting here, and because a state from before an import has other pins, which must not be replaced.
+    /// </summary>
+    private void CarryOutsidePins()
+    {
+        if (StateOf(_lastSaved)?.StartMenu.PinnedItems is not { } before) return;
+        var after = _settings.StartMenu.PinnedItems.ToList();
+        if (before.SequenceEqual(after)) return;
+        string Patch(string state)
+        {
+            if (StateOf(state) is not { } s) return state;
+            s.StartMenu.PinnedItems = SettingsImport.CarryPins(before, after, s.StartMenu.PinnedItems);
+            return JsonSerializer.Serialize(s, AppSettings.JsonOptions);
+        }
+        for (int i = 0; i < _history.Count; i++) _history[i] = Patch(_history[i]);
+        _openSnapshot = Patch(_openSnapshot);
+        _lastSaved = Patch(_lastSaved);
+    }
+
+    private static AppSettings? StateOf(string json)
+    {
+        if (json.Length == 0) return null;
+        try { return JsonSerializer.Deserialize<AppSettings>(json, AppSettings.JsonOptions)?.Normalize(); }
+        catch (JsonException) { return null; }
     }
 
     // ---------- Windows state of the Explorer page ----------
@@ -350,7 +397,7 @@ public partial class SettingsWindow : Window
                 else BuildCustomFolders();
             }
             UpdateDependents();
-            UpdateSwatch();
+            ShowColors(alsoFocused: false);
             BuildPreview();
         }
         finally { _suppress = false; }
@@ -624,6 +671,7 @@ public partial class SettingsWindow : Window
         int count = 0;
         foreach (var (page, row) in AllRows())
         {
+            if (row.Visibility != Visibility.Visible) continue; // a row that only shows when it's needed
             string hay = $"{row.Title} {row.Description} {PageNames[page]}";
             if (!words.All(w => hay.Contains(w, StringComparison.OrdinalIgnoreCase))) continue;
             if (++count > 60) break;
@@ -764,10 +812,19 @@ public partial class SettingsWindow : Window
             StartOffNote.Visibility = sm.Enabled ? Visibility.Collapsed : Visibility.Visible;
             RowRecentCount.IsEnabled = sm.ShowRecentPrograms;
             RowFoldersFirst.IsEnabled = sm.ShowAllPrograms;
+            RowHighlightNew.IsEnabled = sm.ShowAllPrograms;
             RowSearchSettings.IsEnabled = sm.ShowSearchBox;
+            RowSearchFiles.IsEnabled = sm.ShowSearchBox;
+            RowTheme.IsEnabled = RowAccent.IsEnabled = sm.Skin == MenuSkin.Modern;
+            RowCustomBackground.IsEnabled = RowCustomText.IsEnabled = RowCustomHighlight.IsEnabled = sm.Skin == MenuSkin.Custom;
             RowPowerAction.IsEnabled = sm.ShowPowerButton;
             RowMiddleMute.IsEnabled = tb.WheelVolume != WheelVolumeMode.Off;
             RowTint.IsEnabled = tb.Appearance != TaskbarAppearance.Default;
+            // Still on from an earlier Windows version: it can be turned off, but not on again.
+            RowAltTab.IsEnabled = SystemInfo.HasClassicAltTab || _settings.Explorer.ClassicAltTab == true;
+            AltTabNote.Visibility = SystemInfo.HasClassicAltTab ? Visibility.Collapsed : Visibility.Visible;
+            RowClassicMenuRepair.Visibility = _settings.Explorer.ClassicContextMenu == true && TweakEngine.ClassicMenuIncomplete()
+                ? Visibility.Visible : Visibility.Collapsed;
             UpdateAppearanceStatus();
         }
         catch (Exception ex) { Log.Error("UpdateDependents failed", ex); }
@@ -901,7 +958,32 @@ public partial class SettingsWindow : Window
             Color bg = dark ? Color.FromRgb(0x20, 0x20, 0x20) : Color.FromRgb(0xF7, 0xF7, 0xF7);
             Color right = dark ? Color.FromRgb(0x2D, 0x2D, 0x2D) : Color.FromRgb(0xE6, 0xEA, 0xF0);
             if (sm.UseAccentColor) right = Blend(right, accent, dark ? 0.35 : 0.25);
-            var text = Brush(dark ? Colors.White : Color.FromRgb(0x1A, 0x1A, 0x1A));
+            var textColor = dark ? Colors.White : Color.FromRgb(0x1A, 0x1A, 0x1A);
+            var rightTextColor = textColor;
+            double corner = 8;
+            // Only an impression of the menu's own color styles (MenuTheme).
+            switch (sm.Skin)
+            {
+                case MenuSkin.Aero:
+                    (dark, bg, right) = (false, Colors.White, Color.FromRgb(0x3B, 0x6A, 0x99));
+                    (textColor, rightTextColor, accent) = (Color.FromRgb(0x1A, 0x1A, 0x1A), Colors.White, Color.FromRgb(0x4A, 0x90, 0xD0));
+                    break;
+                case MenuSkin.Classic:
+                    (dark, corner) = (false, 0);
+                    bg = right = Color.FromRgb(0xD4, 0xD0, 0xC8);
+                    textColor = rightTextColor = Colors.Black;
+                    accent = Color.FromRgb(0x0A, 0x24, 0x6A);
+                    break;
+                case MenuSkin.Custom:
+                    bg = Rgb(sm.CustomBackgroundColor);
+                    textColor = rightTextColor = Rgb(sm.CustomTextColor);
+                    accent = Rgb(sm.CustomHighlightColor);
+                    right = Blend(bg, textColor, 0.08);
+                    dark = Contrast(bg, Colors.White) > Contrast(bg, Colors.Black);
+                    break;
+            }
+            var text = Brush(textColor);
+            var rightText = Brush(rightTextColor);
             var subtle = Brush(dark ? Color.FromRgb(0xA0, 0xA0, 0xA0) : Color.FromRgb(0x66, 0x66, 0x66));
             var line = Brush(dark ? Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x20, 0, 0, 0));
             double font = 11 * k, icon = (sm.LargeIcons ? 18 : 12) * k;
@@ -920,7 +1002,7 @@ public partial class SettingsWindow : Window
                         Width = icon, Height = icon, CornerRadius = new CornerRadius(3), Margin = new Thickness(0, 0, 6 * k, 0),
                         Background = Brush(Color.FromArgb(0xC0, accent.R, accent.G, accent.B)),
                     });
-                row.Children.Add(Txt(s, text, font));
+                row.Children.Add(Txt(s, withIcon ? text : rightText, font)); // only the left column has icons
                 return row;
             }
             Border Separator() => new() { Height = 1, Background = line, Margin = new Thickness(0, 4 * k, 0, 4 * k) };
@@ -966,7 +1048,7 @@ public partial class SettingsWindow : Window
                 {
                     BorderBrush = line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4),
                     Padding = new Thickness(8 * k, 3 * k, 8 * k, 3 * k), HorizontalAlignment = HorizontalAlignment.Right,
-                    Child = Txt(power + "  ▸", text, font), Margin = new Thickness(0, 4 * k, 0, 0),
+                    Child = Txt(power + "  ▸", rightText, font), Margin = new Thickness(0, 4 * k, 0, 0),
                 };
                 DockPanel.SetDock(btn, Dock.Bottom);
                 rightPanel.Children.Add(btn);
@@ -980,7 +1062,7 @@ public partial class SettingsWindow : Window
                     Width = 22 * k, Height = 22 * k, Margin = new Thickness(0, 0, 6 * k, 0),
                     Fill = Brush(Color.FromArgb(0xE0, accent.R, accent.G, accent.B)),
                 });
-                user.Children.Add(Txt("User", text, font, bold: true));
+                user.Children.Add(Txt("User", rightText, font, bold: true));
                 items.Children.Add(user);
             }
             int shown = 0, max = sm.Size == MenuSize.Large ? 7 : 9;
@@ -1006,14 +1088,14 @@ public partial class SettingsWindow : Window
             var grid = new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.25, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var rightBorder = new Border { Background = Brush(right), CornerRadius = new CornerRadius(0, 7, 7, 0), Child = rightPanel };
+            var rightBorder = new Border { Background = Brush(right), CornerRadius = new CornerRadius(0, Math.Max(0, corner - 1), Math.Max(0, corner - 1), 0), Child = rightPanel };
             Grid.SetColumn(rightBorder, 1);
             grid.Children.Add(left);
             grid.Children.Add(rightBorder);
 
             PreviewHost.Child = new Border
             {
-                Width = 320 * k, Height = 330 * k, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
+                Width = 320 * k, Height = 330 * k, CornerRadius = new CornerRadius(corner), BorderThickness = new Thickness(1),
                 BorderBrush = line, Background = Brush(bg), Opacity = sm.UseTranslucency ? 0.93 : 1.0, Child = grid,
                 ClipToBounds = true,
             };
@@ -1024,30 +1106,67 @@ public partial class SettingsWindow : Window
     private static Color Blend(Color a, Color b, double t) => Color.FromRgb(
         (byte)(a.R + (b.R - a.R) * t), (byte)(a.G + (b.G - a.G) * t), (byte)(a.B + (b.B - a.B) * t));
 
-    // ---------- taskbar tint ----------
+    // ---------- colors ----------
 
-    private void TintBox_TextChanged(object sender, TextChangedEventArgs e) => UpdateSwatch();
+    /// <summary>
+    /// A text box for a color. Not bound: the setting only ever gets valid colors, so a half-typed one can't hold up
+    /// saving everything else.
+    /// </summary>
+    private sealed record ColorField(TextBox Box, Border Swatch, Func<AppSettings, string> Get, Action<AppSettings, string> Set,
+        Func<string?, bool> IsValid);
 
-    private void UpdateSwatch()
+    private readonly ColorField[] _colorFields = Array.Empty<ColorField>();
+
+    private static Color Rgb(string hex)
     {
-        try
-        {
-            if (!IsValidTint(TintBox.Text))
-            {
-                // ParseColor silently falls back to a default colour; show "invalid" instead of a misleading swatch.
-                TintSwatch.Background = Brushes.Transparent;
-                TintSwatch.BorderBrush = Brushes.Red;
-                return;
-            }
-            TintSwatch.SetResourceReference(Border.BorderBrushProperty, "ControlBorderBrush");
-            TaskbarStyler.ParseColor(TintBox.Text, out byte a, out byte r, out byte g, out byte b);
-            TintSwatch.Background = new SolidColorBrush(Color.FromArgb(a, r, g, b));
-        }
-        catch { }
+        TaskbarStyler.ParseColor(hex, out _, out byte r, out byte g, out byte b);
+        return Color.FromRgb(r, g, b);
     }
 
-    private static bool IsValidTint(string? text) =>
-        text != null && System.Text.RegularExpressions.Regex.IsMatch(text.Trim(), "^#?([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$");
+    private void ColorBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_colorFields.FirstOrDefault(f => ReferenceEquals(f.Box, sender)) is not { } field) return;
+        if (!_suppress && field.IsValid(field.Box.Text)) field.Set(_settings, AppSettings.CanonicalColor(field.Box.Text));
+        ShowSwatch(field);
+    }
+
+    private void ColorBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (_closed || _colorFields.FirstOrDefault(f => ReferenceEquals(f.Box, sender)) is not { } field) return;
+        if (!field.IsValid(field.Box.Text)) SetStatus("That wasn't a valid color, so the last one was kept.");
+        bool s = _suppress;
+        _suppress = true;
+        try { field.Box.Text = field.Get(_settings); }
+        finally { _suppress = s; }
+    }
+
+    /// <summary>Puts the saved colors in the text boxes. Callers set _suppress: this is not an edit.</summary>
+    private void ShowColors(bool alsoFocused)
+    {
+        foreach (var f in _colorFields)
+        {
+            if (alsoFocused || !f.Box.IsKeyboardFocusWithin)
+            {
+                var value = f.Get(_settings);
+                if (f.Box.Text != value) f.Box.Text = value;
+            }
+            ShowSwatch(f);
+        }
+    }
+
+    private static void ShowSwatch(ColorField f)
+    {
+        if (!f.IsValid(f.Box.Text))
+        {
+            // ParseColor silently falls back to a default color; show "invalid" instead of a misleading swatch.
+            f.Swatch.Background = Brushes.Transparent;
+            f.Swatch.BorderBrush = Brushes.Red;
+            return;
+        }
+        f.Swatch.ClearValue(Border.BorderBrushProperty);
+        TaskbarStyler.ParseColor(f.Box.Text, out byte a, out byte r, out byte g, out byte b);
+        f.Swatch.Background = Brush(Color.FromArgb(a, r, g, b));
+    }
 
     /// <summary>Returns a user-facing problem with the settings, or null when they are safe to save and apply.</summary>
     private static string? Validate(AppSettings s)
@@ -1056,7 +1175,7 @@ public partial class SettingsWindow : Window
             return "A settings section is missing.";
         var sm = s.StartMenu; var tb = s.Taskbar;
         if (!Enum.IsDefined(sm.WinKeyOpens) || !Enum.IsDefined(sm.StartButtonOpens) || !Enum.IsDefined(sm.Theme)
-            || !Enum.IsDefined(sm.PowerButtonAction) || !Enum.IsDefined(sm.Size)
+            || !Enum.IsDefined(sm.PowerButtonAction) || !Enum.IsDefined(sm.Size) || !Enum.IsDefined(sm.Skin)
             || !Enum.IsDefined(tb.Appearance) || !Enum.IsDefined(tb.WheelVolume)
             || !Enum.IsDefined(s.General.UpdateChannel))
             return "A setting has an unknown option value.";
@@ -1068,8 +1187,10 @@ public partial class SettingsWindow : Window
             return "The pinned programs list is missing.";
         if (sm.RightColumn == null || sm.RightColumn.Values.Any(v => !Enum.IsDefined(v)))
             return "The Start menu right column has invalid entries.";
-        if (!IsValidTint(tb.TintColor))
+        if (!AppSettings.IsTint(tb.TintColor))
             return "The taskbar tint color must look like #AARRGGBB (or #RRGGBB).";
+        if (!AppSettings.IsRgb(sm.CustomBackgroundColor) || !AppSettings.IsRgb(sm.CustomTextColor) || !AppSettings.IsRgb(sm.CustomHighlightColor))
+            return "The Start menu colors must look like #RRGGBB.";
         return null;
     }
 
@@ -1086,9 +1207,10 @@ public partial class SettingsWindow : Window
 
     /// <summary>
     /// Saves the settings if they changed since the last save and starts applying them. Returns false when
-    /// they are invalid or couldn't be saved (the problem is shown in the info bar).
+    /// they are invalid or couldn't be saved (the problem is shown in the info bar). <paramref name="importedPins"/>:
+    /// the pins were replaced by this window, which Undo must reverse, not by the Start menu.
     /// </summary>
-    private bool Commit(bool apply = true)
+    private bool Commit(bool apply = true, bool importedPins = false)
     {
         _saveTimer.Stop();
         if (_busy) { if (!_closed) _saveTimer.Start(); return false; } // a restore/restart is running: try again later
@@ -1096,6 +1218,7 @@ public partial class SettingsWindow : Window
         {
             UpdateDependents();
             var now = Snap();
+            if (now != _lastSaved && !importedPins) CarryOutsidePins();
             if (now == _lastSaved) { UpdateUndoState(); return true; }
             var problem = Validate(_settings);
             if (problem != null)
@@ -1183,6 +1306,7 @@ public partial class SettingsWindow : Window
                     if (result.NeedsRestart) w._pendingRestart = true;
                     w._applyFailures = result.Failures.Select(f => f.Message).ToList();
                     w.UpdateInfoBar();
+                    w.UpdateDependents(); // the context menu repair row depends on what is in the registry
                 }
             } while (s_applyAgain); // keeps going after close too, so the last change is never left unapplied
             var owner = OpenOwner();
@@ -1232,20 +1356,21 @@ public partial class SettingsWindow : Window
         InfoBar.Visibility = lines.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>Loads a saved state into the live settings; pinned programs (managed by the Start menu) are kept as they are now.</summary>
+    /// <summary>
+    /// Loads a saved state into the live settings, pins included: <see cref="CarryOutsidePins"/> already brought the
+    /// ones changed in the Start menu into every state.
+    /// </summary>
     private bool LoadState(string json)
     {
         try
         {
             var old = JsonSerializer.Deserialize<AppSettings>(json, AppSettings.JsonOptions)?.Normalize();
             if (old == null) return false;
-            var pins = _settings.StartMenu.PinnedItems;
             bool firstRun = _settings.General.FirstRunCompleted;
             CopyProps(_settings.General, old.General);
             CopyProps(_settings.StartMenu, old.StartMenu);
             CopyProps(_settings.Taskbar, old.Taskbar);
             CopyProps(_settings.Explorer, old.Explorer);
-            _settings.StartMenu.PinnedItems = pins;
             _settings.General.FirstRunCompleted = firstRun;
             return true;
         }
@@ -1346,7 +1471,7 @@ public partial class SettingsWindow : Window
     /// <summary>
     /// Closes without prompting. Used when the app is told to quit (tray Exit, installer update or uninstall).
     /// Changes are already saved as they are made; an edit still waiting for the save timer is saved now
-    /// (not applied: the next start applies it).
+    /// (an Explorer switch isn't applied then; the next time this window opens it shows what Windows has).
     /// </summary>
     public void CloseDiscardingChanges()
     {
@@ -1392,7 +1517,7 @@ public partial class SettingsWindow : Window
             string id = (string)((FrameworkElement)sender).Tag;
             string name = id == "classic" ? "Classic" : "Plain Windows 11";
             var ok = MessageBox.Show(this,
-                $"Apply the \"{name}\" preset?\n\nThis only changes EzShell's own features (the classic Start menu, taskbar volume and taskbar style), " +
+                $"Apply the \"{name}\" preset?\n\nThis only changes EzShell's own features (the classic Start menu and the taskbar features), " +
                 "not your Windows settings. You can reverse it with Undo.",
                 "EzShell", MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (ok != MessageBoxResult.Yes) return;
@@ -1417,6 +1542,7 @@ public partial class SettingsWindow : Window
             tb.WheelVolume = WheelVolumeMode.Off;
             tb.MiddleClickMute = false;
             tb.Appearance = TaskbarAppearance.Default;
+            tb.AutoHideWhenMaximized = false;
             return;
         }
 
@@ -1450,9 +1576,13 @@ public partial class SettingsWindow : Window
             }
             if (tag == "taskbar")
             {
-                // Only EzShell's own taskbar features live here; Windows' taskbar settings are not touched.
                 Commit();
+                await WaitForApplyIdle(); // so the backup below knows about a switch flipped just now
+                if (_closed) return;
                 CopyProps(_settings.Taskbar, new TaskbarSettings());
+                // The one Windows value on this page: flip it back only if EzShell changed it.
+                if (TweakEngine.ChangedLastActiveClick() && _settings.Explorer.LastActiveClick is bool on)
+                    _settings.Explorer.LastActiveClick = !on;
                 Rebind();
                 Commit();
                 SetStatus("Taskbar options reset to EzShell's defaults. Use Undo to go back.");
@@ -1489,6 +1619,13 @@ public partial class SettingsWindow : Window
                 : "Explorer page reset. EzShell's changes on that page have been undone.");
         }
         catch (Exception ex) { Log.Error("Reset page failed", ex); }
+    }
+
+    private void RepairClassicMenu_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        TweakEngine.RepairClassicMenu();
+        QueueApply();
     }
 
     // ---------- advanced ----------
@@ -1529,19 +1666,7 @@ public partial class SettingsWindow : Window
             if (dlg.ShowDialog(this) != true) return;
             if (_busy) return;
             var text = File.ReadAllText(dlg.FileName);
-            // An unrelated JSON object would otherwise deserialize to all-defaults and silently reset everything.
-            using (var doc = JsonDocument.Parse(text))
-            {
-                if (doc.RootElement.ValueKind != JsonValueKind.Object ||
-                    !new[] { "General", "StartMenu", "Taskbar", "Explorer" }.Any(k =>
-                        doc.RootElement.EnumerateObject().Any(p => string.Equals(p.Name, k, StringComparison.OrdinalIgnoreCase))))
-                    throw new InvalidDataException("This doesn't look like an EzShell settings file.");
-            }
-            var imported = JsonSerializer.Deserialize<AppSettings>(text, AppSettings.JsonOptions);
-            if (imported == null) throw new InvalidDataException("The file is empty.");
-            if (imported.General == null || imported.StartMenu == null || imported.Taskbar == null || imported.Explorer == null)
-                throw new InvalidDataException("The file is missing a settings section.");
-            imported.Normalize();
+            var imported = SettingsImport.Parse(text);
             var bad = Validate(imported);
             if (bad != null) throw new InvalidDataException(bad);
 
@@ -1551,6 +1676,8 @@ public partial class SettingsWindow : Window
             imported.General.ShowTrayIcon = _settings.General.ShowTrayIcon;
             imported.General.FirstRunCompleted = _settings.General.FirstRunCompleted;
             // Importing is the user's choice, so the file's Explorer page values win and are applied below.
+            // Not one this Windows version ignores, though.
+            if (!SystemInfo.HasClassicAltTab && imported.Explorer.ClassicAltTab == true) imported.Explorer.ClassicAltTab = null;
             // A value the file leaves out (null) keeps what Windows uses now, which the switches already show.
             foreach (var prop in typeof(ExplorerSettings).GetProperties())
                 if (prop.CanRead && prop.CanWrite && prop.GetIndexParameters().Length == 0 && prop.GetValue(imported.Explorer) == null)
@@ -1560,7 +1687,7 @@ public partial class SettingsWindow : Window
             CopyProps(_settings.Taskbar, imported.Taskbar);
             CopyProps(_settings.Explorer, imported.Explorer);
             Rebind();
-            Commit();
+            if (!Commit(importedPins: true)) return; // the info bar says why
             SetStatus("Settings imported. Use Undo to go back.");
         }
         catch (Exception ex)
@@ -1582,13 +1709,14 @@ public partial class SettingsWindow : Window
             Commit();
             var scratch = CloneSettings();
             if (scratch == null) return;
+            bool complete = false;
             SetBusy(true);
             try
             {
                 await WaitForApplyIdle();
                 await Track(Task.Run(() =>
                 {
-                    TweakEngine.RestoreAll();
+                    complete = TweakEngine.RestoreAll();
                     TweakEngine.CaptureCurrentState(scratch);
                 }));
             }
@@ -1598,7 +1726,9 @@ public partial class SettingsWindow : Window
             _pendingRestart = false;
             _applyFailures.Clear();
             UpdateInfoBar();
-            SetStatus("Windows settings restored to how they were before EzShell changed them.");
+            SetStatus(complete
+                ? "Windows settings restored to how they were before EzShell changed them."
+                : "Some Windows settings couldn't be put back. Try again, or see the log (About, Open log folder).");
         }
         catch (Exception ex) { Log.Error("Restore failed", ex); }
     }
@@ -1725,9 +1855,10 @@ public partial class SettingsWindow : Window
         sb.AppendLine($"EzShell {AppVersion()}");
         sb.AppendLine($"Windows: {windows}");
         sb.AppendLine($".NET: {Environment.Version}");
-        sb.AppendLine($"Classic Start menu: {On(sm.Enabled)} (Windows key opens: {Label(CbWinKey, sm.WinKeyOpens)}, Start button opens: {Label(CbStartBtn, sm.StartButtonOpens)}, theme: {Label(CbTheme, sm.Theme)}, size: {Label(CbSize, sm.Size)}, animations {On(sm.Animations)}, translucency {On(sm.UseTranslucency)})");
-        sb.AppendLine($"Taskbar style: {Label(CbAppearance, tb.Appearance)}, scroll for volume: {Label(CbWheel, tb.WheelVolume)}, middle-click mute: {On(tb.MiddleClickMute)}");
-        sb.AppendLine($"Explorer page: classic context menu {Tri(ex.ClassicContextMenu)}, hide Home {Tri(ex.HideHomeInNavPane)}, hide Gallery {Tri(ex.HideGalleryInNavPane)}, no web search {Tri(ex.DisableWebSearchInStart)}, classic Alt+Tab {Tri(ex.ClassicAltTab)}");
+        sb.AppendLine($"Classic Start menu: {On(sm.Enabled)} (Windows key opens: {Label(CbWinKey, sm.WinKeyOpens)}, Start button opens: {Label(CbStartBtn, sm.StartButtonOpens)}, theme: {Label(CbTheme, sm.Theme)}, size: {Label(CbSize, sm.Size)}, animations {On(sm.Animations)}, translucency {On(sm.UseTranslucency)}, colors: {Label(CbSkin, sm.Skin)})");
+        sb.AppendLine($"Start menu extras: files in search {On(sm.SearchIncludesFiles)}, recent files {On(sm.ShowRecentFiles)}, highlight new programs {On(sm.HighlightNewPrograms)}");
+        sb.AppendLine($"Taskbar style: {Label(CbAppearance, tb.Appearance)}, scroll for volume: {Label(CbWheel, tb.WheelVolume)}, middle-click mute: {On(tb.MiddleClickMute)}, hide for maximized windows: {On(tb.AutoHideWhenMaximized)}, last used window on click: {Tri(ex.LastActiveClick)}");
+        sb.AppendLine($"Explorer page: classic context menu {Tri(ex.ClassicContextMenu)}{(TweakEngine.ClassicMenuIncomplete() ? " (first key only)" : "")}, hide Home {Tri(ex.HideHomeInNavPane)}, hide Gallery {Tri(ex.HideGalleryInNavPane)}, no web search {Tri(ex.DisableWebSearchInStart)}, classic Alt+Tab {Tri(ex.ClassicAltTab)}");
         sb.AppendLine($"Run at startup: {On(g.RunAtStartup)}, tray icon: {On(g.ShowTrayIcon)}, trim memory: {On(g.TrimMemoryWhenIdle)}");
         sb.AppendLine($"Respond to automated input: {On(g.AcceptAutomatedInput)}");
         sb.AppendLine($"Updates: automatic checks {On(g.CheckForUpdates)}, channel {Label(CbChannel, g.UpdateChannel)} (this build: {Updater.BuildChannel}), installed {(Updater.IsInstalled ? "yes" : "no (portable)")}");

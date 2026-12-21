@@ -1,6 +1,9 @@
+using System.Collections;
 using System.IO;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace EzShell.Core;
 
@@ -169,32 +172,135 @@ public sealed class AppSettings
     public static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
+        // Hand-edited files get the letter case wrong; without this, such a section silently becomes defaults.
+        PropertyNameCaseInsensitive = true,
         Converters = { new JsonStringEnumConverter() },
     };
+
+    private const string DefaultTint = "#99202020";
+
+    /// <summary>
+    /// settings.json exists but couldn't be read when EzShell started, so these are defaults, not the user's
+    /// settings. Save() then refuses to run: it would overwrite the good file with them.
+    /// </summary>
+    [JsonIgnore]
+    public bool FileUnreadable { get; private init; }
 
     /// <summary>Raised (on the caller's thread) after Save(). Features listen to re-apply.</summary>
     public event EventHandler? Saved;
 
     public static AppSettings Load()
     {
-        try
-        {
-            if (File.Exists(FilePath))
-            {
-                var loaded = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), JsonOptions);
-                if (loaded != null) return loaded.Normalize();
-            }
-        }
+        string? json;
+        try { json = DurableFile.ReadAllText(FilePath); }
         catch (Exception ex)
         {
-            Log.Error("Failed to load settings; using defaults", ex);
-            // Keep the unreadable file for inspection instead of silently overwriting it on the next Save().
-            try { File.Copy(FilePath, FilePath + ".bad", overwrite: true); } catch { }
+            Log.Error("settings.json exists but can't be read; using defaults without saving them", ex);
+            var defaults = new AppSettings { FileUnreadable = true };
+            // The user may have turned this off, and it is the one default that contacts the network.
+            defaults.General.CheckForUpdates = false;
+            return defaults;
         }
-        // A missing or unreadable file is treated as a first run. Nothing in Windows is changed by that: the
-        // Explorer values stay null until the settings window reads them from Windows.
-        return new AppSettings();
+        // A missing file is a first run. Nothing in Windows is changed by that: the Explorer values stay null until
+        // the settings window reads them from Windows.
+        if (json == null) return new AppSettings();
+
+        var loaded = Parse(json, out var dropped);
+        if (loaded == null) Log.Error("settings.json is not valid JSON; using defaults");
+        else if (dropped.Count > 0) Log.Warn("settings.json has values EzShell can't use; defaults used for: " + string.Join(", ", dropped));
+        else return loaded;
+        // Keep the damaged file for inspection: the next Save() replaces it.
+        try { File.Copy(FilePath, FilePath + ".bad", overwrite: true); }
+        catch (Exception ex) { Log.Warn("Couldn't keep a copy of the damaged settings: " + ex.Message); }
+        return loaded ?? new AppSettings();
     }
+
+    /// <summary>
+    /// Reads settings text, keeping everything that is valid: a value of the wrong type or an unknown option (for
+    /// example from a newer version) falls back to that property's default and is named in <paramref name="dropped"/>.
+    /// Null when the text isn't a JSON object at all.
+    /// </summary>
+    internal static AppSettings? Parse(string json, out List<string> dropped)
+    {
+        dropped = new List<string>();
+        try { return JsonSerializer.Deserialize<AppSettings>(json, JsonOptions)?.Normalize(); }
+        catch (JsonException) { }
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+            var settings = new AppSettings();
+            Salvage(settings, doc.RootElement, "", dropped);
+            return settings.Normalize();
+        }
+        catch (JsonException) { return null; }
+    }
+
+    private static void Salvage(object target, JsonElement from, string path, List<string> dropped)
+    {
+        if (from.ValueKind != JsonValueKind.Object) { dropped.Add(path.TrimEnd('.')); return; }
+        foreach (var p in target.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            if (!p.CanWrite || p.IsDefined(typeof(JsonIgnoreAttribute))) continue;
+            foreach (var member in from.EnumerateObject())
+            {
+                if (!string.Equals(member.Name, p.Name, StringComparison.OrdinalIgnoreCase)) continue;
+                if (member.Value.ValueKind == JsonValueKind.Null) continue; // keep the default
+                try { p.SetValue(target, member.Value.Deserialize(p.PropertyType, JsonOptions)); }
+                catch (JsonException) { SalvageValue(target, p, member.Value, path + p.Name, dropped); }
+            }
+        }
+    }
+
+    /// <summary>A property that doesn't deserialize as a whole: keep the good parts of a section, list or dictionary.</summary>
+    private static void SalvageValue(object target, PropertyInfo p, JsonElement value, string path, List<string> dropped)
+    {
+        var current = p.GetValue(target);
+        if (current is GeneralSettings or StartMenuSettings or TaskbarSettings or ExplorerSettings)
+        {
+            Salvage(current, value, path + ".", dropped);
+        }
+        else if (current is IList list && value.ValueKind == JsonValueKind.Array)
+        {
+            var itemType = p.PropertyType.GetGenericArguments()[0];
+            int i = 0;
+            foreach (var item in value.EnumerateArray())
+            {
+                string itemPath = $"{path}[{i++}]";
+                try { list.Add(item.Deserialize(itemType, JsonOptions)); }
+                catch (JsonException)
+                {
+                    if (itemType == typeof(CustomFolder))
+                    {
+                        // The path is what matters; a bad display mode shouldn't lose the folder.
+                        var folder = new CustomFolder();
+                        Salvage(folder, item, itemPath + ".", dropped);
+                        list.Add(folder);
+                    }
+                    else dropped.Add(itemPath);
+                }
+            }
+        }
+        else if (current is Dictionary<string, RightItemMode> modes && value.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var entry in value.EnumerateObject())
+            {
+                try { modes[entry.Name] = entry.Value.Deserialize<RightItemMode>(JsonOptions); }
+                catch (JsonException) { dropped.Add($"{path}.{entry.Name}"); }
+            }
+        }
+        else dropped.Add(path);
+    }
+
+    /// <summary>"#AARRGGBB" or "#RRGGBB" (the # is optional).</summary>
+    internal static bool IsTint(string? text) =>
+        text != null && Regex.IsMatch(text.Trim(), "^#?([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$");
+
+    /// <summary>"#RRGGBB" (the # is optional).</summary>
+    internal static bool IsRgb(string? text) => text != null && Regex.IsMatch(text.Trim(), "^#?[0-9A-Fa-f]{6}$");
+
+    /// <summary>A valid color as it is stored, always with the #.</summary>
+    internal static string CanonicalColor(string text) => "#" + text.Trim().TrimStart('#');
 
     /// <summary>
     /// Repairs a deserialized object: a file (hand-edited or imported) can contain "null" sections or
@@ -213,6 +319,11 @@ public sealed class AppSettings
             .GroupBy(f => f.Path.Trim().TrimEnd('\\'), StringComparer.OrdinalIgnoreCase).Select(g => g.First())
             .ToList();
         if (!Enum.IsDefined(Taskbar.WheelVolume)) Taskbar.WheelVolume = WheelVolumeMode.Off;
+        if (!Enum.IsDefined(StartMenu.WinKeyOpens)) StartMenu.WinKeyOpens = OpenTarget.ClassicMenu;
+        if (!Enum.IsDefined(StartMenu.StartButtonOpens)) StartMenu.StartButtonOpens = OpenTarget.ClassicMenu;
+        if (!Enum.IsDefined(StartMenu.Theme)) StartMenu.Theme = ThemeMode.Auto;
+        if (!Enum.IsDefined(StartMenu.PowerButtonAction)) StartMenu.PowerButtonAction = PowerAction.ShutDown;
+        if (!Enum.IsDefined(StartMenu.Skin)) StartMenu.Skin = MenuSkin.Modern;
         if (!Enum.IsDefined(StartMenu.Size)) StartMenu.Size = MenuSize.Normal;
         if (!Enum.IsDefined(Taskbar.Appearance)) Taskbar.Appearance = TaskbarAppearance.Default;
         if (!Enum.IsDefined(General.UpdateChannel)) General.UpdateChannel = UpdateChannel.Auto;
@@ -233,31 +344,24 @@ public sealed class AppSettings
             StartMenu.RightColumn.TryAdd(id, mode);
         StartMenu.RecentProgramsCount = Math.Clamp(StartMenu.RecentProgramsCount, 0, 30);
 
-        Taskbar.TintColor = string.IsNullOrWhiteSpace(Taskbar.TintColor) ? "#99202020" : Taskbar.TintColor;
+        Taskbar.TintColor = IsTint(Taskbar.TintColor) ? CanonicalColor(Taskbar.TintColor) : DefaultTint;
+        var colors = new StartMenuSettings();
+        StartMenu.CustomBackgroundColor = Rgb(StartMenu.CustomBackgroundColor, colors.CustomBackgroundColor);
+        StartMenu.CustomTextColor = Rgb(StartMenu.CustomTextColor, colors.CustomTextColor);
+        StartMenu.CustomHighlightColor = Rgb(StartMenu.CustomHighlightColor, colors.CustomHighlightColor);
         return this;
+
+        static string Rgb(string? value, string fallback) => IsRgb(value) ? CanonicalColor(value!) : fallback;
     }
 
+    /// <summary>Writes settings.json and raises <see cref="Saved"/>. Throws when it can't be written.</summary>
     public void Save()
     {
+        if (FileUnreadable)
+            throw new IOException("EzShell couldn't read your saved settings when it started, so it won't overwrite them. " +
+                "Exit EzShell and start it again to use your own settings.");
         Directory.CreateDirectory(DataDir);
-        // Write to a temp file and swap it in, so a crash or power loss mid-write can't corrupt settings.json.
-        var tmp = FilePath + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOptions));
-        // Antivirus, backup and indexing tools briefly lock files they scan; File.Replace then throws
-        // IOException / UnauthorizedAccessException. Retry for about a second before giving up.
-        for (int attempt = 0; ; attempt++)
-        {
-            try
-            {
-                if (File.Exists(FilePath)) File.Replace(tmp, FilePath, null, ignoreMetadataErrors: true);
-                else File.Move(tmp, FilePath);
-                break;
-            }
-            catch (Exception ex) when (attempt < 10 && ex is IOException or UnauthorizedAccessException)
-            {
-                Thread.Sleep(100);
-            }
-        }
+        DurableFile.WriteAllText(FilePath, JsonSerializer.Serialize(this, JsonOptions));
         Saved?.Invoke(this, EventArgs.Empty);
     }
 }

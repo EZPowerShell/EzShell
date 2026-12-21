@@ -14,11 +14,13 @@ namespace EzShell;
 /// Entry point. Command line:
 ///   (none)        run the background host (tray icon, classic Start menu, taskbar features)
 ///   --settings    open the settings window (in the running instance if there is one)
-///   --exit        ask a running instance to quit (used by the installer)
-///   --restore     undo every tweak EzShell made and remove autostart, then quit (used by the uninstaller)
+///   --exit        ask a running instance to quit
+///   --restore     undo every tweak EzShell made and remove autostart, then quit (used by the uninstaller);
+///                 exit code 1 when something couldn't be put back
 /// </summary>
 public partial class App : Application
 {
+    // installer\EzShell.iss uses the mutex and the exit event by name to close a running copy.
     private const string MutexName = @"Local\EzShell.SingleInstance";
     private const string ShowSettingsEventName = @"Local\EzShell.ShowSettings";
     private const string ExitEventName = @"Local\EzShell.Exit";
@@ -73,16 +75,18 @@ public partial class App : Application
         {
             SignalIfExists(ExitEventName);
             WaitForRunningInstanceToExit();
+            bool restored = false;
             try
             {
-                TweakEngine.RestoreAll();
-                StartupRegistration.Set(false);
+                restored = TweakEngine.RestoreAll();
+                restored &= StartupRegistration.Set(false);
             }
             catch (Exception ex)
             {
                 Log.Error("Restore failed", ex);
+                restored = false;
             }
-            Shutdown();
+            Shutdown(restored ? 0 : 1);
             return;
         }
 
@@ -120,7 +124,7 @@ public partial class App : Application
         Log.Info($"EzShell {typeof(App).Assembly.GetName().Version} starting on {SystemInfo.Describe()}");
         _settings = AppSettings.Load();
 
-        bool firstRun = !_settings.General.FirstRunCompleted;
+        bool firstRun = !_settings.General.FirstRunCompleted && !_settings.FileUnreadable;
         if (firstRun)
         {
             // Nothing in Windows is changed at startup: the settings window reads Windows' own values when it
@@ -130,7 +134,8 @@ public partial class App : Application
         }
 
         _lastRunAtStartup = _settings.General.RunAtStartup;
-        StartupRegistration.Set(_lastRunAtStartup);
+        // Unreadable settings: the user may have turned this off, so leave the entry as it is.
+        if (_lastRunAtStartup && !_settings.FileUnreadable) StartupRegistration.Repair();
         _trimmer = new MemoryTrimmer(() => _settings.General.TrimMemoryWhenIdle,
             () => _settingsOpen || _startMenu?.MenuOpen == true);
         _settings.Saved += (_, _) => OnSettingsSaved();
@@ -158,6 +163,10 @@ public partial class App : Application
         catch (Exception ex) { Log.Error("StartMenuController failed to start", ex); }
 
         CreateTray();
+        if (_settings.FileUnreadable && _tray is { Visible: true })
+            _tray.ShowBalloonTip(10_000, "EzShell couldn't read your settings",
+                "Another program may be using the file. EzShell runs with its standard settings for now and won't overwrite yours. Exit EzShell and start it again to try once more.",
+                WinForms.ToolTipIcon.Warning);
         StartUpdateChecks();
         ListenForSignals();
         _trimmer.NotifyActivity(); // startup is the allocation peak: trim once it has settled
@@ -217,8 +226,8 @@ public partial class App : Application
         var info = Updater.Available;
         if (info == null) return;
         if (!Updater.IsInstalled) { Updater.OpenReleasePage(info); return; }
-        bool started = await Updater.DownloadAndInstallAsync(info);
-        if (!started && _tray is { Visible: true })
+        bool installed = await Updater.DownloadAndInstallAsync(info, _settings.General.EffectiveUpdateChannel);
+        if (!installed && _tray is { Visible: true })
         {
             _balloonIsUpdate = false;
             _tray.ShowBalloonTip(10_000, "EzShell couldn't update", Updater.Message, WinForms.ToolTipIcon.Warning);
@@ -238,7 +247,7 @@ public partial class App : Application
         var menu = new WinForms.ContextMenuStrip();
         menu.Items.Add("Open Start menu", null, (_, _) => _startMenu?.Toggle());
         menu.Items.Add("Settings…", null, (_, _) => ShowSettings());
-        menu.Items.Add("Restart Explorer", null, (_, _) => ExplorerRestart.Restart());
+        menu.Items.Add("Restart Explorer", null, (_, _) => RestartExplorerFromTray());
         _updateMenuItem = new WinForms.ToolStripMenuItem("Install update", null, (_, _) => _ = InstallUpdateAsync()) { Visible = false };
         menu.Items.Add(_updateMenuItem);
         menu.Items.Add(new WinForms.ToolStripSeparator());
@@ -264,6 +273,24 @@ public partial class App : Application
         _trayIconTimer.Tick += (_, _) => { _trayIconTimer.Stop(); UpdateTrayIcon(); };
         SystemEvents.DisplaySettingsChanged += OnDisplayOrPreferenceChanged;
         SystemEvents.UserPreferenceChanged += OnDisplayOrPreferenceChanged;
+    }
+
+    private Task _explorerRestart = Task.CompletedTask;
+    private bool _askingExplorerRestart;
+
+    private void RestartExplorerFromTray()
+    {
+        // The tray menu still works while the question is open or Explorer is restarting: ignore a second click.
+        if (_askingExplorerRestart || !_explorerRestart.IsCompleted) return;
+        _askingExplorerRestart = true;
+        try
+        {
+            var ok = MessageBox.Show("Restart Explorer now?\n\nThe taskbar disappears for a moment, and open File Explorer windows will close.",
+                "EzShell", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            // Off the UI thread: it takes seconds, and the keyboard and mouse hooks need this thread to respond.
+            if (ok == MessageBoxResult.Yes) _explorerRestart = Task.Run(ExplorerRestart.Restart);
+        }
+        finally { _askingExplorerRestart = false; }
     }
 
     private void OnDisplayOrPreferenceChanged(object? sender, EventArgs e) =>
@@ -403,6 +430,7 @@ public partial class App : Application
         // Let an apply / restore / Explorer restart started from the settings window finish first: its worker
         // is a background thread that Shutdown() would kill mid-way (half-written registry, no shell).
         try { SettingsWindow.WaitForWork(TimeSpan.FromSeconds(15)); } catch { }
+        try { _explorerRestart.Wait(TimeSpan.FromSeconds(15)); } catch { }
         try { _settingsWindow?.CloseDiscardingChanges(); } catch (Exception ex) { Log.Error("Closing settings failed", ex); }
         _showWait?.Unregister(null);
         _updateTimer?.Stop();

@@ -146,38 +146,51 @@ internal static class RegistryBackup
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
     public static string FilePath => Path.Combine(AppSettings.DataDir, "backup.json");
+    /// <summary>The file as it was before the last change; used when the main one is damaged.</summary>
+    private static string PreviousPath => FilePath + ".bak";
+
+    /// <summary>True when recorded originals were lost: the backup is damaged and there was no usable previous copy.</summary>
+    private static bool _lost;
 
     private static BackupFile Load()
     {
         if (_file != null) return _file;
-        try
+        string? json;
+        // A file that stays locked is not an empty one: treating it so would record already-tweaked values as the
+        // "originals" on the next write. ReadAllText throws then, which fails this call; the next one retries.
+        try { json = DurableFile.ReadAllText(FilePath); }
+        catch (Exception ex) { Log.Error("Could not read backup.json", ex); throw; }
+        if (json != null && (_file = Parse(json)) != null) return _file;
+
+        if (json != null)
         {
-            if (File.Exists(FilePath))
-                _file = JsonSerializer.Deserialize<BackupFile>(File.ReadAllText(FilePath), Json);
-        }
-        catch (JsonException ex)
-        {
-            Log.Error("backup.json is corrupt", ex);
+            Log.Error("backup.json is corrupt");
             // Keep the unreadable file for manual recovery instead of silently overwriting it on the next Save.
             try { File.Move(FilePath, FilePath + ".corrupt-" + DateTime.Now.ToString("yyyyMMddHHmmss"), true); }
             catch (Exception mv) { Log.Error("Could not set aside corrupt backup.json", mv); }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Briefly locked (antivirus, backup tools): don't treat a good backup as empty, or the next write
-            // would record already-tweaked values as the "originals". Fail this call; the next one retries.
-            Log.Error("Could not read backup.json", ex);
-            throw;
-        }
+        // Also when the main file is missing: an interrupted File.Replace can leave only the previous copy.
+        var previous = DurableFile.ReadAllText(PreviousPath);
+        _file = previous == null ? null : Parse(previous);
+        if (_file != null) Log.Warn("Using the previous copy of backup.json");
+        else if (json != null || previous != null) _lost = true;
         return _file ??= new BackupFile();
+    }
+
+    internal static BackupFile? Parse(string json)
+    {
+        try
+        {
+            var file = JsonSerializer.Deserialize<BackupFile>(json, Json);
+            return file?.Entries == null ? null : file;
+        }
+        catch (JsonException) { return null; }
     }
 
     private static void Save()
     {
         Directory.CreateDirectory(AppSettings.DataDir);
-        var tmp = FilePath + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(_file, Json));
-        File.Move(tmp, FilePath, true);
+        DurableFile.WriteAllText(FilePath, JsonSerializer.Serialize(_file, Json), PreviousPath);
     }
 
     private static BackupEntry? Find(string type, string key, string name) =>
@@ -293,8 +306,71 @@ internal static class RegistryBackup
         }
     }
 
-    /// <summary>Puts everything back. Returns the number of entries processed. Deletes backup.json.</summary>
-    public static int RestoreAll()
+    /// <summary>
+    /// Forgets every matching entry whose value in Windows is its original again. Kept, it would make a later
+    /// restore or uninstall override whatever the user chose with another tool in the meantime.
+    /// </summary>
+    public static void DropRestored(Func<BackupEntry, bool> match)
+    {
+        lock (Gate)
+        {
+            var done = Load().Entries.Where(e => match(e) && IsOriginal(e)).ToList();
+            if (done.Count == 0) return;
+            foreach (var e in done)
+            {
+                if (e.Type != "tree") RemoveKeyWeCreated(e);
+                _file!.Entries.Remove(e);
+            }
+            // An entry that stays in the file only restores a value that is already right.
+            try { Save(); } catch (Exception ex) { Log.Error("Could not update backup.json", ex); }
+        }
+    }
+
+    /// <summary>True when EzShell changed something matching and it still differs from its original.</summary>
+    public static bool Any(Func<BackupEntry, bool> match)
+    {
+        lock (Gate) return Load().Entries.Any(match);
+    }
+
+    private static bool IsOriginal(BackupEntry e)
+    {
+        if (e.Type == "tree")
+        {
+            if (!RegIo.KeyExists(e.Key)) return !e.Existed;
+            if (!e.Existed || e.Keys == null) return false;
+            var live = new List<KeySnap>();
+            using (var root = Registry.CurrentUser.OpenSubKey(e.Key))
+                if (root != null) Snapshot(root, "", live);
+            return SameTree(e.Keys, live);
+        }
+        bool exists = RegIo.TryRead(e.Key, e.Name, out var kind, out var data);
+        if (!e.Existed || e.Value == null) return !exists;
+        return exists && RegIo.ValuesEqual(kind, data, e.Value.ValueKind, e.Value.ToData());
+    }
+
+    /// <summary>Same keys and values, in any order (the registry doesn't promise one).</summary>
+    internal static bool SameTree(List<KeySnap> a, List<KeySnap> b)
+    {
+        static HashSet<string> Flatten(List<KeySnap> keys)
+        {
+            var set = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var k in keys)
+            {
+                string path = k.Path.ToUpperInvariant();
+                set.Add(path);
+                foreach (var v in k.Values)
+                    set.Add(string.Join('\0', path, v.Name.ToUpperInvariant(), v.Kind, v.Data, string.Join('\u0001', v.Multi ?? Array.Empty<string>())));
+            }
+            return set;
+        }
+        return Flatten(a).SetEquals(Flatten(b));
+    }
+
+    /// <summary>
+    /// Puts everything back and deletes backup.json. Returns how many entries there were, and whether all of them
+    /// were restored (false too when the backup itself was damaged, so nobody can tell).
+    /// </summary>
+    public static (int Count, bool Complete) RestoreAll()
     {
         lock (Gate)
         {
@@ -308,7 +384,9 @@ internal static class RegistryBackup
             }
             if (failed.Count == 0)
             {
-                try { if (File.Exists(FilePath)) File.Delete(FilePath); }
+                // The previous copy first: left behind on its own, it would be taken for the current backup.
+                try { File.Delete(PreviousPath); File.Delete(FilePath); }
+                catch (DirectoryNotFoundException) { }
                 catch (Exception ex) { Log.Error("Could not delete backup.json", ex); }
                 _file = null;
             }
@@ -319,7 +397,9 @@ internal static class RegistryBackup
                 Load().Entries = failed;
                 try { Save(); } catch (Exception ex) { Log.Error("Could not update backup.json", ex); }
             }
-            return entries.Count;
+            bool complete = failed.Count == 0 && !_lost;
+            _lost = false; // reported once; the damaged file stays next to backup.json
+            return (entries.Count, complete);
         }
     }
 
@@ -350,13 +430,17 @@ internal static class RegistryBackup
         else
         {
             RegIo.DeleteValue(e.Key, e.Name);
-            if (!e.KeyExisted)
-            {
-                using var k = Registry.CurrentUser.OpenSubKey(e.Key);
-                bool empty = k != null && k.ValueCount == 0 && k.SubKeyCount == 0;
-                k?.Dispose();
-                if (empty) RegIo.DeleteTree(e.Key);
-            }
+            RemoveKeyWeCreated(e);
         }
+    }
+
+    /// <summary>Removes the key EzShell created to hold a value, once nothing is left in it.</summary>
+    private static void RemoveKeyWeCreated(BackupEntry e)
+    {
+        if (e.KeyExisted) return;
+        bool empty;
+        using (var k = Registry.CurrentUser.OpenSubKey(e.Key))
+            empty = k != null && k.ValueCount == 0 && k.SubKeyCount == 0;
+        if (empty) RegIo.DeleteTree(e.Key);
     }
 }
