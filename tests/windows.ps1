@@ -27,6 +27,9 @@ $Exe = "$App\EzShell.exe"
 $Data = "$env:APPDATA\EzShell"
 $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $ExplorerKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer'
+$SearchKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Search'
+# Something only that page shows, in page order (Ctrl+1 to Ctrl+6).
+$SettingsPages = 'Classic preset', 'Use the classic Start menu', 'Taskbar style', 'Classic context menus', 'Trim memory when idle', 'Source code and bug reports'
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
 Add-Type @'
@@ -111,6 +114,17 @@ function Tree($Element) {
                 Patterns = ($e.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName -replace 'PatternIdentifiers.Pattern' }) -join ',' }
         } catch {}
     }
+}
+function Flip([string] $Name) {
+    # Flips a switch in the settings window like a screen reader would, and returns its new state.
+    $is = [System.Windows.Automation.AutomationElement]
+    $c = $win.FindFirst('Descendants', [System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new($is::NameProperty, $Name),
+        [System.Windows.Automation.PropertyCondition]::new($is::ControlTypeProperty, [System.Windows.Automation.ControlType]::CheckBox)))
+    Assert $c "no switch called '$Name'"
+    $p = $c.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+    $p.Toggle()
+    "$($p.Current.ToggleState)"
 }
 function CloseMenu {
     foreach ($i in 1..3) { if (-not (Window 'Start*')) { return }; [Input]::Tap(0x1B); Start-Sleep -Milliseconds 400 }
@@ -206,8 +220,21 @@ Check 'Every settings page opens' {
         [Input]::Down(0x11); [Input]::Tap(0x30 + $n); [Input]::Up(0x11)
         Start-Sleep -Milliseconds 700
         Shot "03-settings-$n"
+        $names = @(Tree $win | ForEach-Object Name)
+        Assert ($names -contains $SettingsPages[$n - 1]) "page $n does not show '$($SettingsPages[$n - 1])'"
     }
     Assert ((RegValue $ExplorerKey 'AltTabSettings') -eq 3) 'opening settings changed AltTabSettings'
+}
+
+Check 'A switch changes only its own Windows setting' {
+    [Input]::Down(0x11); [Input]::Tap(0x34); [Input]::Up(0x11) # Ctrl+4: Explorer
+    Start-Sleep 1
+    Assert ((Flip 'Classic Alt+Tab (icon grid)') -eq 'On') 'the Alt+Tab switch did not turn on'
+    WaitFor { (RegValue $ExplorerKey 'AltTabSettings') -eq 1 } 10 'AltTabSettings to become 1' | Out-Null
+    Assert ($null -eq (RegValue $SearchKey 'BingSearchEnabled')) 'the web search setting changed too'
+    Assert ((Flip 'No web results in Start search') -eq 'On') 'the web results switch did not turn on'
+    WaitFor { (RegValue $SearchKey 'BingSearchEnabled') -eq 0 } 10 'BingSearchEnabled to become 0' | Out-Null
+    Shot '04-switches'
 }
 
 Check 'Update over a running copy keeps settings and restarts' {
@@ -234,14 +261,17 @@ Check 'Exits on request while it is still starting' {
     }
 }
 
-Check 'Uninstall removes everything and leaves other values alone' {
+Check 'Uninstall removes everything and puts the Windows settings back' {
     Start-Process $Exe; WaitFor { App-Process } 10 'EzShell to start' | Out-Null
     $p = Start-Process "$App\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$Out\uninstall.log`"" -PassThru
     WaitFor { -not (Test-Path $Exe) } 60 'the program to be removed' | Out-Null
     WaitFor { -not (Test-Path $App) } 20 'the program folder to be removed' | Out-Null
     Assert (-not (App-Process)) 'EzShell is still running'
     Assert ($null -eq (RegValue $RunKey 'EzShell')) 'the Run entry is still there'
-    Assert ((RegValue $ExplorerKey 'AltTabSettings') -eq 3) 'AltTabSettings was changed'
+    # The first was 3 before EzShell changed it, the second was not there at all.
+    Assert ((RegValue $ExplorerKey 'AltTabSettings') -eq 3) "AltTabSettings is '$(RegValue $ExplorerKey 'AltTabSettings')', not 3 as before"
+    Assert ($null -eq (RegValue $SearchKey 'BingSearchEnabled')) 'BingSearchEnabled was not there before and is now'
+    Assert ((Get-Content "$Out\uninstall.log" -Raw) -notmatch 'restore failed') 'the uninstaller reports that restoring failed'
 }
 
 Check 'A folder with other files survives uninstalling' {
