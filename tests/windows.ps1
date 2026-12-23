@@ -485,18 +485,17 @@ function Click-StartOver([string] $Kind) {
     }
 }
 
+# Windows' Search or its own Start menu has the focus. Start's search box belongs to Search, so they look the same.
+function Windows-Flyout { [Input]::Foreground() -match '^(SearchHost|StartMenuExperienceHost)\|' }
 function Open-MenuAfter([string] $Flyout, $At, [switch] $StillOpen, [string] $Key, [double] $After = 1) {
     # Opens Windows' Search or its own Start menu, closes it again or not, then clicks the Start button (at $At) or
     # presses Win or Ctrl+Esc. Returns whether EzShell's menu opened and can be typed in.
-    if ($Flyout -eq 'SearchHost') { [Input]::Down($VK.Win); [Input]::Tap(0x53); [Input]::Up($VK.Win) } # Win+S
+    if ($Flyout -eq 'Search') { [Input]::Down($VK.Win); [Input]::Tap(0x53); [Input]::Up($VK.Win) } # Win+S
     else { [Input]::Down(0x10); [Input]::Tap($VK.Win); [Input]::Up(0x10) } # Shift+Win
-    try { WaitFor { [Input]::Foreground() -like "$Flyout|*" } 8 $Flyout | Out-Null } catch {
-        Write-Host "      $Flyout does not open on this machine, so this is not tested; foreground: $([Input]::Foreground())"
-        return $true
-    }
+    try { WaitFor { Windows-Flyout } 8 'x' | Out-Null } catch { Write-Host "      $Flyout did not open: $([Input]::Foreground())"; return $false }
     Start-Sleep 1
     if (-not $StillOpen) {
-        foreach ($i in 1..3) { if ([Input]::Foreground() -like "$Flyout|*") { [Input]::Tap($VK.Esc); Start-Sleep -Milliseconds 300 } }
+        foreach ($i in 1..3) { if (Windows-Flyout) { [Input]::Tap($VK.Esc); Start-Sleep -Milliseconds 300 } }
         Start-Sleep -Milliseconds ($After * 1000)
     }
     $name = "$Flyout $(if ($StillOpen) { 'still open' } else { "closed for $After s" }), $(if ($Key) { $Key } else { 'click' })"
@@ -519,15 +518,35 @@ function Open-MenuAfter([string] $Flyout, $At, [switch] $StillOpen, [string] $Ke
     $opened -and $stays
 }
 
+Check 'Shift opens the Start menu of Windows' {
+    $at = StartButton
+    $missing = foreach ($how in 'Shift+Win', 'Shift+click') {
+        [Input]::Move($at.X, $at.Y); Start-Sleep -Milliseconds 300
+        [Input]::Down(0x10)
+        if ($how -eq 'Shift+Win') { [Input]::Tap($VK.Win) } else { [Input]::Click() }
+        [Input]::Up(0x10)
+        $opened = try { [bool](WaitFor { Windows-Flyout } 6 'x') } catch { $false }
+        Start-Sleep 1
+        Shot "05-$how"
+        Write-Host "      ${how}: opened $opened; foreground: $([Input]::Foreground()); EzShell's menu: $([bool](Window 'Start*'))"
+        if (-not $opened -or (Window 'Start*')) { $how }
+        foreach ($i in 1..3) { if (Windows-Flyout) { [Input]::Tap($VK.Esc); Start-Sleep -Milliseconds 500 } }
+        CloseMenu
+    }
+    [Input]::Move(300, 200)
+    Assert ([Input]::GetAsyncKeyState(0x10) -ge 0 -and [Input]::GetAsyncKeyState(0x5B) -ge 0) 'Shift or Win is stuck down'
+    Assert (-not $missing) "did not open it: $($missing -join ', ')"
+}
+
 Check 'The menu opens after and over Windows Search and Start' {
     $at = StartButton # once: Windows hides it from us while Search is open and for a while after
     $wrong = @(
-        foreach ($s in 0, 0.5, 1, 2, 3, 5) { if (-not (Open-MenuAfter 'SearchHost' $at -After $s)) { "a click $s s after Search was closed" } }
-        if (-not (Open-MenuAfter 'SearchHost' $at -StillOpen)) { 'a click while Search is open' }
-        if (-not (Open-MenuAfter 'SearchHost' $at -StillOpen -Key 'Win')) { 'the Win key while Search is open' }
-        if (-not (Open-MenuAfter 'SearchHost' $at -StillOpen -Key 'Ctrl+Esc')) { 'Ctrl+Esc while Search is open' }
-        if (-not (Open-MenuAfter 'StartMenuExperienceHost' $at -StillOpen)) { "a click while Windows' Start is open" }
-        if (-not (Open-MenuAfter 'StartMenuExperienceHost' $at -StillOpen -Key 'Win')) { "the Win key while Windows' Start is open" }
+        foreach ($s in 0, 0.5, 1, 2, 3, 5) { if (-not (Open-MenuAfter 'Search' $at -After $s)) { "a click $s s after Search was closed" } }
+        if (-not (Open-MenuAfter 'Search' $at -StillOpen)) { 'a click while Search is open' }
+        if (-not (Open-MenuAfter 'Search' $at -StillOpen -Key 'Win')) { 'the Win key while Search is open' }
+        if (-not (Open-MenuAfter 'Search' $at -StillOpen -Key 'Ctrl+Esc')) { 'Ctrl+Esc while Search is open' }
+        if (-not (Open-MenuAfter 'Start' $at -StillOpen)) { "a click while Windows' Start is open" }
+        if (-not (Open-MenuAfter 'Start' $at -StillOpen -Key 'Win')) { "the Win key while Windows' Start is open" }
     )
     Write-Host "      TEMP Start was at $($at.X),$($at.Y)"
     (Log-Text) -split "`r?`n" | Where-Object { $_ -match 'TEMP|WARN' } | ForEach-Object { Write-Host "      TEMP | $_" }
@@ -752,15 +771,10 @@ Check 'Exits on request' {
     Start-Sleep 5
     Assert ((Run-App '--exit') -eq 0) 'the request reported a failure'
     Assert (-not (App-Process)) 'still running'
-    # Whether Windows' own Start opens here at all: a check above needs it.
-    foreach ($shift in $false, $true) {
-        if ($shift) { [Input]::Down(0x10) }
-        [Input]::Tap($VK.Win)
-        if ($shift) { [Input]::Up(0x10) }
-        $opens = try { [bool](WaitFor { [Input]::Foreground() -like 'StartMenuExperienceHost|*' } 4 'x') } catch { $false }
-        Write-Host "      without EzShell, $(if ($shift) { 'Shift+' })Win opens Windows' Start: $opens; foreground: $([Input]::Foreground())"
-        [Input]::Tap($VK.Esc); Start-Sleep 1
-    }
+    # The Win key is Windows' own again.
+    [Input]::Tap($VK.Win)
+    WaitFor { Windows-Flyout } 6 "Windows' own Start menu" | Out-Null
+    foreach ($i in 1..3) { if (Windows-Flyout) { [Input]::Tap($VK.Esc); Start-Sleep -Milliseconds 500 } }
 }
 
 Check 'Exits on request while it is still starting' {

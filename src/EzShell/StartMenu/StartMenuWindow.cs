@@ -714,39 +714,50 @@ internal sealed class StartMenuWindow : Window
         if (_hwnd == IntPtr.Zero) return;
         try
         {
-            if (GetForegroundWindow() == _hwnd) return;
-
-            // Sharing the foreground thread's input state first: a plain SetForegroundWindow from the background
-            // is refused and flashes (which reveals an auto-hide taskbar). Not with an app that doesn't respond:
-            // sharing its input state would freeze this thread, and with it the menu, for as long as the app hangs.
-            IntPtr fg = GetForegroundWindow();
-            uint fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out _) : 0;
-            uint me = GetCurrentThreadId();
-            if (fgThread != 0 && fgThread != me && IsResponding(fg))
-            {
-                bool attached = AttachThreadInput(me, fgThread, true);
-                try
+            if (TakeForeground()) return;
+            // Windows needs a moment after one of its own menus closed before it lets another window in front.
+            if (CloseWindowsFlyout())
+                for (int i = 0; i < 8; i++)
                 {
-                    BringWindowToTop(_hwnd);
-                    SetForegroundWindow(_hwnd);
+                    if (TakeForeground()) return;
+                    Thread.Sleep(50);
                 }
-                finally
-                {
-                    if (attached) AttachThreadInput(me, fgThread, false);
-                }
-            }
-            if (GetForegroundWindow() == _hwnd) return;
-            if (SetForegroundWindow(_hwnd) && GetForegroundWindow() == _hwnd) return;
-
-            InputHooks.WithAltTap(() => SetForegroundWindow(_hwnd));
-            if (GetForegroundWindow() != _hwnd && CloseWindowsFlyout())
-                InputHooks.WithAltTap(() => SetForegroundWindow(_hwnd));
-            if (GetForegroundWindow() != _hwnd) Log.Warn("Could not bring the Start menu to the foreground");
+            Log.Warn("Could not bring the Start menu to the foreground");
         }
         catch (Exception ex)
         {
             Log.Error("ForceForeground failed", ex);
         }
+    }
+
+    private bool TakeForeground()
+    {
+        IntPtr fg = GetForegroundWindow();
+        if (fg == _hwnd) return true;
+
+        // Sharing the foreground thread's input state first: a plain SetForegroundWindow from the background is refused
+        // and flashes (which reveals an auto-hide taskbar). Not with an app that doesn't respond: sharing its input
+        // state would freeze this thread, and with it the menu, for as long as the app hangs.
+        uint fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out _) : 0;
+        uint me = GetCurrentThreadId();
+        if (fgThread != 0 && fgThread != me && IsResponding(fg))
+        {
+            bool attached = AttachThreadInput(me, fgThread, true);
+            try
+            {
+                BringWindowToTop(_hwnd);
+                SetForegroundWindow(_hwnd);
+            }
+            finally
+            {
+                if (attached) AttachThreadInput(me, fgThread, false);
+            }
+        }
+        if (GetForegroundWindow() == _hwnd) return true;
+        if (SetForegroundWindow(_hwnd) && GetForegroundWindow() == _hwnd) return true;
+
+        InputHooks.WithAltTap(() => SetForegroundWindow(_hwnd));
+        return GetForegroundWindow() == _hwnd;
     }
 
     /// <summary>

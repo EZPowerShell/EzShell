@@ -34,6 +34,8 @@ internal static class Native
     public const uint LLMHF_INJECTED = 0x01;
 
     public const int VK_SHIFT = 0x10;
+    public const int VK_LSHIFT = 0xA0;
+    public const int VK_RSHIFT = 0xA1;
     public const int VK_CONTROL = 0x11;
     public const int VK_MENU = 0x12;
     public const int VK_ESCAPE = 0x1B;

@@ -103,6 +103,7 @@ internal sealed class InputHooks : IDisposable
     private bool _comboConsumed;   // something else happened; swallow Win up without toggling
     private uint _swallowWinUpVk;  // after Win+L: swallow a late Win up for this key
     private long _swallowWinUpUntil;
+    private uint _shiftWinVk;      // Win key pressed with Shift and passed to Windows, while nothing else was pressed
     private long _lockRepeatTick;  // after Win+L: last L key down (0 = L was released)
     private long _winSilenceMs = StaleWinMs; // how long a held Win may stay silent before its key-up counts as lost
     private readonly List<KBDLLHOOKSTRUCT> _typedAhead = new(); // keys held back until the menu has the focus
@@ -553,6 +554,7 @@ internal sealed class InputHooks : IDisposable
         bool up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
         uint vk = k.vkCode;
         bool isWin = vk == VK_LWIN || vk == VK_RWIN;
+        if (down && !isWin && vk is not (VK_SHIFT or VK_LSHIFT or VK_RSHIFT)) _shiftWinVk = 0; // Shift+Win+S and the like
         long now = Environment.TickCount64;
         // Other software's input: leave alone unless opted in, except that it may not overtake the held keys (part of a
         // Win shortcut it sends isn't typing). While those are being sent it passes, opted in or not: it is one of
@@ -578,6 +580,7 @@ internal sealed class InputHooks : IDisposable
 
         if (isWin && down)
         {
+            if (vk != _shiftWinVk || !IsKeyDown((int)vk)) _shiftWinVk = 0; // a new press
             if (_winPending)
             {
                 if (vk == _pendingVk)
@@ -593,7 +596,12 @@ internal sealed class InputHooks : IDisposable
 
             if (!_winKeyClassic || UiLooksHung(now) || ForegroundWantsWinKey() || ForegroundIsElevated(now)) return false;
             if (IsKeyDown(VK_CONTROL) || IsKeyDown(VK_MENU)) return false;
-            if (_shiftOpensWindows && IsKeyDown(VK_SHIFT)) return false;
+            if (_shiftOpensWindows && IsKeyDown(VK_SHIFT))
+            {
+                _shiftWinVk = vk;
+                return false;
+            }
+            if (_shiftWinVk != 0) return false; // it repeats, and Shift was released first
 
             _winPending = true;
             _pendingVk = vk;
@@ -611,6 +619,11 @@ internal sealed class InputHooks : IDisposable
         if (isWin && up)
         {
             if (vk == _swallowWinUpVk && now < _swallowWinUpUntil) { _swallowWinUpVk = 0; return true; }
+            if (vk == _shiftWinVk)
+            {
+                _shiftWinVk = 0;
+                return OpenWindowsStart(vk);
+            }
             if (_winPending && vk == _pendingVk)
             {
                 bool combo = _comboInjected, consumed = _comboConsumed;
@@ -884,6 +897,29 @@ internal sealed class InputHooks : IDisposable
         catch { }
     }
 
+    /// <summary>
+    /// Keyboard hook, when Win is released after Shift+Win: Windows opens its Start menu for Win alone only. So this ends
+    /// the press as a harmless chord and sends one without Shift. True when the release was sent along, too.
+    /// </summary>
+    private static bool OpenWindowsStart(uint vk)
+    {
+        ushort scan = (ushort)(vk == VK_LWIN ? 0x5B : 0x5C);
+        var inputs = new List<INPUT>
+        {
+            MakeKey(VK_UNASSIGNED, 0, 0),
+            MakeKey(VK_UNASSIGNED, 0, KEYEVENTF_KEYUP),
+            MakeKey((ushort)vk, scan, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP),
+        };
+        var held = new List<(ushort Vk, ushort Scan)>();
+        if (IsKeyDown(VK_LSHIFT)) held.Add((VK_LSHIFT, 0x2A));
+        if (IsKeyDown(VK_RSHIFT)) held.Add((VK_RSHIFT, 0x36));
+        foreach (var s in held) inputs.Add(MakeKey(s.Vk, s.Scan, KEYEVENTF_KEYUP));
+        inputs.Add(MakeKey((ushort)vk, scan, KEYEVENTF_EXTENDEDKEY));
+        inputs.Add(MakeKey((ushort)vk, scan, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP));
+        foreach (var s in held) inputs.Add(MakeKey(s.Vk, s.Scan, 0)); // the fingers are still on them
+        return SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<INPUT>()) >= 3;
+    }
+
     /// <summary>If the system believes Win is down because of our injection, release it.</summary>
     private void ReleaseInjectedWin()
     {
@@ -951,6 +987,7 @@ internal sealed class InputHooks : IDisposable
         if (_winPending) DropLostWin(now);
 
         bool anyDown = msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN || msg == WM_XBUTTONDOWN;
+        if (anyDown) _shiftWinVk = 0;
         if (anyDown && _winPending && !_comboInjected)
             _comboConsumed = true; // Win + click: do not open the menu on Win up
 
