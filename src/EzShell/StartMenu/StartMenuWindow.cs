@@ -462,7 +462,8 @@ internal sealed class StartMenuWindow : Window
         _mainDirty = true;
         // Hidden (or never built): rebuild lazily on the next open instead of now.
         if (!_built || !IsVisible) return;
-        if (_view == View.Search) UpdateSearchResults();
+        if (_view == View.Search) UpdateSearchResults(indexChanged: true);
+        else if (_view == View.Main) RefreshMainView();
         else if (_view == View.AllPrograms && !_allPanel.Children.OfType<MenuRow>().Any())
         {
             // All Programs was opened while still indexing and shows only "Loading programs...":
@@ -1520,6 +1521,62 @@ internal sealed class StartMenuWindow : Window
         ShowView(View.Main);
     }
 
+    /// <summary>One row of the main view. Compared by value to see whether a rebuild would change anything.</summary>
+    private sealed record MainItem(string Path, string Name, RowContext Context, bool Unavailable);
+
+    private List<MainItem> _mainShown = new();
+
+    /// <summary>What the main view should list now: pinned programs, then recent ones.</summary>
+    private List<(MainItem item, AppEntry entry)> MainItems()
+    {
+        var list = new List<(MainItem, AppEntry)>();
+        var s = _settings.StartMenu;
+        var snap = _index.Snapshot;
+        void Add(AppEntry e, RowContext ctx, bool unavailable) => list.Add((new MainItem(e.Path, e.Name, ctx, unavailable), e));
+
+        var pinnedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Pinned list switched off: pinned programs are not excluded from the recent list either.
+        foreach (var p in s.ShowPinned ? s.PinnedItems ?? new List<string>() : new List<string>())
+        {
+            if (string.IsNullOrWhiteSpace(p) || !pinnedPaths.Add(p)) continue;
+            Add(Resolve(p, null, snap), RowContext.Pinned, IsPinnedTargetMissing(p, snap));
+        }
+        if (!RecentsOn) return list;
+        // Ask for extra candidates: entries whose target is gone are skipped below.
+        int recent = 0;
+        foreach (var r in _recents.Top(s.RecentProgramsCount * 2 + 10, pinnedPaths))
+        {
+            if (recent >= s.RecentProgramsCount) break;
+            // Same check as pinned items: drops deleted files and uninstalled Store apps (once the
+            // index has loaded) without touching network drives, where File.Exists can hang the menu.
+            if (string.IsNullOrWhiteSpace(r.Path) || IsPinnedTargetMissing(r.Path, snap)) continue;
+            Add(Resolve(r.Path, r.Name, snap), RowContext.Recent, false);
+            recent++;
+        }
+        return list;
+    }
+
+    private bool RecentsOn => _settings.StartMenu is { ShowRecentPrograms: true, RecentProgramsCount: > 0 };
+
+    /// <summary>
+    /// The index changed while the menu is open: update names and missing programs. Usually nothing changed for
+    /// these rows, and then they stay as they are, so the highlight and a click in progress are not lost.
+    /// </summary>
+    private void RefreshMainView()
+    {
+        if (MainItems().Select(i => i.item).SequenceEqual(_mainShown))
+        {
+            _mainDirty = false;
+            return;
+        }
+        var selected = _selected is { Payload: AppEntry e } row && IsInPanel(row, _mainPanel) ? e : null;
+        RebuildMainView();
+        if (selected != null) Select(RowFor(_mainPanel, selected.Path));
+    }
+
+    private static MenuRow? RowFor(Panel panel, string path) => panel.Children.OfType<MenuRow>()
+        .FirstOrDefault(r => r.Payload is AppEntry e && string.Equals(e.Path, path, StringComparison.OrdinalIgnoreCase));
+
     private void RebuildMainView()
     {
         // The rows are about to be replaced: a selection on one of them would keep pointing at a
@@ -1530,39 +1587,21 @@ internal sealed class StartMenuWindow : Window
         _mainDirty = false;
         _mainBuiltTick = Environment.TickCount64;
         var s = _settings.StartMenu;
-        var snap = _index.Snapshot;
+        var items = MainItems();
+        _mainShown = items.Select(i => i.item).ToList();
 
-        var pinnedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        // Pinned list switched off: pinned programs are not excluded from the recent list either.
-        foreach (var p in s.ShowPinned ? s.PinnedItems ?? new List<string>() : new List<string>())
+        for (int i = 0; i < items.Count; i++)
         {
-            if (string.IsNullOrWhiteSpace(p) || !pinnedPaths.Add(p)) continue;
-            var entry = Resolve(p, null, snap);
-            var row = CreateAppRow(entry, LargeIcon, RowContext.Pinned, unavailable: IsPinnedTargetMissing(p, snap));
-            row.Label.FontWeight = FontWeights.SemiBold;
+            var (item, entry) = items[i];
+            if (i > 0 && item.Context != items[i - 1].item.Context) _mainPanel.Children.Add(MakeSeparator());
+            var row = CreateAppRow(entry, LargeIcon, item.Context, unavailable: item.Unavailable);
+            if (item.Context == RowContext.Pinned) row.Label.FontWeight = FontWeights.SemiBold;
             _mainPanel.Children.Add(row);
         }
 
-        var recentRows = new List<MenuRow>();
-        if (s.ShowRecentPrograms && s.RecentProgramsCount > 0)
-        {
-            // Ask for extra candidates: entries whose target is gone are skipped below.
-            foreach (var r in _recents.Top(s.RecentProgramsCount * 2 + 10, pinnedPaths))
-            {
-                if (recentRows.Count >= s.RecentProgramsCount) break;
-                // Same check as pinned items: drops deleted files and uninstalled Store apps (once the
-                // index has loaded) without touching network drives, where File.Exists can hang the menu.
-                if (string.IsNullOrWhiteSpace(r.Path) || IsPinnedTargetMissing(r.Path, snap)) continue;
-                recentRows.Add(CreateAppRow(Resolve(r.Path, r.Name, snap), LargeIcon, RowContext.Recent));
-            }
-        }
-
-        if (_mainPanel.Children.Count > 0 && recentRows.Count > 0) _mainPanel.Children.Add(MakeSeparator());
-        foreach (var r in recentRows) _mainPanel.Children.Add(r);
-
         if (_mainPanel.Children.Count == 0)
         {
-            string text = !s.ShowRecentPrograms || s.RecentProgramsCount <= 0
+            string text = !RecentsOn
                 ? (s.ShowPinned ? "Right-click a program to pin it here." : "")
                 : s.ShowPinned && s.ShowAllPrograms
                     ? "Programs you open from this menu appear here.\n\nRight-click a program in All Programs to pin it."
@@ -1597,7 +1636,7 @@ internal sealed class StartMenuWindow : Window
             if (path.StartsWith(AppIndex.AppsFolderPrefix, StringComparison.OrdinalIgnoreCase))
             {
                 if (!snap.CanCheckAppsFolder) return false;
-                return !snap.AppsFolderPaths.Contains(path) && !snap.ByPath.ContainsKey(path);
+                return !snap.AppsFolderNames.ContainsKey(path) && !snap.ByPath.ContainsKey(path);
             }
             if (snap.ByPath.ContainsKey(path)) return false; // just indexed
             if (!Path.IsPathRooted(path) || path.StartsWith(@"\\", StringComparison.Ordinal)) return false;
@@ -1621,8 +1660,8 @@ internal sealed class StartMenuWindow : Window
         if (snap.ByPath.TryGetValue(path, out var e)) return e;
         if (path.StartsWith(AppIndex.AppsFolderPrefix, StringComparison.OrdinalIgnoreCase))
         {
-            string tail = path.Substring(AppIndex.AppsFolderPrefix.Length);
-            return new AppEntry(name ?? Path.GetFileNameWithoutExtension(tail.Split('!')[0]), path, AppKind.StoreApp);
+            string? known = snap.AppsFolderNames.GetValueOrDefault(path) ?? name;
+            return new AppEntry(string.IsNullOrWhiteSpace(known) ? AppIndex.NameFromAppId(path) : known, path, AppKind.StoreApp);
         }
         string display = name ?? "";
         if (display.Length == 0)
@@ -1639,9 +1678,9 @@ internal sealed class StartMenuWindow : Window
         return new AppEntry(display, path, kind);
     }
 
-    private MenuRow CreateAppRow(AppEntry e, int iconSize, RowContext ctx, int depth = 0, bool unavailable = false)
+    private MenuRow CreateAppRow(AppEntry e, int iconSize, RowContext ctx, int depth = 0, bool unavailable = false, string? label = null)
     {
-        var row = new MenuRow(_theme, Select, e.Name, iconSize) { Payload = e, Depth = depth };
+        var row = new MenuRow(_theme, Select, label ?? e.Name, iconSize) { Payload = e, Depth = depth };
         if (depth > 0) row.Margin = new Thickness(6 + depth * 16, 1, 6, 1);
         RequestIcon(row, e.IconSource, iconSize);
         if (unavailable)
@@ -1899,8 +1938,8 @@ internal sealed class StartMenuWindow : Window
 
     private void OnSearchChanged()
     {
-        bool empty = _search.Text.Length == 0;
-        _searchHint.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        _searchHint.Visibility = _search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        bool empty = string.IsNullOrWhiteSpace(_search.Text); // only spaces: nothing to search for yet
         if (!_settings.StartMenu.ShowSearchBox) UpdateSearchHost();
         if (empty)
         {
@@ -1915,45 +1954,48 @@ internal sealed class StartMenuWindow : Window
         UpdateSearchResults();
     }
 
-    private void UpdateSearchResults()
+    /// <summary>What the search panel shows, to see whether a new index changes anything.</summary>
+    private List<string> _shownResults = new();
+
+    private void UpdateSearchResults(bool indexChanged = false)
     {
         string text = _search.Text;
-        _searchPanel.Children.Clear();
-        Select(null);
-        if (text.Trim().Length == 0) return;
-
         var snap = _index.Snapshot;
         var apps = AppIndex.Search(snap, text, _recents, 12, settings: false);
         var sets = _settings.StartMenu.SearchIncludesSettings
-            ? AppIndex.Search(snap, text, _recents, 5, settings: true)
+            ? AppIndex.Search(snap, text, _recents, 5, settings: true).Where(e => !AppIndex.IsListedAsProgram(e, apps)).ToList()
             : new List<AppEntry>();
-        MenuRow? first = null;
+        string? message = apps.Count + sets.Count > 0 ? null
+            : snap.Apps.Count == 0 ? "Still indexing programs..." : "No items match your search.";
+
+        var shown = apps.Concat(sets).Select(e => e.Path + "|" + e.Name).Append(message ?? "").ToList();
+        // A program was installed or updated somewhere while the results are on screen: leave them alone unless
+        // they change, and keep the highlight on the same program, or Enter would start another one.
+        if (indexChanged && _searchPanel.Children.Count > 0 && shown.SequenceEqual(_shownResults)) return;
+        var selected = indexChanged ? _selected : null;
+        bool keepSelection = selected != null && _rightRows.Contains(selected);
+        _shownResults = shown;
+
+        _searchPanel.Children.Clear();
+        if (!keepSelection) Select(null);
 
         if (apps.Count > 0)
         {
             _searchPanel.Children.Add(MakeHeader("Programs"));
-            foreach (var e in apps)
-            {
-                var row = CreateAppRow(e, SearchIcon, RowContext.Other);
-                first ??= row;
-                _searchPanel.Children.Add(row);
-            }
+            var labels = AppIndex.Labels(apps);
+            for (int i = 0; i < apps.Count; i++)
+                _searchPanel.Children.Add(CreateAppRow(apps[i], SearchIcon, RowContext.Other, label: labels[i]));
         }
         if (sets.Count > 0)
         {
             _searchPanel.Children.Add(MakeHeader("Settings"));
-            foreach (var e in sets)
-            {
-                var row = CreateAppRow(e, SearchIcon, RowContext.Other);
-                first ??= row;
-                _searchPanel.Children.Add(row);
-            }
+            foreach (var e in sets) _searchPanel.Children.Add(CreateAppRow(e, SearchIcon, RowContext.Other));
         }
-        if (apps.Count == 0 && sets.Count == 0)
+        if (message != null)
         {
             _searchPanel.Children.Add(new TextBlock
             {
-                Text = snap.Apps.Count == 0 ? "Still indexing programs..." : "No items match your search.",
+                Text = message,
                 Foreground = _theme.SecondaryForeground,
                 Margin = new Thickness(18, 12, 18, 6),
             });
@@ -1963,10 +2005,12 @@ internal sealed class StartMenuWindow : Window
         var more = new MenuRow(_theme, Select, "See more results", 0, MenuRow.ChevronRight, padding: new Thickness(12, 7, 10, 7));
         more.Invoked = () => { Launcher.SearchInExplorer(text); HideMenu(); };
         _searchPanel.Children.Add(more);
-        first ??= more;
 
-        Select(first);
-        _searchScroll.ScrollToTop();
+        if (keepSelection) return;
+        var keep = selected == null ? null
+            : selected.Payload is AppEntry was ? RowFor(_searchPanel, was.Path) : more;
+        Select(keep ?? _searchPanel.Children.OfType<MenuRow>().First());
+        if (keep == null) _searchScroll.ScrollToTop();
     }
 
     // ---- Selection and keyboard -----------------------------------------------------------
