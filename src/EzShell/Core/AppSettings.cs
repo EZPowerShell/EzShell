@@ -1,6 +1,8 @@
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace EzShell.Core;
 
@@ -91,6 +93,9 @@ public sealed class TaskbarSettings
     public TaskbarAppearance Appearance { get; set; } = TaskbarAppearance.Default;
     /// <summary>ARGB hex, e.g. "#80202020", used by Transparent/Acrylic/Opaque appearance.</summary>
     public string TintColor { get; set; } = "#99202020";
+    /// <summary>#RRGGBB or #AARRGGBB (the # can be missing).</summary>
+    public static bool IsValidTint(string? text) =>
+        text != null && Regex.IsMatch(text.Trim(), "^#?([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$");
 
     /// <summary>Mouse wheel over the taskbar changes the volume (shows Windows' own volume flyout).</summary>
     public WheelVolumeMode WheelVolume { get; set; } = WheelVolumeMode.Off;
@@ -158,25 +163,88 @@ public sealed class AppSettings
     /// <summary>Raised (on the caller's thread) after Save(). Features listen to re-apply.</summary>
     public event EventHandler? Saved;
 
+    /// <summary>
+    /// The settings file is there but another program kept it locked, so these are the defaults. It may well be
+    /// fine: Save() refuses to replace it, and nothing may treat this as a first run.
+    /// </summary>
+    [JsonIgnore]
+    public bool FileWasLocked { get; private set; }
+
     public static AppSettings Load()
     {
+        string json;
         try
         {
-            if (File.Exists(FilePath))
-            {
-                var loaded = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), JsonOptions);
-                if (loaded != null) return loaded.Normalize();
-            }
+            if (!File.Exists(FilePath)) return new AppSettings();
+            // Worth a wait: the alternative is a whole session without the user's settings.
+            json = SafeFile.Read(FilePath, seconds: 5);
         }
         catch (Exception ex)
         {
-            Log.Error("Failed to load settings; using defaults", ex);
-            // Keep the unreadable file for inspection instead of silently overwriting it on the next Save().
-            try { File.Copy(FilePath, FilePath + ".bad", overwrite: true); } catch { }
+            Log.Error("settings.json couldn't be opened; using defaults until EzShell is started again", ex);
+            return new AppSettings { FileWasLocked = true };
         }
-        // A missing or unreadable file is treated as a first run. Nothing in Windows is changed by that: the
-        // Explorer values stay null until the settings window reads them from Windows.
-        return new AppSettings();
+        var dropped = new List<string>();
+        var loaded = Parse(json, dropped);
+        if (loaded != null && dropped.Count == 0) return loaded;
+        Log.Error(loaded == null ? "settings.json is damaged; using defaults"
+            : "settings.json has values this version can't use; using the default for " + string.Join(", ", dropped));
+        // Keep the original for inspection: the next Save() replaces it.
+        try { File.Copy(FilePath, FilePath + ".bad", overwrite: true); } catch { }
+        // Starting over like a first run changes nothing in Windows: the Explorer values stay null until the
+        // settings window reads them from Windows.
+        return loaded ?? new AppSettings();
+    }
+
+    /// <summary>
+    /// Reads settings text. A value that can't be used (a name from a newer version, text where a number belongs)
+    /// costs only itself: it's left out, so it gets its default, and its path is added to <paramref name="dropped"/>.
+    /// Null when the text isn't a JSON object at all.
+    /// </summary>
+    public static AppSettings? Parse(string json, List<string> dropped)
+    {
+        try { return JsonSerializer.Deserialize<AppSettings>(json, JsonOptions)?.Normalize(); }
+        catch (JsonException) { } // rare: find out what is wrong below
+        try
+        {
+            if (JsonNode.Parse(json) is not JsonObject root) return null;
+            while (true)
+            {
+                try { return root.Deserialize<AppSettings>(JsonOptions)?.Normalize(); }
+                catch (JsonException ex) when (ex.Path != null && RemoveAt(root, ex.Path))
+                {
+                    dropped.Add(ex.Path);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
+        {
+            Log.Warn("Reading settings failed: " + ex.Message);
+            return null;
+        }
+    }
+
+    /// <summary>Removes the value a JsonException.Path points at, for example $.StartMenu.CustomFolders[0].Mode.</summary>
+    private static bool RemoveAt(JsonNode root, string path)
+    {
+        var steps = Regex.Matches(path, @"\.(?<name>[^.\[\]]+)|\['(?<name>.*?)'\]|\[(?<index>\d+)\]");
+        JsonNode? node = root;
+        for (int i = 0; i < steps.Count; i++)
+        {
+            bool last = i == steps.Count - 1;
+            if (node is JsonArray array && int.TryParse(steps[i].Groups["index"].Value, out int index) && index < array.Count)
+            {
+                if (last) { array.RemoveAt(index); return true; }
+                node = array[index];
+            }
+            else if (node is JsonObject obj && steps[i].Groups["name"] is { Success: true } name)
+            {
+                if (last) return obj.Remove(name.Value);
+                node = obj[name.Value];
+            }
+            else return false;
+        }
+        return false;
     }
 
     /// <summary>
@@ -195,6 +263,11 @@ public sealed class AppSettings
             .Where(f => f != null && !string.IsNullOrWhiteSpace(f.Path) && Enum.IsDefined(f.Mode))
             .GroupBy(f => f.Path.Trim().TrimEnd('\\'), StringComparer.OrdinalIgnoreCase).Select(g => g.First())
             .ToList();
+        // A number in the file can be any enum value. The settings window refuses to save while one is unknown.
+        if (!Enum.IsDefined(StartMenu.WinKeyOpens)) StartMenu.WinKeyOpens = OpenTarget.ClassicMenu;
+        if (!Enum.IsDefined(StartMenu.StartButtonOpens)) StartMenu.StartButtonOpens = OpenTarget.ClassicMenu;
+        if (!Enum.IsDefined(StartMenu.Theme)) StartMenu.Theme = MenuThemeMode.Auto;
+        if (!Enum.IsDefined(StartMenu.PowerButtonAction)) StartMenu.PowerButtonAction = PowerAction.ShutDown;
         if (!Enum.IsDefined(Taskbar.WheelVolume)) Taskbar.WheelVolume = WheelVolumeMode.Off;
         if (!Enum.IsDefined(StartMenu.Size)) StartMenu.Size = MenuSize.Normal;
         if (!Enum.IsDefined(Taskbar.Appearance)) Taskbar.Appearance = TaskbarAppearance.Default;
@@ -216,31 +289,16 @@ public sealed class AppSettings
             StartMenu.RightColumn.TryAdd(id, mode);
         StartMenu.RecentProgramsCount = Math.Clamp(StartMenu.RecentProgramsCount, 0, 30);
 
-        Taskbar.TintColor = string.IsNullOrWhiteSpace(Taskbar.TintColor) ? "#99202020" : Taskbar.TintColor;
+        if (!TaskbarSettings.IsValidTint(Taskbar.TintColor)) Taskbar.TintColor = new TaskbarSettings().TintColor;
         return this;
     }
 
+    /// <summary>Throws when the file can't be written.</summary>
     public void Save()
     {
-        Directory.CreateDirectory(DataDir);
-        // Write to a temp file and swap it in, so a crash or power loss mid-write can't corrupt settings.json.
-        var tmp = FilePath + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(this, JsonOptions));
-        // Antivirus, backup and indexing tools briefly lock files they scan; File.Replace then throws
-        // IOException / UnauthorizedAccessException. Retry for about a second before giving up.
-        for (int attempt = 0; ; attempt++)
-        {
-            try
-            {
-                if (File.Exists(FilePath)) File.Replace(tmp, FilePath, null, ignoreMetadataErrors: true);
-                else File.Move(tmp, FilePath);
-                break;
-            }
-            catch (Exception ex) when (attempt < 10 && ex is IOException or UnauthorizedAccessException)
-            {
-                Thread.Sleep(100);
-            }
-        }
+        if (FileWasLocked)
+            throw new IOException("another program was using EzShell's settings file when EzShell started. Exit EzShell and start it again to get your settings back.");
+        SafeFile.Write(FilePath, JsonSerializer.Serialize(this, JsonOptions));
         Saved?.Invoke(this, EventArgs.Empty);
     }
 }

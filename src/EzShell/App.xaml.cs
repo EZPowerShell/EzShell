@@ -119,7 +119,9 @@ public partial class App : Application
         Log.Info($"EzShell {typeof(App).Assembly.GetName().Version} starting on {SystemInfo.Describe()}");
         _settings = AppSettings.Load();
 
-        bool firstRun = !_settings.General.FirstRunCompleted;
+        // Locked settings are the defaults, not this user's choices: no first-run welcome, and autostart stays as it is.
+        bool locked = _settings.FileWasLocked;
+        bool firstRun = !locked && !_settings.General.FirstRunCompleted;
         if (firstRun)
         {
             // Nothing in Windows is changed at startup: the settings window reads Windows' own values when it
@@ -129,7 +131,7 @@ public partial class App : Application
         }
 
         _lastRunAtStartup = _settings.General.RunAtStartup;
-        StartupRegistration.Set(_lastRunAtStartup);
+        if (!locked) StartupRegistration.Set(_lastRunAtStartup);
         _trimmer = new MemoryTrimmer(() => _settings.General.TrimMemoryWhenIdle,
             () => _settingsOpen || _startMenu?.MenuOpen == true);
         _settings.Saved += (_, _) => OnSettingsSaved();
