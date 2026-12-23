@@ -19,7 +19,11 @@
         <SolidColorBrush x:Key="AccentBrush" Color="#0067C0"/>
         <!-- Accent for text and thin outlines: adjusted from code for contrast on the current theme -->
         <SolidColorBrush x:Key="AccentTextBrush" Color="#0067C0"/>
+        <!-- Text and shapes on top of the accent colour -->
+        <SolidColorBrush x:Key="OnAccentBrush" Color="#FFFFFF"/>
         <SolidColorBrush x:Key="NavSelBrush" Color="#0D000000"/>
+        <!-- Line around the selected page: only visible in contrast themes, which have no shades -->
+        <SolidColorBrush x:Key="NavSelLineBrush" Color="Transparent"/>
         <SolidColorBrush x:Key="HoverBrush" Color="#08000000"/>
         <SolidColorBrush x:Key="ControlBgBrush" Color="#FFFFFF"/>
         <SolidColorBrush x:Key="ControlBorderBrush" Color="#CCCCCC"/>
@@ -28,6 +32,27 @@
         <SolidColorBrush x:Key="PopupBgBrush" Color="#FFFFFF"/>
         <SolidColorBrush x:Key="BarBrush" Color="#80FFFFFF"/>
         <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+
+        <!-- Keyboard focus. WPF's own is a thin black dashed line, which can't be seen on the dark theme. -->
+        <Style x:Key="FocusLine">
+            <Setter Property="Control.Template">
+                <Setter.Value>
+                    <ControlTemplate>
+                        <Border BorderBrush="{DynamicResource TextBrush}" BorderThickness="2" CornerRadius="6" Margin="-3"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- The same for list entries, where there is no room around them -->
+        <Style x:Key="FocusLineInside">
+            <Setter Property="Control.Template">
+                <Setter.Value>
+                    <ControlTemplate>
+                        <Border BorderBrush="{DynamicResource TextBrush}" BorderThickness="2" CornerRadius="5" Margin="6,2"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
 
         <Style TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
@@ -113,6 +138,7 @@
 
         <!-- Search result entry -->
         <Style x:Key="ResultButton" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusLine}"/>
             <Setter Property="Margin" Value="0,0,0,4"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
@@ -139,6 +165,7 @@
 
         <!-- Small "Reset page" button in page headers -->
         <Style x:Key="LinkButton" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusLine}"/>
             <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Padding" Value="8,4"/>
@@ -161,6 +188,7 @@
 
         <!-- Toggle switch look for CheckBox -->
         <Style TargetType="CheckBox">
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusLine}"/>
             <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
@@ -181,7 +209,7 @@
                                 <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
                                 <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
                                 <Setter TargetName="Thumb" Property="Margin" Value="0,0,4,0"/>
-                                <Setter TargetName="Thumb" Property="Fill" Value="White"/>
+                                <Setter TargetName="Thumb" Property="Fill" Value="{DynamicResource OnAccentBrush}"/>
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="Track" Property="BorderThickness" Value="2"/>
@@ -198,6 +226,7 @@
 
         <!-- Buttons -->
         <Style TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusLine}"/>
             <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
             <Setter Property="Padding" Value="16,6"/>
             <Setter Property="Margin" Value="0,0,8,0"/>
@@ -229,12 +258,12 @@
             </Setter>
         </Style>
         <Style x:Key="AccentButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="Bd" Background="{DynamicResource AccentBrush}" CornerRadius="4" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" TextElement.Foreground="White"/>
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" TextElement.Foreground="{DynamicResource OnAccentBrush}"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Opacity" Value="0.9"/></Trigger>
@@ -246,6 +275,7 @@
             </Setter>
         </Style>
         <Style x:Key="CardButton" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusLine}"/>
             <Setter Property="Margin" Value="0,0,10,0"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
@@ -264,6 +294,10 @@
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
+        </Style>
+
+        <Style TargetType="Slider">
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusLine}"/>
         </Style>
 
         <!-- TextBox -->
@@ -286,15 +320,20 @@
         <!-- ComboBox -->
         <Style TargetType="ComboBoxItem">
             <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
-            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="Padding" Value="9,5"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ComboBoxItem">
-                        <Border x:Name="Bd" Background="Transparent" Padding="{TemplateBinding Padding}" CornerRadius="3" Margin="2,1">
+                        <Border x:Name="Bd" Background="Transparent" BorderBrush="Transparent" BorderThickness="1"
+                                Padding="{TemplateBinding Padding}" CornerRadius="3" Margin="2,1">
                             <ContentPresenter/>
                         </Border>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverBrush}"/></Trigger>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverBrush}"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentTextBrush}"/>
+                            </Trigger>
                             <Trigger Property="IsSelected" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource NavSelBrush}"/></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -302,6 +341,7 @@
             </Setter>
         </Style>
         <Style TargetType="ComboBox">
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusLine}"/>
             <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
             <Setter Property="MinWidth" Value="160"/>
             <Setter Property="Height" Value="32"/>
@@ -353,11 +393,13 @@
 
         <!-- Navigation list -->
         <Style x:Key="NavItem" TargetType="ListBoxItem">
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusLineInside}"/>
             <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ListBoxItem">
-                        <Border x:Name="Bd" CornerRadius="5" Margin="6,2" Padding="12,9" Background="Transparent">
+                        <Border x:Name="Bd" CornerRadius="5" Margin="6,2" Padding="11,8" Background="Transparent"
+                                BorderBrush="Transparent" BorderThickness="1">
                             <Grid>
                                 <Border x:Name="Bar" Width="3" Height="16" CornerRadius="2" HorizontalAlignment="Left"
                                         Margin="-8,0,0,0" Background="{DynamicResource AccentBrush}" Visibility="Collapsed"/>
@@ -368,6 +410,7 @@
                             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverBrush}"/></Trigger>
                             <Trigger Property="IsSelected" Value="True">
                                 <Setter TargetName="Bd" Property="Background" Value="{DynamicResource NavSelBrush}"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource NavSelLineBrush}"/>
                                 <Setter TargetName="Bar" Property="Visibility" Value="Visible"/>
                             </Trigger>
                         </ControlTemplate.Triggers>

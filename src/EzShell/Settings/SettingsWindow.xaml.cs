@@ -15,6 +15,7 @@ using System.Windows.Shapes;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using EzShell.Core;
+using EzShell.StartMenu;
 using EzShell.Tweaks;
 
 namespace EzShell.Settings;
@@ -376,7 +377,8 @@ public partial class SettingsWindow : Window
 
     private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
     {
-        if (e.Category is UserPreferenceCategory.General or UserPreferenceCategory.Color or UserPreferenceCategory.VisualStyle)
+        if (e.Category is UserPreferenceCategory.General or UserPreferenceCategory.Color or UserPreferenceCategory.VisualStyle
+            or UserPreferenceCategory.Accessibility) // contrast themes
             Dispatcher.BeginInvoke(() => { if (!_closed) { ApplyTheme(); BuildPreview(); } });
     }
 
@@ -417,28 +419,36 @@ public partial class SettingsWindow : Window
         var bg = dark ? Color.FromRgb(0x2B, 0x2B, 0x2B) : Color.FromRgb(0xF3, 0xF3, 0xF3);
         var toward = dark ? Colors.White : Colors.Black;
         var c = accent;
-        for (int i = 0; i < 30 && Contrast(c, bg) < 4.5; i++) c = Blend(c, toward, 0.1);
+        for (int i = 0; i < 30 && MenuTheme.Contrast(c, bg) < 4.5; i++) c = Blend(c, toward, 0.1);
         return c;
-    }
-
-    private static double Contrast(Color a, Color b)
-    {
-        static double Lin(byte v) { double x = v / 255.0; return x <= 0.03928 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4); }
-        static double L(Color c) => 0.2126 * Lin(c.R) + 0.7152 * Lin(c.G) + 0.0722 * Lin(c.B);
-        double la = L(a), lb = L(b);
-        return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
     }
 
     private void ApplyTheme()
     {
         try
         {
-            bool dark = IsDarkTheme();
-            Resources["AccentBrush"] = Brush(AccentColor());
+            bool contrast = SystemParameters.HighContrast;
+            bool dark = contrast
+                ? MenuTheme.Contrast(SystemColors.WindowColor, Colors.White) > MenuTheme.Contrast(SystemColors.WindowColor, Colors.Black)
+                : IsDarkTheme();
+            Resources["OnAccentBrush"] = contrast ? Brush(SystemColors.HighlightTextColor) : Brushes.White;
+            Resources["NavSelLineBrush"] = contrast ? Brush(SystemColors.HighlightColor) : Brushes.Transparent;
+            Resources["AccentBrush"] = Brush(contrast ? SystemColors.HighlightColor : AccentColor());
             // Accent used for text and thin outlines (restart badges, Reset page links): the raw accent is often
             // too dark on the dark background (and can be too light on the light one).
-            Resources["AccentTextBrush"] = Brush(ReadableAccent(AccentColor(), dark));
-            if (dark)
+            Resources["AccentTextBrush"] = Brush(contrast ? SystemColors.HotTrackColor : ReadableAccent(AccentColor(), dark));
+            if (contrast)
+            {
+                // Windows' contrast themes: only the colours the user chose there, solid (no Mica), and lines
+                // instead of shades.
+                var back = Brush(SystemColors.WindowColor);
+                var text = Brush(SystemColors.WindowTextColor);
+                foreach (var key in new[] { "BgBrush", "CardBrush", "NavSelBrush", "HoverBrush", "ControlBgBrush", "InfoBarBrush", "PopupBgBrush", "BarBrush" })
+                    Resources[key] = back;
+                foreach (var key in new[] { "TextBrush", "SubtleBrush", "CardBorderBrush", "ControlBorderBrush", "SwitchBorderBrush" })
+                    Resources[key] = text;
+            }
+            else if (dark)
             {
                 Resources["BgBrush"] = _mica ? Brushes.Transparent : Brush("#202020");
                 Resources["CardBrush"] = Brush("#0DFFFFFF");
