@@ -439,12 +439,17 @@ if ($Kind -ne 'fullscreen') { $f.WindowState = 'Maximized' }
 else { $f.StartPosition = 'Manual'; $f.Bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds }
 [System.Windows.Forms.Application]::Run($f)
 '@
+$KnownStart = $null
 function StartButton {
-    # Its centre right now: on a centred taskbar it slides aside when a window gets a taskbar button.
+    # Its centre right now: on a centred taskbar it slides aside when a window gets a taskbar button. For a while after
+    # Windows' Search or Start was open, Windows shows an empty taskbar to other programs: then where it was last.
     $is = [System.Windows.Automation.AutomationElement]
-    $b = WaitFor { $is::FromHandle([Taskbar]::Bar).FindFirst('Descendants', [System.Windows.Automation.PropertyCondition]::new($is::AutomationIdProperty, 'StartButton')) } 15 'the Start button'
+    $find = { $is::FromHandle([Taskbar]::Bar).FindFirst('Descendants', [System.Windows.Automation.PropertyCondition]::new($is::AutomationIdProperty, 'StartButton')) }
+    $b = try { WaitFor $find $(if ($KnownStart) { 3 } else { 15 }) 'the Start button' } catch { if (-not $KnownStart) { throw } }
+    if (-not $b) { Write-Host "      the taskbar looks empty: using the last place of Start, $($KnownStart.X),$($KnownStart.Y)"; return $KnownStart }
     $r = $b.Current.BoundingRectangle
-    [System.Drawing.Point]::new($r.X + $r.Width / 2, $r.Y + $r.Height / 2)
+    $script:KnownStart = [System.Drawing.Point]::new($r.X + $r.Width / 2, $r.Y + $r.Height / 2)
+    $KnownStart
 }
 function Start-TestWindow([string] $Kind) {
     $TestWindow | Set-Content "$env:TEMP\test-window.ps1"
