@@ -605,12 +605,7 @@ internal sealed class StartMenuWindow : Window
             var tb = _locator.FindFor(_anchorPoint);
             IntPtr mon = TargetMonitor(tb);
             if (!TryGetMonitorInfo(mon, out var mi)) return;
-            var work = mi.rcWork;
-            var full = mi.rcMonitor;
             double scale = GetMonitorScale(mon);
-            // Width/height fitted to the right column; never taller than the work area (the columns scroll then).
-            int w = Math.Min((int)Math.Round(MenuW * scale), work.Width);
-            int h = Math.Min((int)Math.Round(MenuH * scale), work.Height);
 
             // The locator falls back to the primary taskbar when the clicked monitor has none: its
             // Start button and edge say nothing about this monitor, so do not place relative to it.
@@ -618,31 +613,42 @@ internal sealed class StartMenuWindow : Window
 
             RECT? bar = null;
             if (tb is TaskbarInfo info && GetWindowRect(info.Hwnd, out var br)) bar = br;
-
-            bool taskbarOnTop = bar is RECT b1 && b1.Width > b1.Height && b1.Bottom <= full.Top + full.Height / 2;
-            int x = tb is TaskbarInfo ti ? ti.StartRect.Left : work.Left;
-            x = Math.Max(work.Left, Math.Min(x, work.Right - w));
-            int y;
-            if (taskbarOnTop)
-            {
-                // An auto-hide taskbar does not shrink the work area: start below the shown bar.
-                y = work.Top;
-                if (bar is RECT bt) y = Math.Max(y, Math.Min(bt.Bottom, full.Top + full.Height / 2));
-            }
-            else
-            {
-                int bottom = work.Bottom;
-                if (bar is RECT b2 && b2.Width > b2.Height && b2.Top > full.Top + full.Height / 2)
-                    bottom = Math.Min(bottom, b2.Top);
-                y = bottom - h;
-            }
-            y = Math.Max(full.Top, y);
+            var (x, y, w, h) = Place(mi.rcWork, mi.rcMonitor, bar, tb?.StartRect.Left,
+                                     (int)Math.Round(MenuW * scale), (int)Math.Round(MenuH * scale));
             SetWindowPos(_hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
         }
         catch (Exception ex)
         {
             Log.Error("Positioning the Start menu failed", ex);
         }
+    }
+
+    /// <summary>
+    /// Where the menu goes, in physical pixels: at the Start button, against the taskbar, never over it and never
+    /// larger than the room there is (the columns scroll then).
+    /// </summary>
+    /// <param name="bar">The taskbar as it is on screen now, null if this monitor has none. It matters beside the
+    /// work area because an auto-hide taskbar takes nothing off that: a tall menu used to cover the Start button.</param>
+    public static (int x, int y, int w, int h) Place(RECT work, RECT full, RECT? bar, int? startLeft, int w, int h)
+    {
+        int left = work.Left, top = work.Top, right = work.Right, bottom = work.Bottom;
+        bool barOnTop = false;
+        if (bar is RECT b)
+        {
+            int midX = full.Left + full.Width / 2, midY = full.Top + full.Height / 2;
+            if (b.Width > b.Height)
+            {
+                barOnTop = b.Bottom <= midY;
+                if (barOnTop) top = Math.Max(top, b.Bottom);
+                else if (b.Top > midY) bottom = Math.Min(bottom, b.Top);
+            }
+            else if (b.Right <= midX) left = Math.Max(left, b.Right);
+            else if (b.Left > midX) right = Math.Min(right, b.Left);
+        }
+        w = Math.Min(w, right - left);
+        h = Math.Min(h, bottom - top);
+        int x = Math.Max(left, Math.Min(startLeft ?? left, right - w));
+        return (x, barOnTop ? top : bottom - h, w, h);
     }
 
     /// <summary>The monitor the menu opens on (the clicked taskbar's, else the primary taskbar's).</summary>
@@ -759,6 +765,7 @@ internal sealed class StartMenuWindow : Window
 
     private void PlayOpenAnimation()
     {
+        if (!SystemParameters.ClientAreaAnimation) return; // "Animation effects" is off in Windows
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
         _root.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(110)));
         _slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(14, 0, TimeSpan.FromMilliseconds(170)) { EasingFunction = ease });
@@ -2430,7 +2437,9 @@ internal sealed class StartMenuWindow : Window
             try { _openSubmenu.IsOpen = false; } catch { }
         }
         menu.PlacementTarget = owner;
-        menu.Placement = PlacementMode.Right;
+        // With menus set to open towards the left (Windows does that on some touch PCs), WPF swaps the two sides
+        // and the submenu covered the row it belongs to.
+        menu.Placement = SystemParameters.MenuDropAlignment ? PlacementMode.Left : PlacementMode.Right;
         menu.HorizontalOffset = horizontalOffset;
         menu.Closed += (_, _) =>
         {
