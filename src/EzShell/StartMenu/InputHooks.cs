@@ -877,6 +877,9 @@ internal sealed class InputHooks : IDisposable
 
         if (msg == WM_LBUTTONDOWN)
         {
+            // A new press ends the last one. If that one's up never came (released over an elevated window), this
+            // one's up would be swallowed instead, and a drag would never end.
+            _swallowLUp = false;
             // A second press while one is held (a quick double click): the first one is dropped (its down and
             // up never reached anything), this one is judged on its own.
             if (_held) DropHeldClick();
