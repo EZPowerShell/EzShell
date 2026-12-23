@@ -230,6 +230,18 @@ internal sealed class StartButtonLocator : IDisposable
         return StartHit.No;
     }
 
+    /// <summary>TEMPORARY</summary>
+    public string Describe(POINT pt)
+    {
+        string t = $"age {Environment.TickCount64 - Interlocked.Read(ref _lastRefreshTick)} ms, dirty {Volatile.Read(ref _eventSeq) != Volatile.Read(ref _refreshedSeq)}, alignment {_alignment}";
+        foreach (var b in _taskbars)
+        {
+            GetWindowRect(b.Hwnd, out var tr);
+            t += $"; bar now {tr.Left},{tr.Top},{tr.Right},{tr.Bottom} cached {b.BarRect.Left},{b.BarRect.Top},{b.BarRect.Right},{b.BarRect.Bottom} start {b.StartRect.Left},{b.StartRect.Top},{b.StartRect.Right},{b.StartRect.Bottom} full screen {IsFullScreenOver(pt, b.Hwnd)} cloaked {IsCloaked(b.Hwnd)}";
+        }
+        return t;
+    }
+
     /// <summary>Within about one button of the Start rectangle along the bar (where a slide can take it).</summary>
     private static bool IsNextTo(POINT pt, RECT s, RECT bar)
     {

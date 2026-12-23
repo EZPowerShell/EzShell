@@ -268,6 +268,9 @@ if ($Kind -ne 'fullscreen') { $f.WindowState = 'Maximized' }
 else { $f.StartPosition = 'Manual'; $f.Bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds }
 [System.Windows.Forms.Application]::Run($f)
 '@
+function Bar-And-Start { # TEMPORARY
+    try { "shown $([Taskbar]::Shown), Start at $($StartElement.Current.BoundingRectangle), shown $([Taskbar]::Shown)" } catch { "$_" }
+}
 function Click-StartOver([string] $Kind) {
     # Clicks where the Start button is, with such a window in front. Returns whether EzShell's menu opened.
     $TestWindow | Set-Content "$env:TEMP\test-window.ps1"
@@ -279,8 +282,10 @@ function Click-StartOver([string] $Kind) {
         Start-Sleep 2
         Write-Host "      $Kind, pointer away: $([Taskbar]::State($w)); foreground: $([Input]::Foreground())"
         $x = $StartAt.X; $y = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height - 1
+        Write-Host "      TEMPORARY hidden: $(Bar-And-Start)"
         foreach ($i in 40, 20, 8, 3, 1, 0) { [Input]::Move($x, $y - $i); Start-Sleep -Milliseconds 30 }
-        Start-Sleep -Milliseconds 1200
+        $sw = [Diagnostics.Stopwatch]::StartNew(); $last = ''
+        while ($sw.ElapsedMilliseconds -lt 1200) { $s = Bar-And-Start; if ($s -ne $last) { Write-Host "      TEMPORARY $($sw.ElapsedMilliseconds) ms: $s"; $last = $s } }
         [Input]::Move($x, $StartAt.Y)
         Start-Sleep -Milliseconds 300
         Write-Host "      $Kind, pointer on Start: $([Taskbar]::State($w)); foreground: $([Input]::Foreground())"
@@ -303,6 +308,7 @@ Check 'The Start button works with an auto-hide taskbar over a maximized window'
     $b = $is::FromHandle([Taskbar]::Bar).FindFirst('Descendants', [System.Windows.Automation.PropertyCondition]::new($is::AutomationIdProperty, 'StartButton'))
     Assert $b 'no Start button found'
     $r = $b.Current.BoundingRectangle
+    $script:StartElement = $b # TEMPORARY
     $script:StartAt = [System.Drawing.Point]::new($r.X + $r.Width / 2, $r.Y + $r.Height / 2)
     Write-Host "      Start button at $r"
     $full = Click-StartOver 'fullscreen'
@@ -310,6 +316,8 @@ Check 'The Start button works with an auto-hide taskbar over a maximized window'
     try {
         $ordinary = Click-StartOver 'ordinary'
         $ownTitle = Click-StartOver 'own-title'
+        foreach ($k in 'ordinary', 'own-title', 'ordinary', 'own-title') { Click-StartOver $k | Out-Null } # TEMPORARY
+        (Log-Text) -split "`r?`n" | Where-Object { $_ -match 'TEMPORARY' } | ForEach-Object { Write-Host "      | $_" }
         $fullHidden = Click-StartOver 'fullscreen'
     } finally { [Taskbar]::AutoHide($false); Start-Sleep 2 }
     Assert $ordinary 'clicking Start did not open the menu over an ordinary maximized window'
@@ -482,8 +490,9 @@ if ($Previous) {
         $old = WaitFor { App-Process } 20 'the published version to start'
         $oldVersion = (Get-Item "$dir\EzShell.exe").VersionInfo.ProductVersion
         Start-Sleep 6 # published versions up to 0.1.20 miss --exit while they start
-        [Taskbar]::AutoHide($true); Start-Sleep 3 # TEMPORARY: compare with the published version
-        try { foreach ($k in 'ordinary', 'own-title') { Write-Host "      PUBLISHED, ${k}: menu $(Click-StartOver $k)" } } finally { [Taskbar]::AutoHide($false); Start-Sleep 2 }
+        Click-StartOver 'fullscreen' | Out-Null # TEMPORARY: compare with the published version, from here
+        [Taskbar]::AutoHide($true); Start-Sleep 3
+        try { foreach ($k in 'ordinary', 'own-title', 'ordinary', 'own-title', 'ordinary', 'own-title') { Write-Host "      PUBLISHED, ${k}: menu $(Click-StartOver $k)" } } finally { [Taskbar]::AutoHide($false); Start-Sleep 2 }
         # As the updater runs it: no folder given.
         Assert ((Run-Setup $Setup 'previous-update.log') -eq 0) 'setup reported an error'
         $new = WaitFor { App-Process | Where-Object Id -ne $old.Id } 20 'the new version to start'

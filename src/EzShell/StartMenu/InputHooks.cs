@@ -964,6 +964,7 @@ internal sealed class InputHooks : IDisposable
                 && !UiLooksHung(now))
             {
                 var hit = _locator.Classify(m.pt);
+                LogLater($"TEMPORARY click {m.pt.X},{m.pt.Y}: {hit}; {_locator.Describe(m.pt)}");
                 if (hit == StartHit.Yes)
                 {
                     _swallowLUp = true;
@@ -1022,6 +1023,7 @@ internal sealed class InputHooks : IDisposable
     {
         if (_heldTimer != UIntPtr.Zero) { KillTimer(IntPtr.Zero, _heldTimer); _heldTimer = UIntPtr.Zero; }
         if (!_held) return;
+        LogLater($"TEMPORARY held click is Start: {start}");
         _held = false;
         long now = Environment.TickCount64;
         if (start)
