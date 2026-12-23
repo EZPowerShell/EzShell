@@ -57,6 +57,10 @@ public sealed class StartMenuSettings
     public bool ShowSearchBox { get; set; } = true;
     /// <summary>Search results include Settings and Control Panel pages, not only apps.</summary>
     public bool SearchIncludesSettings { get; set; } = true;
+    /// <summary>Search results include files and folders from the Windows Search index.</summary>
+    public bool SearchIncludesFiles { get; set; } = true;
+    /// <summary>Commands, paths and addresses typed in the search box can be run or opened.</summary>
+    public bool SearchRunsCommands { get; set; } = true;
     public bool ShowAllPrograms { get; set; } = true;
     /// <summary>Account picture and name at the top of the right column.</summary>
     public bool ShowUserHeader { get; set; } = true;

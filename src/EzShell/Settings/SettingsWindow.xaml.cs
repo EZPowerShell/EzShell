@@ -1018,7 +1018,7 @@ public partial class SettingsWindow : Window
                 {
                     BorderBrush = look.SearchBorder, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4),
                     Background = look.SearchBackground, Padding = new Thickness(6 * k, 3 * k, 6 * k, 3 * k),
-                    Child = Txt(sm.SearchIncludesSettings ? "Search programs and settings" : "Search programs", subtle, font), Margin = new Thickness(0, 4 * k, 0, 0),
+                    Child = Txt(StartMenuWindow.SearchHint(sm), subtle, font), Margin = new Thickness(0, 4 * k, 0, 0),
                 };
                 DockPanel.SetDock(search, Dock.Bottom);
                 left.Children.Add(search);
@@ -1836,7 +1836,7 @@ public partial class SettingsWindow : Window
         sb.AppendLine($"EzShell {AppVersion()}");
         sb.AppendLine($"Windows: {windows}");
         sb.AppendLine($".NET: {Environment.Version}");
-        sb.AppendLine($"Classic Start menu: {On(sm.Enabled)} (Windows key opens: {Label(CbWinKey, sm.WinKeyOpens)}, Start button opens: {Label(CbStartBtn, sm.StartButtonOpens)}, theme: {Label(CbTheme, sm.Theme)}, size: {Label(CbSize, sm.Size)}, animations {On(sm.Animations)}, translucency {On(sm.UseTranslucency)})");
+        sb.AppendLine($"Classic Start menu: {On(sm.Enabled)} (Windows key opens: {Label(CbWinKey, sm.WinKeyOpens)}, Start button opens: {Label(CbStartBtn, sm.StartButtonOpens)}, theme: {Label(CbTheme, sm.Theme)}, size: {Label(CbSize, sm.Size)}, animations {On(sm.Animations)}, translucency {On(sm.UseTranslucency)}, search in files {On(sm.SearchIncludesFiles)}, commands {On(sm.SearchRunsCommands)})");
         sb.AppendLine($"Taskbar style: {Label(CbAppearance, tb.Appearance)}, scroll for volume: {Label(CbWheel, tb.WheelVolume)}, middle-click mute: {On(tb.MiddleClickMute)}");
         sb.AppendLine($"Explorer page: classic context menu {Tri(ex.ClassicContextMenu)}, hide Home {Tri(ex.HideHomeInNavPane)}, hide Gallery {Tri(ex.HideGalleryInNavPane)}, no web search {Tri(ex.DisableWebSearchInStart)}, classic Alt+Tab {Tri(ex.ClassicAltTab)}, last used window {Tri(ex.LastActiveClick)}{(TweakEngine.ClassicMenuIncomplete() ? "; classic context menu: first class only" : "")}");
         sb.AppendLine($"Run at startup: {On(g.RunAtStartup)}, tray icon: {On(g.ShowTrayIcon)}, trim memory: {On(g.TrimMemoryWhenIdle)}");

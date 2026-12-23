@@ -121,6 +121,12 @@ internal sealed class StartMenuWindow : Window
     private MenuRow? _polledRow;
     private bool _polledOverWindow;
 
+    private readonly FileSearch _fileSearch;
+    /// <summary>Files found for the search text. They arrive after the programs, and stay while they still match.</summary>
+    private List<AppEntry> _files = new();
+    /// <summary>The highlight was moved since the text was typed: results that arrive later must leave it there.</summary>
+    private bool _searchMoved;
+
     private const string UnavailableText = "This item is no longer available";
 
     public StartMenuWindow(AppSettings settings, AppIndex index, IconLoader icons, RecentPrograms recents,
@@ -133,6 +139,7 @@ internal sealed class StartMenuWindow : Window
         _locator = locator;
         _visibilityChanged = visibilityChanged;
         _contentsReleased = contentsReleased;
+        _fileSearch = new FileSearch(OnFilesFound);
 
         Title = "Start";
         WindowStyle = WindowStyle.None;
@@ -346,6 +353,7 @@ internal sealed class StartMenuWindow : Window
                 _allPanel.Children.Clear();
                 _allDirty = true;
                 _searchPanel.Children.Clear();
+                _files = new();
                 _mainPanel.Children.Clear();
                 _mainDirty = true;
                 // Rows that stay (right column, power, settings link) drop their bitmaps until the next open.
@@ -473,7 +481,7 @@ internal sealed class StartMenuWindow : Window
         _mainDirty = true;
         // Hidden (or never built): rebuild lazily on the next open instead of now.
         if (!_built || !IsVisible) return;
-        if (_view == View.Search) UpdateSearchResults(indexChanged: true);
+        if (_view == View.Search) UpdateSearchResults(sameText: true);
         else if (_view == View.Main) RefreshMainView();
         else if (_view == View.AllPrograms && !_allPanel.Children.OfType<MenuRow>().Any())
         {
@@ -937,7 +945,7 @@ internal sealed class StartMenuWindow : Window
         Grid.SetRow(_toggleSeparator, 1);
         grid.Children.Add(_toggleSeparator);
 
-        _toggleRow = new MenuRow(_theme, Select, "All Programs", 0, MenuRow.ChevronRight, bold: true,
+        _toggleRow = new MenuRow(_theme, HoverSelect, "All Programs", 0, MenuRow.ChevronRight, bold: true,
                                  padding: new Thickness(12, 8, 10, 8));
         if (!_settings.StartMenu.ShowAllPrograms)
         {
@@ -1007,7 +1015,7 @@ internal sealed class StartMenuWindow : Window
 
         _searchHint = new TextBlock
         {
-            Text = _settings.StartMenu.SearchIncludesSettings ? "Search programs and settings" : "Search programs",
+            Text = SearchHint(_settings.StartMenu),
             Foreground = _theme.SecondaryForeground,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(32, 0, 0, 0),
@@ -1018,6 +1026,10 @@ internal sealed class StartMenuWindow : Window
         UpdateSearchHost();
         return host;
     }
+
+    /// <summary>The gray text in the empty search box.</summary>
+    public static string SearchHint(StartMenuSettings s) =>
+        s.SearchIncludesFiles ? "Search programs and files" : s.SearchIncludesSettings ? "Search programs and settings" : "Search programs";
 
     /// <summary>
     /// With ShowSearchBox off the box is still there, zero-height and invisible, so it keeps keyboard focus:
@@ -1261,7 +1273,7 @@ internal sealed class StartMenuWindow : Window
     /// <summary>"EzShell settings" row: opens this app's settings window.</summary>
     private MenuRow BuildSettingsLink()
     {
-        var row = new MenuRow(_theme, Select, "EzShell settings", SmallIcon, padding: new Thickness(10, 5, 8, 5));
+        var row = new MenuRow(_theme, HoverSelect, "EzShell settings", SmallIcon, padding: new Thickness(10, 5, 8, 5));
         try
         {
             string? exe = Environment.ProcessPath;
@@ -1332,7 +1344,7 @@ internal sealed class StartMenuWindow : Window
         // A row like the others, so the arrow keys and screen readers reach it; its highlight is a ring around the
         // picture. The margin takes back the ring's width: the picture stays where it is.
         const double ring = 3;
-        var row = new MenuRow(_theme, Select, "Account settings", 0)
+        var row = new MenuRow(_theme, HoverSelect, "Account settings", 0)
         {
             Child = pic,
             Padding = new Thickness(ring - MenuRow.OutlineWidth),
@@ -1376,7 +1388,7 @@ internal sealed class StartMenuWindow : Window
     {
         string label = def.Id == "UserFolder" ? "Personal folder" : def.Label;
         int iconSize = def.IconPath != null ? SmallIcon : 0;
-        var row = new MenuRow(_theme, Select, label, iconSize, asMenu ? MenuRow.ChevronRight : null,
+        var row = new MenuRow(_theme, HoverSelect, label, iconSize, asMenu ? MenuRow.ChevronRight : null,
                               padding: new Thickness(10, iconSize > 0 ? 5 : 7, 8, iconSize > 0 ? 5 : 7));
         row.AllowTwoLines(); // long folder names wrap once the column is at its widest (FitToRightColumn)
         if (iconSize > 0) RequestIcon(row, def.IconPath, iconSize);
@@ -1419,7 +1431,7 @@ internal sealed class StartMenuWindow : Window
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var main = new MenuRow(_theme, Select, PowerActions.Label(item), 0, padding: new Thickness(10, 0, 8, 0))
+        var main = new MenuRow(_theme, HoverSelect, PowerActions.Label(item), 0, padding: new Thickness(10, 0, 8, 0))
         {
             Margin = new Thickness(0),
             ToolTip = MenuRow.MakeToolTip(_theme, PowerActions.Label(item)),
@@ -1429,7 +1441,7 @@ internal sealed class StartMenuWindow : Window
         grid.Children.Add(main);
         _rightRows.Add(main);
 
-        var arrow = new MenuRow(_theme, Select, "", 0, MenuRow.ChevronRight, padding: new Thickness(2, 0, 10, 0))
+        var arrow = new MenuRow(_theme, HoverSelect, "", 0, MenuRow.ChevronRight, padding: new Thickness(2, 0, 10, 0))
         {
             Margin = new Thickness(0),
             Width = 30,
@@ -1693,7 +1705,7 @@ internal sealed class StartMenuWindow : Window
 
     private MenuRow CreateAppRow(AppEntry e, int iconSize, RowContext ctx, int depth = 0, bool unavailable = false, string? label = null)
     {
-        var row = new MenuRow(_theme, Select, label ?? e.Name, iconSize) { Payload = e, Depth = depth };
+        var row = new MenuRow(_theme, HoverSelect, label ?? e.Name, iconSize) { Payload = e, Depth = depth };
         if (depth > 0) row.Margin = new Thickness(6 + depth * 16, 1, 6, 1);
         RequestIcon(row, e.IconSource, iconSize);
         if (unavailable)
@@ -1912,7 +1924,7 @@ internal sealed class StartMenuWindow : Window
             {
                 var child = new StackPanel { Visibility = Visibility.Collapsed };
                 var state = new FolderState(folder, child, depth + 1);
-                var row = new MenuRow(_theme, Select, folder.Name, SmallIcon, MenuRow.ChevronRight) { Payload = state, Depth = depth, Expanded = false };
+                var row = new MenuRow(_theme, HoverSelect, folder.Name, SmallIcon, MenuRow.ChevronRight) { Payload = state, Depth = depth, Expanded = false };
                 if (depth > 0) row.Margin = new Thickness(6 + depth * 16, 1, 6, 1);
                 if (folder.Directories.Count > 0) RequestIcon(row, folder.Directories[0], SmallIcon);
                 row.Invoked = () => ToggleFolder(row, state, null);
@@ -1979,6 +1991,9 @@ internal sealed class StartMenuWindow : Window
         _searchHint.Visibility = _search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         bool empty = string.IsNullOrWhiteSpace(_search.Text); // only spaces: nothing to search for yet
         if (!_settings.StartMenu.ShowSearchBox) UpdateSearchHost();
+        _searchMoved = false;
+        _fileSearch.Request(_settings.StartMenu.SearchIncludesFiles ? _search.Text : "");
+        _files = empty ? new() : FileSearch.StillMatching(_files, _search.Text);
         if (empty)
         {
             if (_view == View.Search) ShowView(_viewBeforeSearch);
@@ -1992,10 +2007,40 @@ internal sealed class StartMenuWindow : Window
         UpdateSearchResults();
     }
 
-    /// <summary>What the search panel shows, to see whether a new index changes anything.</summary>
-    private List<string> _shownResults = new();
+    private void OnFilesFound(string text, List<AppEntry> files)
+    {
+        if (!IsVisible || _view != View.Search || _search.Text != text) return;
+        bool changed = !files.Select(e => e.Path).SequenceEqual(_files.Select(e => e.Path));
+        _files = files;
+        if (_searchMessage != null) UpdateSearchResults(sameText: true);
+        else if (changed) FillFiles(); // only these: the other rows may be about to be clicked
+    }
 
-    private void UpdateSearchResults(bool indexChanged = false)
+    private StackPanel _filesPanel = new();
+
+    private void FillFiles()
+    {
+        string? selected = _selected is { Payload: AppEntry was } old && IsInPanel(old, _filesPanel) ? was.Path : null;
+        SuppressHoverUntilMouseMoves();
+        if (selected != null) Select(null);
+        _filesPanel.Children.Clear();
+        if (_files.Count > 0) _filesPanel.Children.Add(MakeHeader("Files"));
+        foreach (var e in _files)
+        {
+            var row = CreateAppRow(e, SearchIcon, RowContext.Other);
+            row.ToolTip = MenuRow.MakeToolTip(_theme, e.Path);
+            _filesPanel.Children.Add(row);
+        }
+        if (selected != null) Select(RowFor(_filesPanel, selected) ?? NavigableRows().FirstOrDefault());
+    }
+
+    /// <summary>The programs and settings the search panel shows, to see whether a new index changes anything.</summary>
+    private List<string> _shownResults = new();
+    /// <summary>Shown instead of results ("No items match your search.").</summary>
+    private string? _searchMessage;
+
+    /// <param name="sameText">Nothing was typed: files were found, or programs were installed or removed.</param>
+    private void UpdateSearchResults(bool sameText = false)
     {
         string text = _search.Text;
         var snap = _index.Snapshot;
@@ -2003,21 +2048,27 @@ internal sealed class StartMenuWindow : Window
         var sets = _settings.StartMenu.SearchIncludesSettings
             ? AppIndex.Search(snap, text, _recents, 5, settings: true).Where(e => !AppIndex.IsListedAsProgram(e, apps)).ToList()
             : new List<AppEntry>();
-        string? message = apps.Count + sets.Count > 0 ? null
-            : snap.Apps.Count == 0 ? "Still indexing programs..." : "No items match your search.";
+        var command = _settings.StartMenu.SearchRunsCommands ? CommandResolver.Resolve(text) : null;
+        if (command != null && apps.Any(command.Repeats)) command = null;
+        bool commandFirst = command?.GoesFirst(text, apps.Concat(sets)) == true;
+        string? message = apps.Count + sets.Count + _files.Count > 0 || commandFirst ? null
+            : snap.Apps.Count == 0 ? "Still indexing programs..."
+            : _fileSearch.IsSearching ? "Searching files..." : "No items match your search.";
 
         var shown = apps.Concat(sets).Select(e => e.Path + "|" + e.Name).Append(message ?? "").ToList();
-        // A program was installed or updated somewhere while the results are on screen: leave them alone unless
-        // they change, and keep the highlight on the same program, or Enter would start another one.
-        if (indexChanged && _searchPanel.Children.Count > 0 && shown.SequenceEqual(_shownResults)) return;
-        var selected = indexChanged ? _selected : null;
+        // A program was installed or updated somewhere while the results are on screen: leave them alone unless they
+        // change, and keep the highlight on the same item, or Enter would open another one.
+        if (sameText && _searchPanel.Children.Count > 0 && shown.SequenceEqual(_shownResults)) return;
+        var selected = sameText ? _selected : null;
         bool keepSelection = selected != null && _rightRows.Contains(selected);
         _shownResults = shown;
+        _searchMessage = message;
 
         SuppressHoverUntilMouseMoves(); // or the new row under a resting pointer is what Enter opens
         _searchPanel.Children.Clear();
         if (!keepSelection) Select(null);
 
+        if (commandFirst) _searchPanel.Children.Add(CreateAppRow(command!.Entry, SearchIcon, RowContext.Other));
         if (apps.Count > 0)
         {
             _searchPanel.Children.Add(MakeHeader("Programs"));
@@ -2030,6 +2081,9 @@ internal sealed class StartMenuWindow : Window
             _searchPanel.Children.Add(MakeHeader("Settings"));
             foreach (var e in sets) _searchPanel.Children.Add(CreateAppRow(e, SearchIcon, RowContext.Other));
         }
+        _filesPanel = new StackPanel();
+        FillFiles();
+        _searchPanel.Children.Add(_filesPanel);
         if (message != null)
         {
             _searchPanel.Children.Add(new TextBlock
@@ -2041,20 +2095,30 @@ internal sealed class StartMenuWindow : Window
         }
 
         _searchPanel.Children.Add(MakeSeparator());
-        var more = new MenuRow(_theme, Select, "See more results", 0, MenuRow.ChevronRight, padding: new Thickness(12, 7, 10, 7));
+        var more = new MenuRow(_theme, HoverSelect, "See more results", 0, MenuRow.ChevronRight, padding: new Thickness(12, 7, 10, 7));
         more.Invoked = () => HideAndOpen(() => Launcher.SearchInExplorer(text));
         _searchPanel.Children.Add(more);
+        // Below everything, where Enter doesn't start it: "find my tax letter" is hardly a call of find.exe.
+        if (command != null && !commandFirst) _searchPanel.Children.Add(CreateAppRow(command.Entry, SearchIcon, RowContext.Other));
 
         if (keepSelection) return;
         var keep = selected == null ? null
-            : selected.Payload is AppEntry was ? RowFor(_searchPanel, was.Path) : more;
-        Select(keep ?? _searchPanel.Children.OfType<MenuRow>().First());
+            : selected.Payload is AppEntry was ? RowFor(_searchPanel, was.Path) ?? RowFor(_filesPanel, was.Path)
+            : _searchMoved ? more : null; // else it was highlighted only because there was nothing better
+        Select(keep ?? NavigableRows()[0]);
         if (keep != null) return;
         _searchScroll.ScrollToTop();
         Announce(_selected, message, typing: true);
     }
 
     // ---- Selection and keyboard -----------------------------------------------------------
+
+    /// <summary>The pointer entered or left a row.</summary>
+    private void HoverSelect(MenuRow? row)
+    {
+        if (_view == View.Search) _searchMoved = true;
+        Select(row);
+    }
 
     private void Select(MenuRow? row)
     {
@@ -2131,6 +2195,7 @@ internal sealed class StartMenuWindow : Window
         SuppressHoverUntilMouseMoves();
         Select(row);
         _selectedByKeyboard = true;
+        _searchMoved = true;
         row.BringIntoView();
         Announce(row);
     }
@@ -2298,7 +2363,7 @@ internal sealed class StartMenuWindow : Window
                 d = d is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
             if (d is MenuRow row && row.IsMouseOver)
             {
-                Select(row);
+                HoverSelect(row);
                 row.Hovered?.Invoke(); // its MouseEnter was ignored
             }
         }

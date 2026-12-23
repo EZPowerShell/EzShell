@@ -5,7 +5,8 @@ using EzShell.Core;
 
 namespace EzShell.StartMenu;
 
-internal enum AppKind { Shortcut, StoreApp, Program, Setting }
+/// <summary>File = a search result from the Windows index; Command = typed text that can be run or opened.</summary>
+internal enum AppKind { Shortcut, StoreApp, Program, Setting, File, Command }
 
 /// <summary>Something the menu can launch.</summary>
 internal sealed class AppEntry
@@ -106,11 +107,12 @@ internal sealed class AppEntry
     public string? Folder { get; init; }
 
     public string IconSource => IconPath ?? Path;
-    public bool CanPin => Kind != AppKind.Setting;
+    public bool CanPin => Kind is AppKind.Shortcut or AppKind.StoreApp or AppKind.Program;
     /// <summary>Windows has no "Run as administrator" for web links (.url) and ClickOnce apps (.appref-ms).</summary>
     public bool CanRunAsAdmin => Kind is AppKind.Program
-        || (Kind is AppKind.Shortcut && Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase));
-    public bool HasFileLocation => Kind is AppKind.Shortcut or AppKind.Program;
+        || (Kind is AppKind.Shortcut && Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+        || (Kind is AppKind.Command && WithoutProgramExtension(Path) != Path);
+    public bool HasFileLocation => Kind is AppKind.Shortcut or AppKind.Program or AppKind.File;
 }
 
 /// <summary>Program and arguments a .lnk file starts, as stored in it (nothing is looked up or resolved).</summary>

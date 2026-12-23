@@ -14,10 +14,13 @@ internal static class Launcher
     private static string ExplorerExe => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
 
     public static bool Launch(AppEntry entry, bool runAsAdmin = false) =>
-        Launch(entry.Path, entry.Arguments, runAsAdmin, entry.Name);
+        Launch(entry.Path, entry.Arguments, runAsAdmin, entry.Name,
+            // A typed command starts where a command prompt would, not in the program's own folder.
+            entry.Kind == AppKind.Command ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) : null);
 
     /// <param name="name">What the error message calls it (default: the target).</param>
-    public static bool Launch(string target, string? arguments = null, bool runAsAdmin = false, string? name = null)
+    public static bool Launch(string target, string? arguments = null, bool runAsAdmin = false, string? name = null,
+                              string? workingDirectory = null)
     {
         ShellEnvironment.Refresh();
         try
@@ -34,7 +37,9 @@ internal static class Launcher
                 if (runAsAdmin) psi.Verb = "runas";
                 try
                 {
-                    if (Path.IsPathRooted(target) && File.Exists(target) && !target.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+                    if (workingDirectory != null)
+                        psi.WorkingDirectory = workingDirectory;
+                    else if (Path.IsPathRooted(target) && File.Exists(target) && !target.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
                         psi.WorkingDirectory = Path.GetDirectoryName(target) ?? "";
                 }
                 catch { }

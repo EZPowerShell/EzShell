@@ -40,6 +40,8 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] Filter Keys on, **Win+E** pressed slowly: File Explorer opens. Hold **Win+L**: after unlocking, no "l" was typed.
 - [ ] Leave EzShell idle for 10 minutes or more, then press Win: the classic menu opens.
 - [ ] Search `cmd`, `winword`, `7zip`, `vscode` (whatever you have installed): the right program appears. `uninstall` lists up to 12 uninstallers; the ones with the same name show their folder.
+- [ ] Search for the name of a file in Documents, then for a word inside it: it appears under **Files**, and opens. While files come in, the highlight stays where it is.
+- [ ] Type `ping 1.1.1.1`, `C:\`, `%temp%`, `\\server\share` and `ms-settings:display` and press **Enter**: each runs or opens. Typing `help` highlights **Get Help**, not **Run help**.
 - [ ] Open a program from the menu while another window is maximized: it comes to the front.
 - [ ] **All Programs** lists your apps with proper names ("Windows Tools", not raw file names); folders expand and collapse.
 - [ ] Right-click an app: **Open**, **Run as administrator**, **Open file location**, **Pin**/**Unpin**. Reorder pins with **Move up**/**Move down**.
@@ -62,7 +64,7 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 ## 3. Start menu options (each on and off)
 - [ ] Pinned items, search box, All Programs, account picture and name, power button and the **EzShell settings** link can each be hidden and shown.
 - [ ] With the search box hidden, typing after Win still searches.
-- [ ] Search including Settings pages can be turned off.
+- [ ] Settings pages, files and commands can each be left out of the search.
 - [ ] Size **Compact**, **Normal** and **Large** all look right.
 - [ ] Animations can be turned off. With **Animation effects** off in Windows Settings, the menu opens without fading too.
 - [ ] Large and small icons, number of recent programs, submenus on hover and accent colour all work.

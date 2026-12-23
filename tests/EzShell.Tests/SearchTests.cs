@@ -262,4 +262,86 @@ public static class SearchTests
         Check.List(new[] { "Spotify", "Paint" }, added.Select(a => a.Name));
         Check.Equal(6, apps.Count);
     }
+
+    // ---- Commands and files ----
+
+    [Test]
+    public static void A_command_is_split_into_program_and_arguments()
+    {
+        foreach (var (text, name, args) in new[]
+                 {
+                     ("ping 1.1.1.1", "ping", "1.1.1.1"), ("  cmd  ", "cmd", ""), ("\"unfinished", "unfinished", ""),
+                     (@"""C:\Program Files\a.exe"" -x y", @"C:\Program Files\a.exe", "-x y"),
+                 })
+            Check.Equal((name, args), CommandResolver.Split(text), text);
+    }
+
+    [Test]
+    public static void Arguments_are_told_apart_from_more_search_words()
+    {
+        foreach (var args in new[] { "/s /t 0", "1.1.1.1", "example.com", "-a", "%temp%" })
+            Check.Equal(true, CommandResolver.LooksLikeArguments(args), args);
+        foreach (var args in new[] { "my tax letter", "" }) // "find my tax letter" is a search, not find.exe
+            Check.Equal(false, CommandResolver.LooksLikeArguments(args), args);
+    }
+
+    [Test]
+    public static void Paths_are_recognized()
+    {
+        foreach (var path in new[] { @"C:\", "d:", "d:/x", @"\\server\share", @"\\s" }) Check.Equal(true, CommandResolver.IsPath(path), path);
+        foreach (var text in new[] { @"\\", @"\\\", "note: buy milk", "word", "a:b", "" }) Check.Equal(false, CommandResolver.IsPath(text), text);
+    }
+
+    private static CommandMatch Command(string text, string file, string? args = null) =>
+        new(new AppEntry("Run " + text, file, AppKind.Command, args), CommandResolver.LooksLikeArguments(args ?? ""), file);
+
+    [Test]
+    public static void A_command_only_goes_above_results_nobody_could_mean()
+    {
+        var help = Command("help", @"C:\Windows\System32\help.exe");
+        Check.Equal(false, help.GoesFirst("help", [Store("Get Help", "Microsoft.GetHelp_8wekyb3d8bbwe!App")]), "Get Help");
+        Check.Equal(false, help.GoesFirst("help.exe", [Store("Get Help", "Microsoft.GetHelp_8wekyb3d8bbwe!App")]), "help.exe with Get Help");
+        Check.Equal(true, help.GoesFirst("help", [Link("Whelper", @"C:\x\w.exe")]), "only inside a word");
+        Check.Equal(true, Command("ping", @"C:\Windows\System32\PING.EXE").GoesFirst("ping", []), "nothing else found");
+        Check.Equal(false, Command("find my letter", @"C:\Windows\System32\find.exe", "my letter").GoesFirst("find my letter", []), "a search");
+        Check.Equal(true, Command("ping 1.1.1.1", @"C:\Windows\System32\PING.EXE", "1.1.1.1").GoesFirst("ping 1.1.1.1", []), "with an address");
+    }
+
+    [Test]
+    public static void A_command_does_not_repeat_the_program_that_was_found()
+    {
+        var cmd = Command("cmd", @"C:\Windows\System32\cmd.exe");
+        Check.Equal(true, cmd.Repeats(Link("Command Prompt", @"%windir%\system32\cmd.exe")), "same program");
+        Check.Equal(false, cmd.Repeats(Link("Developer Shell", @"%windir%\system32\cmd.exe", "/k dev.bat")), "started differently");
+        Check.Equal(true, Command("notepad", @"C:\Windows\notepad.exe").Repeats(Store("Notepad", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App")), "same name");
+        Check.Equal(false, Command("cmd /c dir", @"C:\Windows\System32\cmd.exe", "/c dir").Repeats(Link("Command Prompt", @"%windir%\system32\cmd.exe")), "arguments");
+    }
+
+    [Test]
+    public static void Typed_quotes_and_symbols_cannot_change_the_index_query()
+    {
+        string sql = FileSearch.BuildQuery("tax' OR \"1\"=\"1*", FileSearch.NameColumn)!;
+        Check.True(sql.Contains("CONTAINS(System.FileName, '\"tax*\" AND \"OR*\" AND \"1*\" AND \"1*\"')"), sql);
+        Check.True(FileSearch.BuildQuery(" '\"*-- ", FileSearch.NameColumn) == null, "symbols alone search nothing");
+        Check.List(["r\u00e9sum\u00e9", "\u65e5\u672c\u8a9e", "2024"], FileSearch.Words("r\u00e9sum\u00e9, \u65e5\u672c\u8a9e-2024"));
+    }
+
+    [Test]
+    public static void Index_addresses_become_paths()
+    {
+        foreach (var (url, path) in new[]
+                 {
+                     ("file:C:/Users/me/a b.txt", @"C:\Users\me\a b.txt"), ("file:///C:/a.txt", @"C:\a.txt"),
+                     ("file://server/share/a.txt", @"\\server\share\a.txt"), ("mapi://x/y", null),
+                 })
+            Check.Equal(path, FileSearch.PathFromUrl(url), url);
+    }
+
+    [Test]
+    public static void Found_files_stay_only_while_they_match_what_is_typed()
+    {
+        var files = new[] { "R\u00e9sum\u00e9 2024.docx", "Taxes 2024.xlsx" }.Select(n => new AppEntry(n, @"C:\" + n, AppKind.File)).ToList();
+        Check.Equal(2, FileSearch.StillMatching(files, "2024").Count);
+        Check.List(["R\u00e9sum\u00e9 2024.docx"], FileSearch.StillMatching(files, "2024 resum").Select(e => e.Name));
+    }
 }

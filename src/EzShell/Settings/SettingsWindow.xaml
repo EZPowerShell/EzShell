@@ -617,6 +617,12 @@
                             <local:SettingRow x:Name="RowSearchSettings" Title="Include Settings in search" Description="Search results also list Settings and Control Panel pages, not only apps.">
                                 <CheckBox IsChecked="{Binding StartMenu.SearchIncludesSettings}"/>
                             </local:SettingRow>
+                            <local:SettingRow Title="Include files in search" Description="Search results also list your files and folders, by name and by what's in them. Finds what Windows Search has indexed.">
+                                <CheckBox IsChecked="{Binding StartMenu.SearchIncludesFiles}"/>
+                            </local:SettingRow>
+                            <local:SettingRow Title="Run commands from the search box" Description="Type a command like ping 1.1.1.1, a folder like C:\ or %temp%, or a web address, and press Enter to open it.">
+                                <CheckBox IsChecked="{Binding StartMenu.SearchRunsCommands}"/>
+                            </local:SettingRow>
 
                             <TextBlock Text="Right column" Style="{StaticResource SectionHeader}"/>
                             <local:SettingRow Title="Show account picture and name" Description="Shows your account picture and name at the top of the right column.">

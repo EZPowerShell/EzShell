@@ -66,7 +66,7 @@ internal sealed class RecentPrograms
 
     public void Record(AppEntry entry)
     {
-        if (entry.Kind == AppKind.Setting) return;
+        if (!entry.CanPin) return; // settings pages, files and typed commands are no programs
         lock (_gate)
         {
             var item = _items.FirstOrDefault(i => string.Equals(i.Path, entry.Path, StringComparison.OrdinalIgnoreCase));
