@@ -729,11 +729,12 @@ internal sealed class StartMenuWindow : Window
             if (GetForegroundWindow() == _hwnd) return;
 
             // Sharing the foreground thread's input state first: a plain SetForegroundWindow from the background
-            // is refused and flashes (which reveals an auto-hide taskbar).
+            // is refused and flashes (which reveals an auto-hide taskbar). Not with an app that doesn't respond:
+            // sharing its input state would freeze this thread, and with it the menu, for as long as the app hangs.
             IntPtr fg = GetForegroundWindow();
             uint fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out _) : 0;
             uint me = GetCurrentThreadId();
-            if (fgThread != 0 && fgThread != me)
+            if (fgThread != 0 && fgThread != me && IsResponding(fg))
             {
                 bool attached = AttachThreadInput(me, fgThread, true);
                 try
@@ -757,6 +758,11 @@ internal sealed class StartMenuWindow : Window
             Log.Error("ForceForeground failed", ex);
         }
     }
+
+    /// <summary>Whether a window handles messages right now. Waits a tenth of a second at most.</summary>
+    private static bool IsResponding(IntPtr hwnd) =>
+        !IsHungAppWindow(hwnd)
+        && SendMessageTimeout(hwnd, WM_NULL, IntPtr.Zero, IntPtr.Zero, SMTO_BLOCK | SMTO_ABORTIFHUNG, 100, out _) != IntPtr.Zero;
 
     private void FocusSearch()
     {
