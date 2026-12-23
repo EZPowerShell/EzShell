@@ -57,6 +57,12 @@ public partial class App : Application
 
         var args = e.Args.Select(a => a.ToLowerInvariant()).ToArray();
 
+        // Programs started from the menu inherit both. The install folder as current directory would keep an update
+        // or uninstall from removing it for as long as such a program runs.
+        try { Environment.CurrentDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile); }
+        catch (Exception ex) { Log.Warn("Leaving the install folder failed: " + ex.Message); }
+        ShellEnvironment.Refresh();
+
         if (args.Contains("--exit"))
         {
             SignalIfExists(ExitEventName);

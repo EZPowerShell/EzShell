@@ -19,6 +19,7 @@ internal static class Launcher
     /// <param name="name">What the error message calls it (default: the target).</param>
     public static bool Launch(string target, string? arguments = null, bool runAsAdmin = false, string? name = null)
     {
+        ShellEnvironment.Refresh();
         try
         {
             ProcessStartInfo psi;
