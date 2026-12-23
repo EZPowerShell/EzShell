@@ -1395,7 +1395,7 @@ internal sealed class StartMenuWindow : Window
 
     private UIElement BuildPowerButton()
     {
-        var item = PowerActions.From(_settings.StartMenu.PowerButtonAction);
+        var item = PowerActions.ReadSupport().ButtonItem(PowerActions.From(_settings.StartMenu.PowerButtonAction));
         var border = new Border
         {
             Background = _theme.PowerBackground,
@@ -1435,9 +1435,11 @@ internal sealed class StartMenuWindow : Window
                     return;
                 }
                 var m = _menus.Create();
+                var support = PowerActions.ReadSupport();
                 foreach (var p in PowerActions.MenuOrder)
                 {
                     var pi = p;
+                    if (!support.Offers(pi)) continue;
                     m.Items.Add(_menus.Item(PowerActions.Label(pi), () => { HideMenu(); PowerActions.Run(pi); }, bold: pi == item));
                     if (pi == PowerItem.Lock) m.Items.Add(new Separator());
                 }
