@@ -1,0 +1,231 @@
+<#
+.SYNOPSIS
+  Installs EzShell on a throwaway Windows machine and checks it end to end: start, Win key, menu, settings,
+  registry switches, update, restore, uninstall.
+
+  It installs software, edits HKCU and presses keys, so it only runs in CI unless you pass -IUnderstand.
+  Screenshots, the EzShell log and the setup logs go to -Out.
+#>
+param(
+    [Parameter(Mandatory)] [string] $Setup,
+    [string] $Out = 'test-results',
+    [switch] $IUnderstand
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+if (-not $env:CI -and -not $IUnderstand) { throw 'This changes your Windows settings and installs EzShell. Pass -IUnderstand to run it anyway.' }
+
+$Setup = (Resolve-Path $Setup).Path
+New-Item -ItemType Directory -Force $Out | Out-Null
+$Out = (Resolve-Path $Out).Path
+$App = "$env:LOCALAPPDATA\Programs\EzShell"
+$Exe = "$App\EzShell.exe"
+$Data = "$env:APPDATA\EzShell"
+$RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$ExplorerKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer'
+
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class Input {
+    [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
+    static uint Ext(byte vk) { return vk == 0x5B || vk == 0x5C || (vk >= 0x21 && vk <= 0x28) ? 1u : 0u; }
+    public static void Down(byte vk) { keybd_event(vk, 0, Ext(vk), UIntPtr.Zero); }
+    public static void Up(byte vk) { keybd_event(vk, 0, Ext(vk) | 2u, UIntPtr.Zero); }
+    public static void Tap(byte vk) { Down(vk); System.Threading.Thread.Sleep(40); Up(vk); }
+    public static string Foreground() {
+        var h = GetForegroundWindow(); uint pid; GetWindowThreadProcessId(h, out pid);
+        var s = new System.Text.StringBuilder(256); GetWindowText(h, s, 256);
+        string p = "?"; try { p = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch {}
+        return p + "|" + s;
+    }
+}
+'@
+
+$results = [System.Collections.Generic.List[object]]::new()
+function Check([string] $Name, [scriptblock] $Body) {
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    try { & $Body; $ok = $true; $why = '' }
+    catch { $ok = $false; $why = "$_" }
+    $results.Add([pscustomobject]@{ Result = $(if ($ok) { 'PASS' } else { 'FAIL' }); Check = $Name; Detail = $why })
+    Write-Host ("{0}  {1}  ({2:n1}s) {3}" -f $results[-1].Result, $Name, $sw.Elapsed.TotalSeconds, $why)
+    if (-not $ok) { Shot ("fail-" + ($Name -replace '[^\w]+', '-')) }
+}
+function Assert($Condition, [string] $Message) { if (-not $Condition) { throw $Message } }
+function WaitFor([scriptblock] $Test, [double] $Seconds, [string] $What) {
+    $end = [DateTime]::UtcNow.AddSeconds($Seconds)
+    while ([DateTime]::UtcNow -lt $end) { $r = & $Test; if ($r) { return $r }; Start-Sleep -Milliseconds 150 }
+    throw "timed out after $Seconds s waiting for $What"
+}
+function Shot([string] $Name) {
+    try {
+        $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+        $bmp = [System.Drawing.Bitmap]::new($b.Width, $b.Height)
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+        $bmp.Save("$Out\$Name.png"); $g.Dispose(); $bmp.Dispose()
+    } catch { Write-Host "      (no screenshot: $_)" }
+}
+function RegValue([string] $Key, [string] $Name) {
+    if (-not (Test-Path $Key)) { return $null }
+    (Get-Item $Key).GetValue($Name, $null, 'DoNotExpandEnvironmentNames')
+}
+function App-Process { Get-Process EzShell -ErrorAction SilentlyContinue }
+function Run-Setup([string] $File, [string] $Log, [string[]] $More = @()) {
+    $a = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/LOG=`"$Out\$Log`"") + $More
+    $p = Start-Process $File -ArgumentList $a -PassThru
+    Assert ($p.WaitForExit(180000)) 'setup did not finish in 3 minutes'
+    $p.ExitCode
+}
+function Run-App([string] $Arguments, [int] $Seconds = 25) {
+    $p = Start-Process $Exe -ArgumentList $Arguments -PassThru
+    if (-not $p.WaitForExit($Seconds * 1000)) { $p.Kill(); throw "EzShell.exe $Arguments did not exit in $Seconds s" }
+    $p.ExitCode
+}
+function Log-Text { if (Test-Path "$Data\ezshell.log") { Get-Content "$Data\ezshell.log" -Raw } else { '' } }
+function Window([string] $Title) {
+    # Top-level EzShell window with this title that is really on screen.
+    $ids = @(App-Process | ForEach-Object Id)
+    $all = [System.Windows.Automation.AutomationElement]::RootElement.FindAll('Children', [System.Windows.Automation.Condition]::TrueCondition)
+    foreach ($w in $all) {
+        try { if ($ids -contains $w.Current.ProcessId -and $w.Current.Name -like $Title -and -not $w.Current.IsOffscreen) { return $w } } catch {}
+    }
+}
+function Tree($Element) {
+    foreach ($e in $Element.FindAll('Descendants', [System.Windows.Automation.Automation]::ControlViewCondition)) {
+        try {
+            [pscustomobject]@{ Type = $e.Current.ControlType.ProgrammaticName -replace 'ControlType.'; Name = $e.Current.Name
+                Patterns = ($e.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName -replace 'PatternIdentifiers.Pattern' }) -join ',' }
+        } catch {}
+    }
+}
+$VK = @{ Win = 0x5B; Esc = 0x1B; Down = 0x28; Enter = 0x0D; E = 0x45 }
+
+# ---------- a value some other tool set, which EzShell must never touch unasked ----------
+New-Item -Force $ExplorerKey | Out-Null
+Set-ItemProperty $ExplorerKey AltTabSettings 3 -Type DWord
+
+Check 'Desktop is usable for testing' {
+    Shot '00-desktop'
+    Write-Host "      $((Get-CimInstance Win32_OperatingSystem).Caption) build $([Environment]::OSVersion.Version.Build), foreground: $([Input]::Foreground())"
+    Assert (Get-Process explorer -ErrorAction SilentlyContinue) 'explorer.exe is not running'
+}
+
+Check 'Silent install starts EzShell' {
+    # Accept the simulated key presses below, and skip the first-run settings window.
+    New-Item -ItemType Directory -Force $Data | Out-Null
+    '{ "General": { "AcceptAutomatedInput": true, "FirstRunCompleted": true, "CheckForUpdates": false } }' | Set-Content "$Data\settings.json"
+    Assert ((Run-Setup $Setup 'install.log') -eq 0) 'setup reported an error'
+    WaitFor { App-Process } 20 'EzShell to start' | Out-Null
+    WaitFor { (Log-Text) -match 'Input hooks installed' } 20 'the input hooks' | Out-Null
+}
+
+Check 'Starts at sign-in' { Assert ((RegValue $RunKey 'EzShell') -eq "`"$Exe`"") "Run entry is '$(RegValue $RunKey 'EzShell')'" }
+
+Check 'Win key opens and closes the menu' {
+    Start-Sleep 4 # first app index
+    [Input]::Tap($VK.Win)
+    $script:menu = WaitFor { Window 'Start*' } 8 'the menu'
+    Start-Sleep 1
+    Shot '01-menu'
+    Assert ([Input]::Foreground() -like 'EzShell|*') "the menu does not have the focus: $([Input]::Foreground())"
+    [Input]::Tap($VK.Win)
+    WaitFor { -not (Window 'Start*') } 5 'the menu to close' | Out-Null
+    Assert ([Input]::GetAsyncKeyState(0x5B) -ge 0) 'the Win key is stuck down'
+}
+
+Check 'Typing after Win searches' {
+    [Input]::Tap($VK.Win)
+    foreach ($c in 'NOTEPAD'.ToCharArray()) { [Input]::Tap([byte]$c) }
+    WaitFor { Window 'Start*' } 8 'the menu' | Out-Null
+    Start-Sleep 1
+    Shot '02-search'
+    $names = @(Tree (Window 'Start*') | ForEach-Object Name)
+    Assert ($names -match 'Notepad') "no Notepad among: $($names -join '; ')"
+    [Input]::Tap($VK.Esc); Start-Sleep -Milliseconds 300; [Input]::Tap($VK.Esc)
+    WaitFor { -not (Window 'Start*') } 5 'the menu to close' | Out-Null
+}
+
+Check 'Menu rows are readable by a screen reader' {
+    [Input]::Tap($VK.Win)
+    $m = WaitFor { Window 'Start*' } 8 'the menu'
+    Start-Sleep 1
+    $tree = @(Tree $m)
+    $tree | Format-Table -AutoSize | Out-String -Width 200 | Set-Content "$Out\menu-tree.txt"
+    [Input]::Tap($VK.Win)
+    $rows = @($tree | Where-Object { $_.Type -in 'ListItem', 'TreeItem', 'MenuItem', 'Button' -and $_.Name })
+    Assert ($rows.Count -ge 5) "only $($rows.Count) named rows"
+    Assert (-not ($tree | Where-Object { $_.Type -eq 'Edit' -and -not $_.Name })) 'the search box has no name'
+}
+
+Check 'Win+E still opens File Explorer' {
+    $before = @((New-Object -ComObject Shell.Application).Windows()).Count
+    [Input]::Down($VK.Win); [Input]::Tap($VK.E); [Input]::Up($VK.Win)
+    WaitFor { @((New-Object -ComObject Shell.Application).Windows()).Count -gt $before } 15 'an Explorer window' | Out-Null
+    Assert (-not (Window 'Start*')) 'the menu opened too'
+    foreach ($w in @((New-Object -ComObject Shell.Application).Windows())) { try { $w.Quit() } catch {} }
+}
+
+Check 'Every settings page opens' {
+    Assert ((Run-App '--settings') -eq 0) 'second copy reported an error'
+    $script:win = WaitFor { Window 'EzShell*' } 15 'the settings window'
+    Start-Sleep 1
+    foreach ($n in 1..6) {
+        [Input]::Down(0x11); [Input]::Tap(0x30 + $n); [Input]::Up(0x11)
+        Start-Sleep -Milliseconds 700
+        Shot "03-settings-$n"
+    }
+    Assert ((RegValue $ExplorerKey 'AltTabSettings') -eq 3) 'opening settings changed AltTabSettings'
+}
+
+Check 'Update over a running copy keeps settings and restarts' {
+    $old = (App-Process).Id
+    Assert ((Run-Setup $Setup 'update.log') -eq 0) 'setup reported an error'
+    WaitFor { $p = App-Process; $p -and $p.Id -ne $old } 20 'the new copy' | Out-Null
+    Assert ((Get-Content "$Data\settings.json" -Raw) -match '"AcceptAutomatedInput": true') 'settings were lost'
+    Assert (@(App-Process).Count -eq 1) 'two copies are running'
+}
+
+Check 'Exits on request' {
+    WaitFor { ((Log-Text) -split 'starting on')[-1] -match 'Input hooks installed' } 20 'the new copy to finish starting' | Out-Null
+    Run-App '--exit' | Out-Null
+    Assert (-not (App-Process)) 'still running'
+}
+
+Check 'Uninstall removes everything and leaves other values alone' {
+    Start-Process $Exe; WaitFor { App-Process } 10 'EzShell to start' | Out-Null
+    $p = Start-Process "$App\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$Out\uninstall.log`"" -PassThru
+    WaitFor { -not (Test-Path $Exe) } 60 'the program to be removed' | Out-Null
+    WaitFor { -not (Test-Path $App) } 20 'the program folder to be removed' | Out-Null
+    Assert (-not (App-Process)) 'EzShell is still running'
+    Assert ($null -eq (RegValue $RunKey 'EzShell')) 'the Run entry is still there'
+    Assert ((RegValue $ExplorerKey 'AltTabSettings') -eq 3) 'AltTabSettings was changed'
+}
+
+Check 'A folder with other files survives uninstalling' {
+    $dir = "$env:TEMP\My Tools"
+    New-Item -ItemType Directory -Force "$dir\Photos" | Out-Null
+    'keep me' | Set-Content "$dir\notes.txt"; 'keep me' | Set-Content "$dir\Photos\holiday.txt"
+    Assert ((Run-Setup $Setup 'custom-install.log' @("/DIR=`"$dir`"")) -eq 0) 'setup reported an error'
+    WaitFor { App-Process } 20 'EzShell to start' | Out-Null
+    Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+    WaitFor { -not (Test-Path "$dir\EzShell.exe") -and -not (Test-Path "$dir\unins000.exe") } 60 'the uninstaller' | Out-Null
+    Assert ((Test-Path "$dir\notes.txt") -and (Test-Path "$dir\Photos\holiday.txt")) "the user's own files were deleted"
+}
+
+Check 'No errors in the EzShell log' {
+    $bad = @((Log-Text) -split "`r?`n" | Where-Object { $_ -match '\[ERROR\]' })
+    Assert ($bad.Count -eq 0) ($bad -join "`n")
+}
+
+if (Test-Path "$Data\ezshell.log") { Copy-Item "$Data\ezshell.log" $Out }
+$results | Format-Table -AutoSize -Wrap | Out-String -Width 220 | Write-Host
+$failed = @($results | Where-Object Result -eq 'FAIL').Count
+Write-Host "$($results.Count - $failed) passed, $failed failed"
+exit $(if ($failed) { 1 } else { 0 })
