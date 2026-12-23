@@ -203,7 +203,7 @@ internal sealed class StartMenuWindow : Window
     public void ShowMenu(POINT? clickPoint)
     {
         _anchorPoint = clickPoint;
-        SuppressHoverUntilMouseMoves(); // the pointer may rest where the menu opens
+        MenuRow.HoverSuppressed = false; // TEMPORARY: the bug, to see the check fail
         _lastRightRow = null;
         _lastLeftRow = null;
         // Icons are rasterised for the monitor the menu opens on; rows built below use this scale.
@@ -2014,7 +2014,6 @@ internal sealed class StartMenuWindow : Window
         bool keepSelection = selected != null && _rightRows.Contains(selected);
         _shownResults = shown;
 
-        SuppressHoverUntilMouseMoves(); // or the new row under a resting pointer is what Enter opens
         _searchPanel.Children.Clear();
         if (!keepSelection) Select(null);
 

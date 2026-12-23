@@ -306,8 +306,13 @@ if ($Kind -ne 'fullscreen') { $f.WindowState = 'Maximized' }
 else { $f.StartPosition = 'Manual'; $f.Bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds }
 [System.Windows.Forms.Application]::Run($f)
 '@
-function Bar-And-Start { # TEMPORARY
-    try { "shown $([Taskbar]::Shown), Start at $($StartElement.Current.BoundingRectangle), shown $([Taskbar]::Shown)" } catch { "$_" }
+function StartButton {
+    # Its centre right now: on a centred taskbar it slides aside when a window gets a taskbar button.
+    $is = [System.Windows.Automation.AutomationElement]
+    $b = $is::FromHandle([Taskbar]::Bar).FindFirst('Descendants', [System.Windows.Automation.PropertyCondition]::new($is::AutomationIdProperty, 'StartButton'))
+    Assert $b 'no Start button found'
+    $r = $b.Current.BoundingRectangle
+    [System.Drawing.Point]::new($r.X + $r.Width / 2, $r.Y + $r.Height / 2)
 }
 function Click-StartOver([string] $Kind) {
     # Clicks where the Start button is, with such a window in front. Returns whether EzShell's menu opened.
@@ -319,14 +324,14 @@ function Click-StartOver([string] $Kind) {
         [Taskbar]::Focus($w)
         Start-Sleep 2
         Write-Host "      $Kind, pointer away: $([Taskbar]::State($w)); foreground: $([Input]::Foreground())"
-        $x = $StartAt.X; $y = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height - 1
-        Write-Host "      TEMPORARY hidden: $(Bar-And-Start)"
+        $x = (StartButton).X; $y = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height - 1
         foreach ($i in 40, 20, 8, 3, 1, 0) { [Input]::Move($x, $y - $i); Start-Sleep -Milliseconds 30 }
-        $sw = [Diagnostics.Stopwatch]::StartNew(); $last = ''
-        while ($sw.ElapsedMilliseconds -lt 1200) { $s = Bar-And-Start; if ($s -ne $last) { Write-Host "      TEMPORARY $($sw.ElapsedMilliseconds) ms: $s"; $last = $s } }
-        [Input]::Move($x, $StartAt.Y)
+        Start-Sleep -Milliseconds 1200
+        $at = StartButton
+        $at.Y = [Math]::Min($at.Y, $y - 23) # below the screen while the taskbar is hidden
+        [Input]::Move($at.X, $at.Y)
         Start-Sleep -Milliseconds 300
-        Write-Host "      $Kind, pointer on Start: $([Taskbar]::State($w)); foreground: $([Input]::Foreground())"
+        Write-Host "      $Kind, pointer on Start at $($at.X),$($at.Y): $([Taskbar]::State($w)); foreground: $([Input]::Foreground())"
         Shot "05-start-over-$Kind"
         [Input]::Click()
         $opened = try { [bool](WaitFor { Window 'Start*' } 3 'x') } catch { $false }
@@ -342,20 +347,13 @@ function Click-StartOver([string] $Kind) {
 }
 
 Check 'The Start button works with an auto-hide taskbar over a maximized window' {
-    $is = [System.Windows.Automation.AutomationElement]
-    $b = $is::FromHandle([Taskbar]::Bar).FindFirst('Descendants', [System.Windows.Automation.PropertyCondition]::new($is::AutomationIdProperty, 'StartButton'))
-    Assert $b 'no Start button found'
-    $r = $b.Current.BoundingRectangle
-    $script:StartElement = $b # TEMPORARY
-    $script:StartAt = [System.Drawing.Point]::new($r.X + $r.Width / 2, $r.Y + $r.Height / 2)
-    Write-Host "      Start button at $r"
     $full = Click-StartOver 'fullscreen'
     [Taskbar]::AutoHide($true); Start-Sleep 3
     try {
         $ordinary = Click-StartOver 'ordinary'
         $ownTitle = Click-StartOver 'own-title'
         foreach ($k in 'ordinary', 'own-title', 'ordinary', 'own-title') { Click-StartOver $k | Out-Null } # TEMPORARY
-        (Log-Text) -split "`r?`n" | Where-Object { $_ -match 'TEMPORARY' } | ForEach-Object { Write-Host "      | $_" }
+        (Log-Text) -split "`r?`n" | Where-Object { $_ -match 'TEMPORARY|above' } | ForEach-Object { Write-Host "      | $_" }
         $fullHidden = Click-StartOver 'fullscreen'
     } finally { [Taskbar]::AutoHide($false); Start-Sleep 2 }
     Assert $ordinary 'clicking Start did not open the menu over an ordinary maximized window'

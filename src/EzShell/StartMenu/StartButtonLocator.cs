@@ -238,6 +238,18 @@ internal sealed class StartButtonLocator : IDisposable
         {
             GetWindowRect(b.Hwnd, out var tr);
             t += $"; bar now {tr.Left},{tr.Top},{tr.Right},{tr.Bottom} cached {b.BarRect.Left},{b.BarRect.Top},{b.BarRect.Right},{b.BarRect.Bottom} start {b.StartRect.Left},{b.StartRect.Top},{b.StartRect.Right},{b.StartRect.Bottom} full screen {IsFullScreenOver(pt, b.Hwnd)} cloaked {IsCloaked(b.Hwnd)}";
+            IntPtr fg = GetForegroundWindow();
+            TryGetMonitorInfo(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST), out var mi);
+            t += $"; covered {IsCoveredInZOrder(b.Hwnd, mi.rcMonitor)}, front {GetClassName(fg)} below bar {IsBelow(fg, b.Hwnd)}, state {RecentNotificationState()}";
+            int n = 0;
+            for (IntPtr h = GetWindow(b.Hwnd, GW_HWNDPREV); h != IntPtr.Zero && n < 9999; h = GetWindow(h, GW_HWNDPREV), n++)
+                if (IsWindowVisible(h) && GetWindowRect(h, out var r) && Covers(r, mi.rcMonitor))
+                {
+                    GetWindowThreadProcessId(h, out uint pid);
+                    string name = "?"; try { using var p = System.Diagnostics.Process.GetProcessById((int)pid); name = p.ProcessName; } catch { }
+                    t += $"\n        above, step {n}: {name} {GetClassName(h)} ex {GetWindowLongPtr(h, GWL_EXSTYLE).ToInt64():X} cloaked {IsCloaked(h)} iconic {IsIconic(h)} fg {h == fg}";
+                }
+            t += $"\n        {n} windows above the bar";
         }
         return t;
     }
