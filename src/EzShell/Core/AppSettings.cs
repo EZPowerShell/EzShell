@@ -7,6 +7,8 @@ using System.Text.RegularExpressions;
 namespace EzShell.Core;
 
 public enum MenuThemeMode { Auto, Light, Dark }
+/// <summary>Colours of the menu. Modern = like Windows 11 (light, dark, accent colour); Aero = Windows 7 style blue glass.</summary>
+public enum MenuSkin { Modern, Aero, Classic, Custom }
 public enum OpenTarget { ClassicMenu, WindowsStart }
 public enum RightItemMode { Link, Menu, Hidden }
 public enum PowerAction { ShutDown, Restart, Sleep, Hibernate, SignOut, Lock }
@@ -37,6 +39,14 @@ public sealed class StartMenuSettings
     /// <summary>Shift+Win / Shift+click opens the native Windows Start instead.</summary>
     public bool ShiftOpensWindowsStart { get; set; } = true;
     public MenuThemeMode Theme { get; set; } = MenuThemeMode.Auto;
+    public MenuSkin Skin { get; set; } = MenuSkin.Modern;
+    /// <summary>#RRGGBB, used by <see cref="MenuSkin.Custom"/> only.</summary>
+    public string CustomBackgroundColor { get; set; } = "#1F2A3A";
+    public string CustomTextColor { get; set; } = "#FFFFFF";
+    public string CustomHighlightColor { get; set; } = "#3A6EA5";
+    /// <summary>#RRGGBB (the # can be missing).</summary>
+    public static bool IsValidColor(string? text) => text != null && Regex.IsMatch(text.Trim(), "^#?[0-9A-Fa-f]{6}$");
+
     public bool LargeIcons { get; set; } = true;
     public bool ShowRecentPrograms { get; set; } = true;
     public int RecentProgramsCount { get; set; } = 10;
@@ -292,6 +302,11 @@ public sealed class AppSettings
         if (!Enum.IsDefined(StartMenu.WinKeyOpens)) StartMenu.WinKeyOpens = OpenTarget.ClassicMenu;
         if (!Enum.IsDefined(StartMenu.StartButtonOpens)) StartMenu.StartButtonOpens = OpenTarget.ClassicMenu;
         if (!Enum.IsDefined(StartMenu.Theme)) StartMenu.Theme = MenuThemeMode.Auto;
+        if (!Enum.IsDefined(StartMenu.Skin)) StartMenu.Skin = MenuSkin.Modern;
+        var menu = new StartMenuSettings();
+        if (!StartMenuSettings.IsValidColor(StartMenu.CustomBackgroundColor)) StartMenu.CustomBackgroundColor = menu.CustomBackgroundColor;
+        if (!StartMenuSettings.IsValidColor(StartMenu.CustomTextColor)) StartMenu.CustomTextColor = menu.CustomTextColor;
+        if (!StartMenuSettings.IsValidColor(StartMenu.CustomHighlightColor)) StartMenu.CustomHighlightColor = menu.CustomHighlightColor;
         if (!Enum.IsDefined(StartMenu.PowerButtonAction)) StartMenu.PowerButtonAction = PowerAction.ShutDown;
         if (!Enum.IsDefined(Taskbar.WheelVolume)) Taskbar.WheelVolume = WheelVolumeMode.Off;
         if (!Enum.IsDefined(StartMenu.Size)) StartMenu.Size = MenuSize.Normal;

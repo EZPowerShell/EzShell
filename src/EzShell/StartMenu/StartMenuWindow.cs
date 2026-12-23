@@ -532,7 +532,7 @@ internal sealed class StartMenuWindow : Window
     private bool WantTranslucent() =>
         _settings.StartMenu.UseTranslucency && !_backdropFailed
         && Environment.OSVersion.Version.Build >= 17763
-        && !SystemParameters.HighContrast
+        && MenuTheme.AllowsTranslucency(_settings.StartMenu)
         && MenuTheme.ReadTransparencyEnabled();
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -568,7 +568,7 @@ internal sealed class StartMenuWindow : Window
         {
             int dark = _theme.IsDark ? 1 : 0;
             DwmSetWindowAttribute(_hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
-            int corner = DWMWCP_ROUND;
+            int corner = _theme.SquareCorners ? DWMWCP_DONOTROUND : DWMWCP_ROUND;
             DwmSetWindowAttribute(_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
             // Animations off: also no DWM show/hide fade, so the menu closes instantly.
             int noTransitions = _settings.StartMenu.Animations ? 0 : 1;
@@ -1075,7 +1075,7 @@ internal sealed class StartMenuWindow : Window
             // that closes the menu and does nothing: leave it out. One on a server or drive that is not there
             // right now stays: this column is built once, so it would not come back when the folder does.
             if (def.Folder != null && !FolderAvailable(def)) continue;
-            if (lastGroup >= 0 && def.Group != lastGroup) items.Children.Add(MakeSeparator());
+            if (lastGroup >= 0 && def.Group != lastGroup) items.Children.Add(MakeSeparator(_theme.Right));
             lastGroup = def.Group;
             items.Children.Add(BuildRightRow(def, mode == RightItemMode.Menu && def.SupportsMenu));
         }
@@ -1090,7 +1090,7 @@ internal sealed class StartMenuWindow : Window
         var bottom = new StackPanel();
         if (s.ShowEzShellSettingsLink)
         {
-            bottom.Children.Add(MakeSeparator());
+            bottom.Children.Add(MakeSeparator(_theme.Right));
             bottom.Children.Add(BuildSettingsLink());
         }
         if (s.ShowPowerButton) bottom.Children.Add(BuildPowerButton());
@@ -1132,7 +1132,7 @@ internal sealed class StartMenuWindow : Window
                 string label = !string.IsNullOrWhiteSpace(cf.Name) ? cf.Name!.Trim() : FolderDisplayName(path);
                 var def = new RightItemDef("Custom:" + path, label, int.MaxValue,
                                            () => Launcher.OpenFolder(path), () => path, iconPath: path);
-                if (!separated && items.Children.Count > 0) items.Children.Add(MakeSeparator());
+                if (!separated && items.Children.Count > 0) items.Children.Add(MakeSeparator(_theme.Right));
                 separated = true;
                 var entry = cf;
                 items.Children.Add(BuildRightRow(def, cf.Mode == RightItemMode.Menu,
@@ -1283,7 +1283,7 @@ internal sealed class StartMenuWindow : Window
     /// <summary>"EzShell settings" row: opens this app's settings window.</summary>
     private MenuRow BuildSettingsLink()
     {
-        var row = new MenuRow(_theme, HoverSelect, "EzShell settings", SmallIcon, padding: new Thickness(10, 5, 8, 5));
+        var row = new MenuRow(_theme.Right, HoverSelect, "EzShell settings", SmallIcon, padding: new Thickness(10, 5, 8, 5));
         try
         {
             string? exe = Environment.ProcessPath;
@@ -1330,7 +1330,7 @@ internal sealed class StartMenuWindow : Window
             Width = picSize,
             Height = picSize,
             CornerRadius = new CornerRadius(picSize / 2),
-            Background = _theme.PowerBackground,
+            Background = _theme.Right.PowerBackground,
         };
         try
         {
@@ -1354,7 +1354,7 @@ internal sealed class StartMenuWindow : Window
         // A row like the others, so the arrow keys and screen readers reach it; its highlight is a ring around the
         // picture. The margin takes back the ring's width: the picture stays where it is.
         const double ring = 3;
-        var row = new MenuRow(_theme, HoverSelect, "Account settings", 0)
+        var row = new MenuRow(_theme.Right, HoverSelect, "Account settings", 0)
         {
             Child = pic,
             Padding = new Thickness(ring - MenuRow.OutlineWidth),
@@ -1380,7 +1380,7 @@ internal sealed class StartMenuWindow : Window
             Text = UserInfo.DisplayNameOrUser,
             FontSize = M.Font(15),
             FontWeight = FontWeights.SemiBold,
-            Foreground = _theme.Foreground,
+            Foreground = _theme.Right.Foreground,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
             Margin = new Thickness(10, 0, 0, 0),
@@ -1398,7 +1398,7 @@ internal sealed class StartMenuWindow : Window
     {
         string label = def.Id == "UserFolder" ? "Personal folder" : def.Label;
         int iconSize = def.IconPath != null ? SmallIcon : 0;
-        var row = new MenuRow(_theme, HoverSelect, label, iconSize, asMenu ? MenuRow.ChevronRight : null,
+        var row = new MenuRow(_theme.Right, HoverSelect, label, iconSize, asMenu ? MenuRow.ChevronRight : null,
                               padding: new Thickness(10, iconSize > 0 ? 5 : 7, 8, iconSize > 0 ? 5 : 7));
         row.AllowTwoLines(); // long folder names wrap once the column is at its widest (FitToRightColumn)
         if (iconSize > 0) RequestIcon(row, def.IconPath, iconSize);
@@ -1431,7 +1431,7 @@ internal sealed class StartMenuWindow : Window
         var item = PowerActions.ReadSupport().ButtonItem(PowerActions.From(_settings.StartMenu.PowerButtonAction));
         var border = new Border
         {
-            Background = _theme.PowerBackground,
+            Background = _theme.Right.PowerBackground,
             CornerRadius = new CornerRadius(4),
             Margin = new Thickness(10, 6, 10, 10),
             Height = M.ControlHeight,
@@ -1441,7 +1441,7 @@ internal sealed class StartMenuWindow : Window
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var main = new MenuRow(_theme, HoverSelect, PowerActions.Label(item), 0, padding: new Thickness(10, 0, 8, 0))
+        var main = new MenuRow(_theme.Right, HoverSelect, PowerActions.Label(item), 0, padding: new Thickness(10, 0, 8, 0))
         {
             Margin = new Thickness(0),
             ToolTip = MenuRow.MakeToolTip(_theme, PowerActions.Label(item)),
@@ -1451,7 +1451,7 @@ internal sealed class StartMenuWindow : Window
         grid.Children.Add(main);
         _rightRows.Add(main);
 
-        var arrow = new MenuRow(_theme, HoverSelect, "", 0, MenuRow.ChevronRight, padding: new Thickness(2, 0, 10, 0))
+        var arrow = new MenuRow(_theme.Right, HoverSelect, "", 0, MenuRow.ChevronRight, padding: new Thickness(2, 0, 10, 0))
         {
             Margin = new Thickness(0),
             Width = 30,
@@ -1493,10 +1493,10 @@ internal sealed class StartMenuWindow : Window
         return border;
     }
 
-    private Border MakeSeparator() => new()
+    private Border MakeSeparator(MenuTheme? theme = null) => new()
     {
         Height = 1,
-        Background = _theme.Separator,
+        Background = (theme ?? _theme).Separator,
         Margin = new Thickness(12, 5, 12, 5),
         IsHitTestVisible = false,
     };

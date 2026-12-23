@@ -120,7 +120,7 @@ internal sealed class MenuRow : Border
         {
             Content = content,
             Background = theme.MenuBackground,
-            Foreground = theme.Foreground,
+            Foreground = theme.MenuForeground,
             BorderBrush = theme.MenuBorder,
             BorderThickness = new Thickness(1),
             Padding = new Thickness(8, 4, 8, 5),

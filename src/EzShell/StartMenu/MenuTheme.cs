@@ -40,7 +40,13 @@ internal sealed class MenuTheme
     public bool Translucent { get; private init; }
     /// <summary>One of Windows' contrast themes is on: colours come from there instead of from the settings.</summary>
     public bool HighContrast { get; private init; }
+    /// <summary>Square window corners (classic gray).</summary>
+    public bool SquareCorners { get; private init; }
     public Color Accent { get; private init; }
+
+    private MenuTheme? _right;
+    /// <summary>Colours of the right column, which some skins paint differently (white text on glass).</summary>
+    public MenuTheme Right { get => _right ?? this; private init => _right = value; }
 
     public Brush LeftBackground { get; private init; } = Brushes.White;
     public Brush RightBackground { get; private init; } = Brushes.White;
@@ -49,7 +55,7 @@ internal sealed class MenuTheme
     public Brush Hover { get; private init; } = Brushes.LightGray;
     /// <summary>Line around the highlighted row: the highlight alone is hard to tell from the background.</summary>
     public Brush HoverOutline { get; private init; } = Brushes.Gray;
-    /// <summary>Text on the highlighted row in contrast themes; null = it keeps its own colour.</summary>
+    /// <summary>Text on the highlighted row; null = it keeps its own colour, which is readable there too.</summary>
     public Brush? HoverForeground { get; private init; }
     /// <summary>Text of rows that can't be used.</summary>
     public Brush DisabledForeground { get; private init; } = Brushes.Gray;
@@ -60,6 +66,9 @@ internal sealed class MenuTheme
     public Brush SearchBorder { get; private init; } = Brushes.Gray;
     public Brush AccentBrush { get; private init; } = Brushes.DodgerBlue;
     public Brush MenuBackground { get; private init; } = Brushes.White;
+    private Brush? _menuForeground;
+    /// <summary>Text on <see cref="MenuBackground"/> (submenus and tooltips).</summary>
+    public Brush MenuForeground { get => _menuForeground ?? Foreground; private init => _menuForeground = value; }
     public Brush MenuBorder { get; private init; } = Brushes.LightGray;
     public Brush ScrollThumb { get; private init; } = Brushes.Gray;
     public Brush PowerBackground { get; private init; } = Brushes.LightGray;
@@ -80,7 +89,8 @@ internal sealed class MenuTheme
     }
 
     private static string MakeSignature(StartMenuSettings s, bool translucent, bool dark, Color accent) =>
-        $"{dark}|{translucent}|{accent}|{s.UseAccentColor}|{s.Size}";
+        $"{dark}|{translucent}|{accent}|{s.UseAccentColor}|{s.Size}|{s.Skin}"
+        + (s.Skin == MenuSkin.Custom ? $"|{s.CustomBackgroundColor}|{s.CustomTextColor}|{s.CustomHighlightColor}" : "");
 
     /// <summary>
     /// The signature the theme would have now (a few registry reads, no brushes): lets the menu reuse its
@@ -157,48 +167,204 @@ internal sealed class MenuTheme
         return color;
     }
 
+    /// <summary>Contrast themes and the classic gray are always solid.</summary>
+    public static bool AllowsTranslucency(StartMenuSettings s) => !SystemParameters.HighContrast && s.Skin != MenuSkin.Classic;
+
     public static MenuTheme Create(StartMenuSettings s, bool translucent)
     {
-        if (SystemParameters.HighContrast) return CreateContrast(s);
+        if (SystemParameters.HighContrast) return CreateContrast(s); // the user's contrast theme always wins
         var (dark, accent) = ReadInputs(s);
-        // Tint over the blurred backdrop. At 0xD0/0xE0 (81-88% opaque) the menu read as a solid colour, so
-        // the translucent option looked like it did nothing; this lets the blurred desktop show through while
-        // text stays readable (the backdrop blurs and the tint evens out what is behind).
-        byte a = !translucent ? (byte)0xFF : dark ? (byte)0xA8 : (byte)0xB8;
+        return Create(s, translucent, dark, accent);
+    }
 
-        Color left = dark ? Color.FromArgb(a, 0x2B, 0x2B, 0x2B) : Color.FromArgb(a, 0xFA, 0xFA, 0xFA);
-        Color right = dark ? Color.FromArgb(a, 0x1E, 0x1E, 0x1E) : Color.FromArgb(a, 0xE9, 0xEB, 0xEE);
-        Color fg = dark ? Color.FromRgb(0xF2, 0xF2, 0xF2) : Color.FromRgb(0x1A, 0x1A, 0x1A);
-        Color fg2 = dark ? Color.FromRgb(0xA8, 0xA8, 0xA8) : Color.FromRgb(0x5F, 0x5F, 0x5F);
+    internal static MenuTheme Create(StartMenuSettings s, bool translucent, bool dark, Color accent)
+    {
+        string signature = MakeSignature(s, translucent, dark, accent);
+        var metrics = MenuMetrics.For(s.Size);
+        return s.Skin switch
+        {
+            MenuSkin.Aero => Aero(signature, metrics, translucent),
+            MenuSkin.Classic => Classic(signature, metrics),
+            MenuSkin.Custom => Custom(signature, metrics, translucent, s),
+            _ => Modern(signature, metrics, translucent, s.UseAccentColor, dark, accent),
+        };
+    }
 
+    /// <summary>
+    /// Tint over the blurred backdrop. At 0xD0/0xE0 (81-88% opaque) the menu read as a solid colour, so the
+    /// translucent option looked like it did nothing; this lets the blurred desktop show through while text stays
+    /// readable (the backdrop blurs and the tint evens out what is behind).
+    /// </summary>
+    private static byte BackgroundAlpha(bool translucent, bool dark) => !translucent ? (byte)0xFF : dark ? (byte)0xA8 : (byte)0xB8;
+
+    private static MenuTheme Modern(string signature, MenuMetrics metrics, bool translucent, bool useAccent, bool dark, Color accent)
+    {
+        byte a = BackgroundAlpha(translucent, dark);
+        Color left = Rgb(dark ? 0x2B2B2Bu : 0xFAFAFAu), right = Rgb(dark ? 0x1E1E1Eu : 0xE9EBEEu);
         return new MenuTheme
         {
-            _signature = MakeSignature(s, translucent, dark, accent),
-            Metrics = MenuMetrics.For(s.Size),
+            _signature = signature,
+            Metrics = metrics,
             IsDark = dark,
             Translucent = translucent,
             Accent = accent,
-            LeftBackground = Freeze(new SolidColorBrush(left)),
-            RightBackground = Freeze(new SolidColorBrush(right)),
-            Foreground = Freeze(new SolidColorBrush(fg)),
-            SecondaryForeground = Freeze(new SolidColorBrush(fg2)),
-            Hover = Freeze(new SolidColorBrush(s.UseAccentColor
-                ? Color.FromArgb(dark ? (byte)0x66 : (byte)0x40, accent.R, accent.G, accent.B)
-                : (dark ? Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x1C, 0, 0, 0)))),
-            HoverOutline = Freeze(new SolidColorBrush(VisibleOn(accent, dark,
-                Color.FromRgb(left.R, left.G, left.B), Color.FromRgb(right.R, right.G, right.B)))),
-            DisabledForeground = Freeze(new SolidColorBrush(fg2)),
-            NewBackground = Freeze(new SolidColorBrush(Color.FromArgb(dark ? (byte)0x38 : (byte)0x48, 0xFF, 0xB9, 0x00))),
-            Separator = Freeze(new SolidColorBrush(dark ? Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x24, 0, 0, 0))),
-            SearchBackground = Freeze(new SolidColorBrush(dark ? Color.FromRgb(0x1C, 0x1C, 0x1C) : Colors.White)),
-            SearchBorder = Freeze(new SolidColorBrush(dark ? Color.FromRgb(0x45, 0x45, 0x45) : Color.FromRgb(0xC8, 0xC8, 0xC8))),
-            AccentBrush = Freeze(new SolidColorBrush(accent)),
-            MenuBackground = Freeze(new SolidColorBrush(dark ? Color.FromRgb(0x2C, 0x2C, 0x2C) : Color.FromRgb(0xF9, 0xF9, 0xF9))),
-            MenuBorder = Freeze(new SolidColorBrush(dark ? Color.FromRgb(0x48, 0x48, 0x48) : Color.FromRgb(0xD5, 0xD5, 0xD5))),
-            ScrollThumb = Freeze(new SolidColorBrush(dark ? Color.FromArgb(0x70, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x60, 0, 0, 0))),
-            PowerBackground = Freeze(new SolidColorBrush(dark ? Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x14, 0, 0, 0))),
+            LeftBackground = Solid(left, a),
+            RightBackground = Solid(right, a),
+            Foreground = dark ? Solid(0xF2F2F2) : Solid(0x1A1A1A),
+            SecondaryForeground = dark ? Solid(0xA8A8A8) : Solid(0x5F5F5F),
+            Hover = useAccent ? Solid(accent, dark ? (byte)0x66 : (byte)0x40) : dark ? Solid(0xFFFFFF, 0x30) : Solid(0x000000, 0x1C),
+            HoverOutline = Solid(VisibleOn(accent, dark, left, right)),
+            DisabledForeground = dark ? Solid(0xA8A8A8) : Solid(0x5F5F5F),
+            NewBackground = Solid(0xFFB900, dark ? (byte)0x38 : (byte)0x48),
+            Separator = dark ? Solid(0xFFFFFF, 0x30) : Solid(0x000000, 0x24),
+            SearchBackground = dark ? Solid(0x1C1C1C) : Solid(0xFFFFFF),
+            SearchBorder = dark ? Solid(0x454545) : Solid(0xC8C8C8),
+            AccentBrush = Solid(accent),
+            MenuBackground = dark ? Solid(0x2C2C2C) : Solid(0xF9F9F9),
+            MenuBorder = dark ? Solid(0x484848) : Solid(0xD5D5D5),
+            ScrollThumb = dark ? Solid(0xFFFFFF, 0x70) : Solid(0x000000, 0x60),
+            PowerBackground = dark ? Solid(0xFFFFFF, 0x28) : Solid(0x000000, 0x14),
         };
     }
+
+    /// <summary>Windows 7: programs on white, links in white on blue glass.</summary>
+    private static MenuTheme Aero(string signature, MenuMetrics metrics, bool translucent)
+    {
+        Color accent = Rgb(0x3C7FB1), glass = Rgb(0x24496B);
+        var right = new MenuTheme
+        {
+            Metrics = metrics,
+            IsDark = true,
+            Accent = accent,
+            Foreground = Solid(0xFFFFFF),
+            SecondaryForeground = Solid(0xD5E3F0),
+            Hover = Solid(0xFFFFFF, 0x30),
+            HoverOutline = Solid(0xBFD8EE),
+            DisabledForeground = Solid(0xB4C8DA),
+            Separator = Solid(0xFFFFFF, 0x40),
+            MenuBackground = Solid(0xFFFFFF),
+            MenuForeground = Solid(0x1E1E1E),
+            MenuBorder = Solid(0x979797),
+            PowerBackground = Solid(0xFFFFFF, 0x20),
+        };
+        return new MenuTheme
+        {
+            _signature = signature,
+            Metrics = metrics,
+            Translucent = translucent,
+            Accent = accent,
+            Right = right,
+            LeftBackground = Solid(0xFFFFFF, translucent ? (byte)0xF4 : (byte)0xFF),
+            RightBackground = Solid(glass, translucent ? (byte)0xC8 : (byte)0xFF),
+            Foreground = Solid(0x1E1E1E),
+            SecondaryForeground = Solid(0x5A6672),
+            Hover = Solid(0xCDE4F7),
+            HoverOutline = Solid(accent),
+            DisabledForeground = Solid(0x5A6672),
+            NewBackground = Solid(0xFFE3A6),
+            Separator = Solid(0xD6E5F5),
+            SearchBackground = Solid(0xFFFFFF),
+            SearchBorder = Solid(0xA9BFD3),
+            AccentBrush = Solid(accent),
+            MenuBackground = Solid(0xFFFFFF),
+            MenuBorder = Solid(0x979797),
+            ScrollThumb = Solid(0x000000, 0x60),
+            PowerBackground = Solid(0x000000, 0x14),
+        };
+    }
+
+    /// <summary>Windows 95 to 2000: flat gray with a navy selection.</summary>
+    private static MenuTheme Classic(string signature, MenuMetrics metrics)
+    {
+        var navy = Rgb(0x0A246A);
+        return new MenuTheme
+        {
+            _signature = signature,
+            Metrics = metrics,
+            SquareCorners = true,
+            Accent = navy,
+            LeftBackground = Solid(0xFFFFFF),
+            RightBackground = Solid(0xD4D0C8),
+            Foreground = Solid(0x000000),
+            SecondaryForeground = Solid(0x505050),
+            Hover = Solid(navy),
+            HoverOutline = Solid(navy),
+            HoverForeground = Solid(0xFFFFFF),
+            DisabledForeground = Solid(0x505050),
+            NewBackground = Solid(0xFFE9A8),
+            Separator = Solid(0x808080),
+            SearchBackground = Solid(0xFFFFFF),
+            SearchBorder = Solid(0x808080),
+            AccentBrush = Solid(navy),
+            MenuBackground = Solid(0xD4D0C8),
+            MenuBorder = Solid(0x808080),
+            ScrollThumb = Solid(0x808080),
+            PowerBackground = Solid(0x000000, 0x14),
+        };
+    }
+
+    /// <summary>Everything between the user's text and background colour is a mix of the two, so any pair fits together.</summary>
+    private static MenuTheme Custom(string signature, MenuMetrics metrics, bool translucent, StartMenuSettings s)
+    {
+        var defaults = new StartMenuSettings();
+        Color back = ParseColor(s.CustomBackgroundColor, defaults.CustomBackgroundColor);
+        Color text = ParseColor(s.CustomTextColor, defaults.CustomTextColor);
+        Color highlight = ParseColor(s.CustomHighlightColor, defaults.CustomHighlightColor);
+        bool dark = Contrast(back, Colors.White) > Contrast(back, Colors.Black);
+        byte a = BackgroundAlpha(translucent, dark);
+        Color right = Mix(back, dark ? Colors.Black : text, dark ? 0.2 : 0.07);
+        Brush faint = Solid(Fainter(text, back, right));
+        return new MenuTheme
+        {
+            _signature = signature,
+            Metrics = metrics,
+            IsDark = dark,
+            Translucent = translucent,
+            Accent = highlight,
+            LeftBackground = Solid(back, a),
+            RightBackground = Solid(right, a),
+            Foreground = Solid(text),
+            SecondaryForeground = faint,
+            Hover = Solid(highlight),
+            HoverOutline = Solid(VisibleOn(highlight, dark, back, right)),
+            HoverForeground = Solid(Contrast(highlight, Colors.White) >= Contrast(highlight, Colors.Black) ? Colors.White : Colors.Black),
+            DisabledForeground = faint,
+            NewBackground = Solid(0xFFB900, 0x48),
+            Separator = Solid(text, 0x38),
+            SearchBackground = Solid(Mix(back, dark ? Colors.Black : Colors.White, 0.4)),
+            SearchBorder = Solid(Mix(back, text, 0.3)),
+            AccentBrush = Solid(highlight),
+            MenuBackground = Solid(back),
+            MenuBorder = Solid(Mix(back, text, 0.3)),
+            ScrollThumb = Solid(text, 0x70),
+            PowerBackground = Solid(text, 0x20),
+        };
+    }
+
+    // ---- Colours ----
+
+    /// <summary>"#RRGGBB" (the # can be missing); anything else gives the fallback.</summary>
+    internal static Color ParseColor(string? text, string fallback) =>
+        Rgb(uint.Parse((StartMenuSettings.IsValidColor(text) ? text! : fallback).Trim().TrimStart('#'),
+            System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture));
+
+    private static Color Mix(Color a, Color b, double share)
+    {
+        byte M(byte x, byte y) => (byte)Math.Round(x + (y - x) * share);
+        return Color.FromRgb(M(a.R, b.R), M(a.G, b.G), M(a.B, b.B));
+    }
+
+    /// <summary>The text colour moved towards the background, but only as far as it stays easy to read (4.5:1).</summary>
+    private static Color Fainter(Color text, params Color[] backgrounds)
+    {
+        for (double share = 0.35; share > 0; share -= 0.05)
+            if (Mix(text, backgrounds[0], share) is var c && backgrounds.All(b => Contrast(c, b) >= 4.5)) return c;
+        return text;
+    }
+
+    private static Color Rgb(uint rgb) => Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
+    private static Brush Solid(uint rgb, byte alpha = 0xFF) => Solid(Rgb(rgb), alpha);
+    private static Brush Solid(Color c, byte alpha = 0xFF) => Freeze(new SolidColorBrush(Color.FromArgb(alpha, c.R, c.G, c.B)));
 
     private static Brush Freeze(SolidColorBrush b)
     {

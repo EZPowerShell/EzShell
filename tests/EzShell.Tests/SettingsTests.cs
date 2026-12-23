@@ -124,6 +124,16 @@ public static class SettingsTests
         Parsed(j => j["StartMenu"]!["FutureSetting"] = new JsonObject { ["x"] = 1 });
 
     [Test]
+    public static void A_bad_menu_color_is_replaced()
+    {
+        foreach (var bad in new[] { "purple", "#12345", "", "#80112233" })
+            Check.Equal("#1F2A3A", Parsed(j => j["StartMenu"]!["CustomBackgroundColor"] = bad).StartMenu.CustomBackgroundColor, bad);
+        Check.Equal("#FFFFFF", Parsed(j => j["StartMenu"]!["CustomTextColor"] = null).StartMenu.CustomTextColor, "null");
+        Check.Equal("112233", Parsed(j => j["StartMenu"]!["CustomHighlightColor"] = "112233").StartMenu.CustomHighlightColor);
+        Check.Equal(MenuSkin.Modern, Parsed(j => j["StartMenu"]!["Skin"] = 99).StartMenu.Skin);
+    }
+
+    [Test]
     public static void A_bad_tint_is_replaced_and_a_tint_without_hash_is_kept()
     {
         foreach (var bad in new[] { "purple", "#12345", "", "#GG000000" })

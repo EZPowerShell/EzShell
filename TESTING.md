@@ -69,6 +69,7 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] Pinned items, search box, All Programs, account picture and name, power button and the **EzShell settings** link can each be hidden and shown.
 - [ ] With the search box hidden, typing after Win still searches.
 - [ ] Settings pages, files and commands can each be left out of the search. Recent files and the highlight for new programs can be turned off.
+- [ ] **Colors:** each choice looks right, with and without **Translucent background**, in the right column, submenus and tooltips, and the preview in settings matches. Type half a color in a color box and leave it: the last complete one comes back.
 - [ ] Size **Compact**, **Normal** and **Large** all look right.
 - [ ] Animations can be turned off. With **Animation effects** off in Windows Settings, the menu opens without fading too.
 - [ ] Large and small icons, number of recent programs, submenus on hover and accent colour all work.

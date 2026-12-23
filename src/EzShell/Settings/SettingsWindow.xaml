@@ -136,6 +136,16 @@
             <Setter Property="Visibility" Value="Collapsed"/>
         </Style>
 
+        <!-- Square showing the colour typed in the box next to it -->
+        <Style x:Key="Swatch" TargetType="Border">
+            <Setter Property="Width" Value="28"/>
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ControlBorderBrush}"/>
+            <Setter Property="Margin" Value="0,0,8,0"/>
+        </Style>
+
         <!-- Search result entry -->
         <Style x:Key="ResultButton" TargetType="Button">
             <Setter Property="FocusVisualStyle" Value="{StaticResource FocusLine}"/>
@@ -570,7 +580,60 @@
                             </local:SettingRow>
 
                             <TextBlock Text="Look" Style="{StaticResource SectionHeader}"/>
-                            <local:SettingRow Title="Theme" Description="Light, dark, or match your Windows app mode. When a contrast theme is on in Windows, the menu uses that.">
+                            <local:SettingRow Title="Colors" Description="How the menu is colored. When a contrast theme is on in Windows, the menu uses that instead.">
+                                <ComboBox x:Name="CbSkin" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding StartMenu.Skin}"/>
+                            </local:SettingRow>
+                            <StackPanel x:Name="CustomColors">
+                            <local:SettingRow x:Name="RowCustomBackground" Title="Your background color" Description="Enter it as #RRGGBB, for example #1F2A3A.">
+                                <StackPanel Orientation="Horizontal">
+                                    <Border x:Name="CustomBackgroundSwatch" Style="{StaticResource Swatch}"/>
+                                    <TextBox x:Name="CustomBackgroundBox" Width="110" VerticalContentAlignment="Center"
+                                             TextChanged="ColorBox_TextChanged" LostFocus="ColorBox_LostFocus" AutomationProperties.Name="Your background color"
+                                             AutomationProperties.HelpText="{Binding Description, ElementName=RowCustomBackground}">
+                                        <TextBox.Text>
+                                            <Binding Path="StartMenu.CustomBackgroundColor" UpdateSourceTrigger="PropertyChanged">
+                                                <Binding.ValidationRules>
+                                                    <local:ColorRule/>
+                                                </Binding.ValidationRules>
+                                            </Binding>
+                                        </TextBox.Text>
+                                    </TextBox>
+                                </StackPanel>
+                            </local:SettingRow>
+                            <local:SettingRow x:Name="RowCustomText" Title="Your text color" Description="Pick one that is easy to read on your background color.">
+                                <StackPanel Orientation="Horizontal">
+                                    <Border x:Name="CustomTextSwatch" Style="{StaticResource Swatch}"/>
+                                    <TextBox x:Name="CustomTextBox" Width="110" VerticalContentAlignment="Center"
+                                             TextChanged="ColorBox_TextChanged" LostFocus="ColorBox_LostFocus" AutomationProperties.Name="Your text color"
+                                             AutomationProperties.HelpText="{Binding Description, ElementName=RowCustomText}">
+                                        <TextBox.Text>
+                                            <Binding Path="StartMenu.CustomTextColor" UpdateSourceTrigger="PropertyChanged">
+                                                <Binding.ValidationRules>
+                                                    <local:ColorRule/>
+                                                </Binding.ValidationRules>
+                                            </Binding>
+                                        </TextBox.Text>
+                                    </TextBox>
+                                </StackPanel>
+                            </local:SettingRow>
+                            <local:SettingRow x:Name="RowCustomHighlight" Title="Your highlight color" Description="Marks the item you point at.">
+                                <StackPanel Orientation="Horizontal">
+                                    <Border x:Name="CustomHighlightSwatch" Style="{StaticResource Swatch}"/>
+                                    <TextBox x:Name="CustomHighlightBox" Width="110" VerticalContentAlignment="Center"
+                                             TextChanged="ColorBox_TextChanged" LostFocus="ColorBox_LostFocus" AutomationProperties.Name="Your highlight color"
+                                             AutomationProperties.HelpText="{Binding Description, ElementName=RowCustomHighlight}">
+                                        <TextBox.Text>
+                                            <Binding Path="StartMenu.CustomHighlightColor" UpdateSourceTrigger="PropertyChanged">
+                                                <Binding.ValidationRules>
+                                                    <local:ColorRule/>
+                                                </Binding.ValidationRules>
+                                            </Binding>
+                                        </TextBox.Text>
+                                    </TextBox>
+                                </StackPanel>
+                            </local:SettingRow>
+                            </StackPanel>
+                            <local:SettingRow x:Name="RowTheme" Title="Theme" Description="Light, dark, or match your Windows app mode. Only for the Windows 11 colors.">
                                 <ComboBox x:Name="CbTheme" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding StartMenu.Theme}"/>
                             </local:SettingRow>
                             <local:SettingRow Title="Menu size" Description="How big the menu and its text are.">
@@ -579,10 +642,10 @@
                             <local:SettingRow Title="Large icons" Description="Shows bigger icons in the program list.">
                                 <CheckBox IsChecked="{Binding StartMenu.LargeIcons}"/>
                             </local:SettingRow>
-                            <local:SettingRow Title="Use accent color" Description="Shows the selected item in your Windows accent color instead of gray.">
+                            <local:SettingRow x:Name="RowAccent" Title="Use accent color" Description="Shows the selected item in your Windows accent color instead of gray. Only for the Windows 11 colors.">
                                 <CheckBox IsChecked="{Binding StartMenu.UseAccentColor}"/>
                             </local:SettingRow>
-                            <local:SettingRow Title="Translucent background" MayNotWork="True" Description="Gives the menu a see-through (acrylic) background. A solid background is a little easier on older PCs.">
+                            <local:SettingRow x:Name="RowTranslucent" Title="Translucent background" MayNotWork="True" Description="Gives the menu a see-through (acrylic) background. A solid background is a little easier on older PCs.">
                                 <CheckBox IsChecked="{Binding StartMenu.UseTranslucency}"/>
                             </local:SettingRow>
                             <local:SettingRow Title="Animations" Description="Fades the menu in and out. Turn this off to make it open instantly. It's also off when animation effects are off in Windows.">
@@ -681,15 +744,14 @@
                         <TextBlock x:Name="AppearanceStatus" Style="{StaticResource OffNote}"/>
                         <local:SettingRow x:Name="RowTint" Title="Tint color" Description="For the Transparent, Acrylic and Opaque styles. Enter #RRGGBB, or #AARRGGBB with AA from 00 (clear) to FF (solid).">
                             <StackPanel Orientation="Horizontal">
-                                <Border x:Name="TintSwatch" Width="28" Height="28" CornerRadius="4" BorderThickness="1"
-                                        BorderBrush="{DynamicResource ControlBorderBrush}" Margin="0,0,8,0"/>
+                                <Border x:Name="TintSwatch" Style="{StaticResource Swatch}"/>
                                 <TextBox x:Name="TintBox" Width="110" VerticalContentAlignment="Center"
-                                         TextChanged="TintBox_TextChanged" LostFocus="TintBox_LostFocus" AutomationProperties.Name="Tint color"
+                                         TextChanged="ColorBox_TextChanged" LostFocus="ColorBox_LostFocus" AutomationProperties.Name="Tint color"
                                          AutomationProperties.HelpText="{Binding Description, ElementName=RowTint}">
                                     <TextBox.Text>
                                         <Binding Path="Taskbar.TintColor" UpdateSourceTrigger="PropertyChanged">
                                             <Binding.ValidationRules>
-                                                <local:TintRule/>
+                                                <local:ColorRule AllowsTransparency="True"/>
                                             </Binding.ValidationRules>
                                         </Binding>
                                     </TextBox.Text>

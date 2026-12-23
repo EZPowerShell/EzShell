@@ -117,6 +117,11 @@ public partial class SettingsWindow : Window
 
         CbWinKey.ItemsSource = OpenTargets;
         CbStartBtn.ItemsSource = OpenTargets;
+        CbSkin.ItemsSource = new Choice[]
+        {
+            new(MenuSkin.Modern, "Like Windows 11"), new(MenuSkin.Aero, "Windows 7 style blue glass"),
+            new(MenuSkin.Classic, "Classic gray"), new(MenuSkin.Custom, "Your own colors"),
+        };
         CbTheme.ItemsSource = new Choice[]
         {
             new(MenuThemeMode.Auto, "Match Windows"), new(MenuThemeMode.Light, "Light"), new(MenuThemeMode.Dark, "Dark"),
@@ -212,7 +217,7 @@ public partial class SettingsWindow : Window
             BuildRightColumn();
             BuildCustomFolders();
             UpdateDependents();
-            UpdateSwatch();
+            foreach (var (box, swatch) in ColorBoxes) ShowColor(box, swatch);
             BuildPreview();
         }
         finally { _suppress = false; }
@@ -382,7 +387,7 @@ public partial class SettingsWindow : Window
                 else BuildCustomFolders();
             }
             UpdateDependents();
-            UpdateSwatch();
+            foreach (var (box, swatch) in ColorBoxes) ShowColor(box, swatch);
             BuildPreview();
         }
         finally { _suppress = false; }
@@ -817,6 +822,9 @@ public partial class SettingsWindow : Window
             RowRecentCount.IsEnabled = sm.ShowRecentPrograms;
             RowNewPrograms.IsEnabled = sm.ShowAllPrograms;
             RowFoldersFirst.IsEnabled = sm.ShowAllPrograms;
+            CustomColors.Visibility = sm.Skin == MenuSkin.Custom ? Visibility.Visible : Visibility.Collapsed;
+            RowTheme.IsEnabled = RowAccent.IsEnabled = sm.Skin == MenuSkin.Modern;
+            RowTranslucent.IsEnabled = sm.Skin != MenuSkin.Classic;
             RowPowerAction.IsEnabled = sm.ShowPowerButton;
             RowMiddleMute.IsEnabled = tb.WheelVolume != WheelVolumeMode.Off;
             RowTint.IsEnabled = tb.Appearance != TaskbarAppearance.Default;
@@ -987,9 +995,6 @@ public partial class SettingsWindow : Window
             // The menu's own colours, so the preview can't show something the menu doesn't do.
             var look = MenuTheme.Create(sm, translucent: false);
             var accent = look.HighContrast ? look.Accent : AccentColor();
-            var text = look.Foreground;
-            var subtle = look.SecondaryForeground;
-            var line = look.Separator;
             double font = 11 * k, icon = (sm.LargeIcons ? 18 : 12) * k;
 
             TextBlock Txt(string s, System.Windows.Media.Brush fg, double size, bool bold = false) => new()
@@ -997,6 +1002,7 @@ public partial class SettingsWindow : Window
                 Text = s, Foreground = fg, FontSize = size, FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
                 TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
             };
+            var colors = look; // of the column being drawn
             UIElement Item(string s, bool withIcon = true)
             {
                 var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2 * k, 0, 2 * k) };
@@ -1006,10 +1012,10 @@ public partial class SettingsWindow : Window
                         Width = icon, Height = icon, CornerRadius = new CornerRadius(3), Margin = new Thickness(0, 0, 6 * k, 0),
                         Background = Brush(Color.FromArgb(0xC0, accent.R, accent.G, accent.B)),
                     });
-                row.Children.Add(Txt(s, text, font));
+                row.Children.Add(Txt(s, colors.Foreground, font));
                 return row;
             }
-            Border Separator() => new() { Height = 1, Background = line, Margin = new Thickness(0, 4 * k, 0, 4 * k) };
+            Border Separator() => new() { Height = 1, Background = colors.Separator, Margin = new Thickness(0, 4 * k, 0, 4 * k) };
 
             // Left column
             var left = new DockPanel { LastChildFill = false, Margin = new Thickness(8 * k) };
@@ -1019,7 +1025,7 @@ public partial class SettingsWindow : Window
                 {
                     BorderBrush = look.SearchBorder, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4),
                     Background = look.SearchBackground, Padding = new Thickness(6 * k, 3 * k, 6 * k, 3 * k),
-                    Child = Txt(StartMenuWindow.SearchHint(sm), subtle, font), Margin = new Thickness(0, 4 * k, 0, 0),
+                    Child = Txt(StartMenuWindow.SearchHint(sm), look.SecondaryForeground, font), Margin = new Thickness(0, 4 * k, 0, 0),
                 };
                 DockPanel.SetDock(search, Dock.Bottom);
                 left.Children.Add(search);
@@ -1028,7 +1034,7 @@ public partial class SettingsWindow : Window
             {
                 var all = new StackPanel();
                 all.Children.Add(Separator());
-                all.Children.Add(Txt("All Programs  ▸", text, font, bold: true));
+                all.Children.Add(Txt("All Programs  ▸", look.Foreground, font, bold: true));
                 DockPanel.SetDock(all, Dock.Bottom);
                 left.Children.Add(all);
             }
@@ -1051,21 +1057,22 @@ public partial class SettingsWindow : Window
                     CornerRadius = new CornerRadius(3), Margin = new Thickness(-4, 0, -4, 0), Padding = new Thickness(3, 0, 3, 0), Child = first,
                 });
             }
-            else list.Children.Add(Txt("(empty)", subtle, font));
+            else list.Children.Add(Txt("(empty)", look.SecondaryForeground, font));
             DockPanel.SetDock(list, Dock.Top);
             left.Children.Add(list);
 
             // Right column
+            colors = look.Right;
             var rightPanel = new DockPanel { LastChildFill = false, Margin = new Thickness(8 * k) };
             if (sm.ShowPowerButton)
             {
                 string power = PowerChoices.FirstOrDefault(c => Equals(c.Value, sm.PowerButtonAction))?.Label ?? "Shut down";
                 var btn = new Border
                 {
-                    BorderBrush = line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4),
-                    Background = look.PowerBackground,
+                    BorderBrush = colors.Separator, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4),
+                    Background = colors.PowerBackground,
                     Padding = new Thickness(8 * k, 3 * k, 8 * k, 3 * k), HorizontalAlignment = HorizontalAlignment.Right,
-                    Child = Txt(power + "  ▸", text, font), Margin = new Thickness(0, 4 * k, 0, 0),
+                    Child = Txt(power + "  ▸", colors.Foreground, font), Margin = new Thickness(0, 4 * k, 0, 0),
                 };
                 DockPanel.SetDock(btn, Dock.Bottom);
                 rightPanel.Children.Add(btn);
@@ -1079,7 +1086,7 @@ public partial class SettingsWindow : Window
                     Width = 22 * k, Height = 22 * k, Margin = new Thickness(0, 0, 6 * k, 0),
                     Fill = Brush(Color.FromArgb(0xE0, accent.R, accent.G, accent.B)),
                 });
-                user.Children.Add(Txt("User", text, font, bold: true));
+                user.Children.Add(Txt("User", colors.Foreground, font, bold: true));
                 items.Children.Add(user);
             }
             int shown = 0, max = sm.Size == MenuSize.Large ? 7 : 9;
@@ -1105,15 +1112,15 @@ public partial class SettingsWindow : Window
             var grid = new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.25, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var rightBorder = new Border { Background = look.RightBackground, CornerRadius = new CornerRadius(0, 7, 7, 0), Child = rightPanel };
+            var rightBorder = new Border { Background = look.RightBackground, CornerRadius = look.SquareCorners ? new CornerRadius(0) : new CornerRadius(0, 7, 7, 0), Child = rightPanel };
             Grid.SetColumn(rightBorder, 1);
             grid.Children.Add(left);
             grid.Children.Add(rightBorder);
 
             PreviewHost.Child = new Border
             {
-                Width = 320 * k, Height = 330 * k, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
-                BorderBrush = line, Background = look.LeftBackground, Opacity = sm.UseTranslucency && !look.HighContrast ? 0.93 : 1.0, Child = grid,
+                Width = 320 * k, Height = 330 * k, CornerRadius = new CornerRadius(look.SquareCorners ? 0 : 8), BorderThickness = new Thickness(1),
+                BorderBrush = look.Separator, Background = look.LeftBackground, Opacity = sm.UseTranslucency && MenuTheme.AllowsTranslucency(sm) ? 0.93 : 1.0, Child = grid,
                 ClipToBounds = true,
             };
         }
@@ -1123,36 +1130,45 @@ public partial class SettingsWindow : Window
     private static Color Blend(Color a, Color b, double t) => Color.FromRgb(
         (byte)(a.R + (b.R - a.R) * t), (byte)(a.G + (b.G - a.G) * t), (byte)(a.B + (b.B - a.B) * t));
 
-    // ---------- taskbar tint ----------
+    // ---------- colour boxes ----------
 
-    private void TintBox_TextChanged(object sender, TextChangedEventArgs e) => UpdateSwatch();
+    private static bool IsValidColor(TextBox box) =>
+        (BindingOperations.GetBinding(box, TextBox.TextProperty)?.ValidationRules[0] as ColorRule)?.IsValid(box.Text) == true;
 
-    /// <summary>Leaving the box with a half-typed colour shows the one in use again (<see cref="TintRule"/> kept it).</summary>
-    private void TintBox_LostFocus(object sender, RoutedEventArgs e)
+    /// <summary>Leaving the box with a half-typed colour shows the one in use again (<see cref="ColorRule"/> kept it).</summary>
+    private void ColorBox_LostFocus(object sender, RoutedEventArgs e)
     {
-        if (TaskbarSettings.IsValidTint(TintBox.Text)) return;
-        TintBox.GetBindingExpression(TextBox.TextProperty)?.UpdateTarget();
-        ScreenReader.Say(this, "That wasn't a complete color. The tint color is still " + TintBox.Text + ".", "Tint");
+        var box = (TextBox)sender;
+        if (IsValidColor(box)) return;
+        box.GetBindingExpression(TextBox.TextProperty)?.UpdateTarget();
+        ScreenReader.Say(this, $"That wasn't a complete color. It is still {box.Text}.", "Color");
     }
 
-    private void UpdateSwatch()
+    private (TextBox Box, Border Swatch)[] ColorBoxes =>
+    [
+        (TintBox, TintSwatch), (CustomBackgroundBox, CustomBackgroundSwatch), (CustomTextBox, CustomTextSwatch), (CustomHighlightBox, CustomHighlightSwatch),
+    ];
+
+    private void ColorBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        try
+        foreach (var (box, swatch) in ColorBoxes)
+            if (box == sender && swatch != null) ShowColor(box, swatch); // null while the window is being loaded
+    }
+
+    /// <summary>Shows the colour in the square next to the box; empty and red while it isn't complete.</summary>
+    private void ShowColor(TextBox box, Border swatch)
+    {
+        bool valid = IsValidColor(box);
+        if (box == TintBox) TintNote.Visibility = valid ? Visibility.Collapsed : Visibility.Visible;
+        if (!valid)
         {
-            if (!TaskbarSettings.IsValidTint(TintBox.Text))
-            {
-                // ParseColor silently falls back to a default colour; show "invalid" instead of a misleading swatch.
-                TintSwatch.Background = Brushes.Transparent;
-                TintSwatch.BorderBrush = Brushes.Red;
-                TintNote.Visibility = Visibility.Visible;
-                return;
-            }
-            TintNote.Visibility = Visibility.Collapsed;
-            TintSwatch.SetResourceReference(Border.BorderBrushProperty, "ControlBorderBrush");
-            TaskbarStyler.ParseColor(TintBox.Text, out byte a, out byte r, out byte g, out byte b);
-            TintSwatch.Background = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+            swatch.Background = Brushes.Transparent;
+            swatch.BorderBrush = Brushes.Red;
+            return;
         }
-        catch { }
+        swatch.ClearValue(Border.BorderBrushProperty);
+        TaskbarStyler.ParseColor(box.Text, out byte a, out byte r, out byte g, out byte b);
+        swatch.Background = Brush(Color.FromArgb(a, r, g, b));
     }
 
     /// <summary>Returns a user-facing problem with the settings, or null when they are safe to save and apply.</summary>
@@ -1162,7 +1178,7 @@ public partial class SettingsWindow : Window
             return "A settings section is missing.";
         var sm = s.StartMenu; var tb = s.Taskbar;
         if (!Enum.IsDefined(sm.WinKeyOpens) || !Enum.IsDefined(sm.StartButtonOpens) || !Enum.IsDefined(sm.Theme)
-            || !Enum.IsDefined(sm.PowerButtonAction) || !Enum.IsDefined(sm.Size)
+            || !Enum.IsDefined(sm.PowerButtonAction) || !Enum.IsDefined(sm.Size) || !Enum.IsDefined(sm.Skin)
             || !Enum.IsDefined(tb.Appearance) || !Enum.IsDefined(tb.WheelVolume)
             || !Enum.IsDefined(s.General.UpdateChannel))
             return "A setting has an unknown option value.";
@@ -1174,6 +1190,9 @@ public partial class SettingsWindow : Window
             return "The pinned programs list is missing.";
         if (sm.RightColumn == null || sm.RightColumn.Values.Any(v => !Enum.IsDefined(v)))
             return "The Start menu right column has invalid entries.";
+        if (!StartMenuSettings.IsValidColor(sm.CustomBackgroundColor) || !StartMenuSettings.IsValidColor(sm.CustomTextColor)
+            || !StartMenuSettings.IsValidColor(sm.CustomHighlightColor))
+            return "The Start menu colors must look like #RRGGBB.";
         if (!TaskbarSettings.IsValidTint(tb.TintColor))
             return "The taskbar tint color must look like #AARRGGBB (or #RRGGBB).";
         return null;
@@ -1837,7 +1856,7 @@ public partial class SettingsWindow : Window
         sb.AppendLine($"EzShell {AppVersion()}");
         sb.AppendLine($"Windows: {windows}");
         sb.AppendLine($".NET: {Environment.Version}");
-        sb.AppendLine($"Classic Start menu: {On(sm.Enabled)} (Windows key opens: {Label(CbWinKey, sm.WinKeyOpens)}, Start button opens: {Label(CbStartBtn, sm.StartButtonOpens)}, theme: {Label(CbTheme, sm.Theme)}, size: {Label(CbSize, sm.Size)}, animations {On(sm.Animations)}, translucency {On(sm.UseTranslucency)}, search in files {On(sm.SearchIncludesFiles)}, commands {On(sm.SearchRunsCommands)}, recent files {On(sm.ShowRecentFiles)}, highlight new programs {On(sm.HighlightNewPrograms)})");
+        sb.AppendLine($"Classic Start menu: {On(sm.Enabled)} (Windows key opens: {Label(CbWinKey, sm.WinKeyOpens)}, Start button opens: {Label(CbStartBtn, sm.StartButtonOpens)}, colors: {Label(CbSkin, sm.Skin)}, theme: {Label(CbTheme, sm.Theme)}, size: {Label(CbSize, sm.Size)}, animations {On(sm.Animations)}, translucency {On(sm.UseTranslucency)}, search in files {On(sm.SearchIncludesFiles)}, commands {On(sm.SearchRunsCommands)}, recent files {On(sm.ShowRecentFiles)}, highlight new programs {On(sm.HighlightNewPrograms)})");
         sb.AppendLine($"Taskbar style: {Label(CbAppearance, tb.Appearance)}, scroll for volume: {Label(CbWheel, tb.WheelVolume)}, middle-click mute: {On(tb.MiddleClickMute)}");
         sb.AppendLine($"Explorer page: classic context menu {Tri(ex.ClassicContextMenu)}, hide Home {Tri(ex.HideHomeInNavPane)}, hide Gallery {Tri(ex.HideGalleryInNavPane)}, no web search {Tri(ex.DisableWebSearchInStart)}, classic Alt+Tab {Tri(ex.ClassicAltTab)}, last used window {Tri(ex.LastActiveClick)}{(TweakEngine.ClassicMenuIncomplete() ? "; classic context menu: first class only" : "")}");
         sb.AppendLine($"Run at startup: {On(g.RunAtStartup)}, tray icon: {On(g.ShowTrayIcon)}, trim memory: {On(g.TrimMemoryWhenIdle)}");
