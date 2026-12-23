@@ -14,7 +14,7 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] After installing and after every restart of EzShell or Windows, no Windows setting has changed by itself.
 - [ ] Sign out and back in: EzShell starts by itself (tray icon is there).
 - [ ] Start EzShell again from the Start menu shortcut while it's already running: the settings window opens, and there's no second tray icon.
-- [ ] Run EzShell as administrator: it restarts with normal rights, and programs opened from the menu don't run as administrator.
+- [ ] Run EzShell as administrator: it restarts with normal rights, and programs opened from the menu don't run as administrator. Start it twice quickly that way: one copy with normal rights remains.
 - [ ] Install a newer build over it: the old copy closes, the new one starts, and your settings are kept.
 - [ ] Upgrading from an older build keeps your Start menu settings and shows no error about the old settings file.
 - [ ] **In-app update** (installed copy, a newer build published): **About → Check now** finds it, and about a minute after EzShell starts a tray notification announces it once. **Install** downloads it, EzShell closes, and the new version starts by itself with your settings kept. **About** then shows the new version.
@@ -34,6 +34,8 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] With an admin window in front (Task Manager, an admin terminal), Win shortcuts still work.
 - [ ] Press Win and type a program's name at once, without waiting for the menu: every letter reaches the search box, on the first open after EzShell starts and on later ones. **Enter** launches the top result.
 - [ ] Close the menu with Win, press Win again at once and type: it opens again. Press Win twice quickly: it ends up closed.
+- [ ] Press Win, type "no", **Enter** and Win very quickly on the first open: nothing lands in the program in front.
+- [ ] With a letter and Caps Lock → Ctrl remapped in PowerToys, press Win and type at once, including the remapped **Ctrl+V**: it all reaches the search box in order.
 - [ ] Filter Keys on, **Win+E** pressed slowly: File Explorer opens. Hold **Win+L**: after unlocking, no "l" was typed.
 - [ ] Leave EzShell idle for 10 minutes or more, then press Win: the classic menu opens.
 - [ ] Search `cmd`, `winword`, `7zip`, `vscode` (whatever you have installed): the right program appears. `uninstall` lists up to 12 uninstallers; the ones with the same name show their folder.
@@ -53,7 +55,7 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] Turn on taskbar auto-hide in Windows Settings: clicking Start still opens the classic menu, including when a maximized window is open. With the menu size **Large**, the Start button stays uncovered.
 - [ ] Swap the mouse buttons in Windows Settings: clicking Search and the first app next to Start still works, also when you move away quickly.
 - [ ] Restart the graphics driver (**Win+Ctrl+Shift+B**) and reconnect over Remote Desktop: the menu still draws.
-- [ ] Tray icon → **Restart Explorer**: the menu and tray icon keep working.
+- [ ] Tray icon → **Restart Explorer**: the menu and tray icon keep working. Do it again and choose **Exit EzShell** at once: Win opens Windows' own Start straight away.
 - [ ] Full-screen video or game: clicking the bottom-left corner doesn't open the menu.
 
 ## 3. Start menu options (each on and off)
