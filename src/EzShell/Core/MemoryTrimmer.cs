@@ -66,15 +66,17 @@ public sealed class MemoryTrimmer : IDisposable
     }
 
     /// <summary>
-    /// Releases committed memory, not just the working set (which only moves pages to the pagefile and leaves
-    /// private bytes unchanged):
+    /// Releases committed memory:
     /// 1. A full collection, then finalizers: dropped icons (WIC bitmaps), released menu/settings visuals, COM
     ///    wrappers and GDI handles free their native memory only when their finalizers/SafeHandles run.
     /// 2. An aggressive, blocking, compacting full collection: collects what the finalizers released and makes
     ///    the GC decommit its free regions and shrink gen0 back to its minimum, instead of keeping them for
     ///    reuse. (The old Optimized + non-blocking call was allowed to skip the collection entirely.)
-    /// 3. Compact the native heaps so large free blocks are decommitted.
-    /// 4. Empty the working set (the cheap part; pages come back on demand).
+    /// 3. Compact the process heap, where WPF's and the runtime's native code allocate, so large free blocks are
+    ///    decommitted. Only that one: other heaps belong to Windows components or drivers loaded into this process,
+    ///    which may use them without the lock HeapCompact takes, or destroy them meanwhile.
+    /// The working set is deliberately not emptied: that frees nothing, and paging the hook code back in can take
+    /// longer than Windows waits for a hook, so the first Win key after a while opened the Windows Start menu.
     /// Runs on a thread-pool thread while nothing is open, so the pause (tens of ms) is not noticed.
     /// </summary>
     private static void Trim()
@@ -83,8 +85,7 @@ public sealed class MemoryTrimmer : IDisposable
         GC.WaitForPendingFinalizers();
         GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
         GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-        CompactNativeHeaps();
-        SetProcessWorkingSetSize(GetCurrentProcess(), (IntPtr)(-1), (IntPtr)(-1));
+        HeapCompact(GetProcessHeap(), 0);
     }
 
     private static long PrivateBytes()
@@ -95,17 +96,6 @@ public sealed class MemoryTrimmer : IDisposable
             return p.PrivateMemorySize64;
         }
         catch { return 0; }
-    }
-
-    private static void CompactNativeHeaps()
-    {
-        try
-        {
-            var heaps = new IntPtr[64];
-            int n = GetProcessHeaps(heaps.Length, heaps);
-            for (int i = 0; i < Math.Min(n, heaps.Length); i++) HeapCompact(heaps[i], 0);
-        }
-        catch (Exception ex) { Log.Debug("HeapCompact failed: " + ex.Message); }
     }
 
     public void Dispose()
@@ -119,14 +109,7 @@ public sealed class MemoryTrimmer : IDisposable
     }
 
     [DllImport("kernel32.dll")]
-    private static extern IntPtr GetCurrentProcess();
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetProcessWorkingSetSize(IntPtr process, IntPtr min, IntPtr max);
-
-    [DllImport("kernel32.dll")]
-    private static extern int GetProcessHeaps(int numberOfHeaps, [Out] IntPtr[] processHeaps);
+    private static extern IntPtr GetProcessHeap();
 
     [DllImport("kernel32.dll")]
     private static extern UIntPtr HeapCompact(IntPtr heap, uint flags);

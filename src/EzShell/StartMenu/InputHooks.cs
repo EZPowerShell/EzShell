@@ -941,7 +941,7 @@ internal sealed class InputHooks : IDisposable
 
     /// <summary>
     /// Watchdog tick (every few seconds, hook thread): runs the hooks' decision code once with an input nobody
-    /// acts on. After the idle memory trim empties the working set, this pages that code (and the window
+    /// acts on. When Windows has paged out an idle EzShell, this pages that code (and the window
     /// manager calls it makes) back in within seconds, so the first real key press is not answered so late that
     /// Windows gives up on the hook (LowLevelHooksTimeout) and handles the Win key itself.
     /// </summary>
