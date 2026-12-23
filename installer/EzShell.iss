@@ -73,7 +73,7 @@ Type: dirifempty; Name: "{localappdata}\EzShell"
 [Code]
 var
   ExistingExe: String;       // the copy being updated, if there is one
-  OldFiles: TStringList;     // .NET and EzShell files of that copy
+  OldFiles: TStringList;     // the .dll files of that copy
   Installed, RestoreFailed: Boolean;
 
 function OldNameDir: String;
@@ -90,8 +90,25 @@ begin
     WizardForm.DirEdit.Text := ExpandConstant('{localappdata}\Programs\{#MyAppName}');
 end;
 
-// The .dll files listed in EzShell.deps.json, which .NET writes with one name per line.
-function PayloadFiles(Dir: String): TStringList;
+// The files this installer puts into the folder (not those in subfolders). The compiler writes a line for each here.
+#define FindHandle
+#define FindResult
+#define FileCount 0
+#sub AddFile
+  Result.Add('{#FindGetFileName(FindHandle)}');
+  #define public FileCount FileCount + 1
+#endsub
+function PayloadFiles: TStringList;
+begin
+  Result := TStringList.Create;
+#for {FindHandle = FindResult = FindFirst(PublishDir + "\*", 0); FindResult; FindResult = FindNext(FindHandle)} AddFile
+end;
+#if FileCount == 0
+  #error There are no files in PublishDir
+#endif
+
+// The .dll files listed in an installed copy's EzShell.deps.json, which .NET writes with one name per line.
+function FilesInDepsJson(Dir: String): TStringList;
 var
   Lines: TArrayOfString;
   I: Integer;
@@ -124,36 +141,81 @@ begin
   end;
 end;
 
-// Waits up to ten seconds (antivirus lets go of a file within moments). Returns the file still in use, or ''.
+// Checks every file Setup is about to replace. Waits up to ten seconds (antivirus lets go of a file within moments).
+// Returns the file still in use, or ''.
 function FindLockedFile: String;
 var
+  Files: TStringList;
   I, Attempt: Integer;
-  Dir: String;
 begin
-  Dir := ExtractFilePath(ExistingExe);
+  Files := PayloadFiles;
+  Files.Add('unins000.exe');
+  Files.Add('unins000.dat');
   for Attempt := 1 to 20 do
   begin
     Result := '';
-    if IsLocked(ExistingExe) then Result := ExistingExe;
-    for I := 0 to OldFiles.Count - 1 do
-      if (Result = '') and IsLocked(Dir + OldFiles[I]) then Result := Dir + OldFiles[I];
-    if Result = '' then Exit;
+    for I := 0 to Files.Count - 1 do
+      if (Result = '') and IsLocked(ExpandConstant('{app}\') + Files[I]) then Result := Files[I];
+    if Result = '' then Break;
     Sleep(500);
   end;
+  Files.Free;
 end;
 
-// Ask a running copy to quit before files are replaced.
+// Another .NET program can have files with the same names as EzShell's. Installing would replace them, and
+// uninstalling would delete them. Returns such a file, or ''.
+function FindFileOfOtherProgram(Dir: String): String;
+var
+  Files: TStringList;
+  I: Integer;
+begin
+  Result := '';
+  Dir := AddBackslash(Dir);
+  // EzShell's own folder, or a copy of EzShell (perhaps a damaged one) or of its old name.
+  if (CompareText(Dir, ExpandConstant('{localappdata}\Programs\{#MyAppName}\')) = 0) or FileExists(Dir + '{#MyAppExe}')
+    or FileExists(Dir + 'EzShell.dll') or FileExists(Dir + 'ShellRevive.exe') then Exit;
+  Files := PayloadFiles;
+  for I := 0 to Files.Count - 1 do
+    if (Result = '') and FileExists(Dir + Files[I]) then Result := Files[I];
+  Files.Free;
+end;
+
+function OtherProgramMessage(FileName: String): String;
+begin
+  Result := 'Another program is in this folder, and it also has a file named ' + FileName + '. ' +
+    'Installing EzShell here would break that program. Please choose an empty folder.';
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  Other: String;
+begin
+  Result := True;
+  if (CurPageID <> wpSelectDir) or WizardSilent() then Exit; // PrepareToInstall checks again
+  Other := FindFileOfOtherProgram(WizardDirValue);
+  if Other = '' then Exit;
+  MsgBox(OtherProgramMessage(Other), mbError, MB_OK);
+  Result := False;
+end;
+
+// Ask a running copy to quit before files are replaced. Returning a text stops Setup.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
-  OldNameExe: String;
+  OldNameExe, Other: String;
 begin
+  Other := FindFileOfOtherProgram(ExpandConstant('{app}'));
+  if Other <> '' then
+  begin
+    Result := OtherProgramMessage(Other);
+    Exit;
+  end;
   ExistingExe := ExpandConstant('{app}\{#MyAppExe}');
   if FileExists(ExistingExe) then
     Exec(ExistingExe, '--exit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
   else
     ExistingExe := '';
-  OldFiles := PayloadFiles(ExpandConstant('{app}'));
+  OldFiles := FilesInDepsJson(ExpandConstant('{app}'));
   // Same for a copy installed under the old name.
   OldNameExe := AddBackslash(OldNameDir) + 'ShellRevive.exe';
   if FileExists(OldNameExe) then
@@ -167,7 +229,7 @@ var
   NewFiles: TStringList;
   I: Integer;
 begin
-  if (CurStep = ssInstall) and (ExistingExe <> '') and WizardSilent() then
+  if (CurStep = ssInstall) and WizardSilent() then
   begin
     // Setup can't put replaced files back, so a file in use would leave a mix of two versions. Nobody is there
     // to choose Retry in a silent update: stop while the old version is still whole.
@@ -183,11 +245,10 @@ begin
   begin
     Installed := True;
     // Remove what the previous version had and this one doesn't.
-    NewFiles := PayloadFiles(ExpandConstant('{app}'));
-    if NewFiles.Count > 0 then
-      for I := 0 to OldFiles.Count - 1 do
-        if NewFiles.IndexOf(OldFiles[I]) < 0 then
-          DeleteFile(ExpandConstant('{app}\') + OldFiles[I]);
+    NewFiles := PayloadFiles;
+    for I := 0 to OldFiles.Count - 1 do
+      if NewFiles.IndexOf(OldFiles[I]) < 0 then
+        DeleteFile(ExpandConstant('{app}\') + OldFiles[I]);
     NewFiles.Free;
   end;
 end;
