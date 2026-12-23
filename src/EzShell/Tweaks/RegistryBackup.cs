@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Win32;
 using EzShell.Core;
 
@@ -157,6 +158,10 @@ public sealed class BackupEntry
 public sealed class BackupFile
 {
     public List<BackupEntry> Entries { get; set; } = new();
+
+    /// <summary>The last write failed: the file still has entries that were already put back.</summary>
+    [JsonIgnore]
+    public bool Unsaved { get; set; }
 }
 
 /// <summary>The saved original values can't be read or written. The message completes "because …".</summary>
@@ -166,20 +171,24 @@ internal sealed class BackupException(string message, bool damaged, Exception? i
     public bool Damaged { get; } = damaged;
 }
 
-/// <summary>What a restore did.</summary>
-public sealed record RestoreResult(int Restored, int Failed, string? Problem = null)
+/// <summary>
+/// What a restore did. NotForgotten: the values are back, but the saved originals couldn't be removed, so a later
+/// restore would bring them back once more.
+/// </summary>
+public sealed record RestoreResult(int Restored, int Failed, string? Problem = null, bool NotForgotten = false)
 {
     /// <summary>Nothing EzShell changed is left behind.</summary>
-    public bool Complete => Failed == 0 && Problem == null;
+    public bool Complete => Failed == 0 && Problem == null && !NotForgotten;
 
     /// <summary>What to tell the user when it isn't complete, else null.</summary>
     public string? Message => Problem != null ? $"Windows settings weren't put back, because {Problem}."
         : Failed > 0 ? (Failed == 1 ? "One Windows setting" : $"{Failed} Windows settings")
             + " couldn't be put back. EzShell still has the saved values, so you can try again."
+        : NotForgotten ? "Your Windows settings were put back, but another program is using EzShell's saved copy of the old values. Restore again in a moment to remove it."
         : null;
 
     public RestoreResult Add(RestoreResult other) =>
-        new(Restored + other.Restored, Failed + other.Failed, Problem ?? other.Problem);
+        new(Restored + other.Restored, Failed + other.Failed, Problem ?? other.Problem, NotForgotten || other.NotForgotten);
 }
 
 /// <summary>
@@ -195,6 +204,11 @@ internal static class RegistryBackup
 
     public static string FilePath => Path.Combine(AppSettings.DataDir, "backup.json");
     private static string CopyPath => Path.Combine(AppSettings.DataDir, "backup.copy.json");
+    /// <summary>
+    /// While this file exists, the copy is out of date and never used: it can be locked while backup.json changes, and
+    /// restoring from it would undo things the user did since.
+    /// </summary>
+    private static string OutdatedPath => Path.Combine(AppSettings.DataDir, "backup.copy.outdated");
 
     private static BackupFile Load()
     {
@@ -204,7 +218,7 @@ internal static class RegistryBackup
             bool any = false;
             foreach (var path in new[] { FilePath, CopyPath })
             {
-                if (!File.Exists(path)) continue;
+                if (!File.Exists(path) || (path == CopyPath && File.Exists(OutdatedPath))) continue;
                 any = true;
                 if ((_file = Parse(SafeFile.Read(path))) != null) return _file;
                 Log.Warn($"{path} is damaged");
@@ -233,9 +247,21 @@ internal static class RegistryBackup
     private static void Save()
     {
         var json = JsonSerializer.Serialize(_file, Json);
+        _file!.Unsaved = true;
+        MarkCopyOutdated();
         SafeFile.Write(FilePath, json);
-        try { SafeFile.Write(CopyPath, json); }
+        _file.Unsaved = false;
+        try
+        {
+            SafeFile.Write(CopyPath, json);
+            SafeFile.Delete(OutdatedPath);
+        }
         catch (Exception ex) { Log.Error("Could not write the second copy of backup.json", ex); }
+    }
+
+    private static void MarkCopyOutdated()
+    {
+        if (!File.Exists(OutdatedPath)) SafeFile.Write(OutdatedPath, "");
     }
 
     private static BackupEntry? Find(string type, string key, string name) =>
@@ -329,7 +355,7 @@ internal static class RegistryBackup
         lock (Gate)
         {
             var hits = Load().Entries.Where(match).ToList();
-            if (hits.Count == 0) return new RestoreResult(0, 0);
+            if (hits.Count == 0 && !Load().Unsaved) return new RestoreResult(0, 0);
             hits.Reverse();
             int done = 0;
             foreach (var e in hits)
@@ -337,8 +363,9 @@ internal static class RegistryBackup
                 try { RestoreEntry(e); Load().Entries.Remove(e); done++; }
                 catch (Exception ex) { Log.Error($"Restore of {e.Key}\\{e.Name} failed", ex); }
             }
-            try { Save(); } catch (Exception ex) { Log.Error("Could not update backup.json", ex); }
-            return new RestoreResult(done, hits.Count - done);
+            bool saved = true;
+            try { Save(); } catch (Exception ex) { Log.Error("Could not update backup.json", ex); saved = false; }
+            return new RestoreResult(done, hits.Count - done, NotForgotten: !saved);
         }
     }
 
@@ -371,18 +398,32 @@ internal static class RegistryBackup
                 }
                 return new RestoreResult(0, 0, ex.Message);
             }
-            if (result.Complete)
-            {
-                foreach (var path in new[] { CopyPath, FilePath })
-                {
-                    try { File.Delete(path); }
-                    catch (DirectoryNotFoundException) { }
-                    catch (Exception ex) { Log.Error("Could not delete " + path, ex); }
-                }
-                _file = null;
-            }
-            return result;
+            if (result.Failed > 0) return result;
+            bool gone = DeleteFiles();
+            _file = gone ? null : new BackupFile();
+            return result with { NotForgotten = !gone };
         }
+    }
+
+    /// <summary>Returns false when a file stayed behind that a later start would take for the current backup.</summary>
+    private static bool DeleteFiles()
+    {
+        bool TryDelete(string path)
+        {
+            try { SafeFile.Delete(path); return true; }
+            catch (Exception ex) { Log.Error("Could not delete " + path, ex); return false; }
+        }
+        bool IsEmpty(string path)
+        {
+            try { return Parse(SafeFile.Read(path))?.Entries.Count == 0; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        }
+        try { if (File.Exists(CopyPath)) MarkCopyOutdated(); }
+        catch (Exception ex) { Log.Error("Could not write " + OutdatedPath, ex); }
+        bool gone = TryDelete(FilePath) || IsEmpty(FilePath);
+        // The mark goes last, and only with the copy. A copy that stays behind with its mark does no harm.
+        if (TryDelete(CopyPath)) TryDelete(OutdatedPath);
+        return gone && (!File.Exists(CopyPath) || File.Exists(OutdatedPath));
     }
 
     private static void RestoreEntry(BackupEntry e)

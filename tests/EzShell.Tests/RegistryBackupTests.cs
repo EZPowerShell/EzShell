@@ -64,6 +64,73 @@ public static class RegistryBackupTests
     }
 
     [Test]
+    public static void A_second_copy_that_could_not_be_updated_is_never_used()
+    {
+        TestData.Fresh();
+        File.WriteAllText(RegistryBackup.FilePath, Unrestorable("a", "b"));
+        File.WriteAllText(Copy, Unrestorable("a", "b"));
+        BackupEntry? a = null;
+        RegistryBackup.RevertMatching(e => { a ??= e; return false; });
+        Directory.CreateDirectory(Copy + ".tmp"); // in the way of writing the copy
+        RegistryBackup.Remove(a!);
+        Check.List(new[] { "b" }, Recorded());
+        Check.Equal(2, RegistryBackup.Parse(File.ReadAllText(Copy))!.Entries.Count, "the copy is still the old one");
+
+        File.WriteAllText(RegistryBackup.FilePath, "{");
+        Check.Equal(true, Check.Throws<BackupException>(() => Recorded(), "reading the old copy").Damaged);
+    }
+
+    [Test]
+    public static void A_second_copy_is_used_again_once_it_could_be_updated()
+    {
+        TestData.Fresh();
+        File.WriteAllText(RegistryBackup.FilePath, Unrestorable("a", "b"));
+        File.WriteAllText(TestData.PathOf("backup.copy.outdated"), "");
+        BackupEntry? a = null;
+        RegistryBackup.RevertMatching(e => { a ??= e; return false; });
+        RegistryBackup.Remove(a!);
+        File.Delete(RegistryBackup.FilePath);
+        Check.List(new[] { "b" }, Recorded());
+    }
+
+    [Test]
+    public static void Restore_all_does_not_leave_a_locked_second_copy_in_use()
+    {
+        if (!OperatingSystem.IsWindows()) throw new SkipException("only Windows refuses to delete an open file");
+        TestData.Fresh();
+        File.WriteAllText(RegistryBackup.FilePath, Unrestorable());
+        File.WriteAllText(Copy, Unrestorable("a"));
+        RestoreResult r;
+        using (new FileStream(Copy, FileMode.Open, FileAccess.Read, FileShare.Read))
+            r = RegistryBackup.RestoreAll();
+        Check.Equal(true, r.Complete);
+        Check.True(File.Exists(Copy), "the copy was locked");
+        Check.List(Array.Empty<string>(), Recorded());
+        Check.Equal(true, RegistryBackup.RestoreAll().Complete, "the next restore");
+        Check.True(Directory.GetFiles(AppSettings.DataDir, "backup*").Length == 0, "the next restore cleans up");
+    }
+
+    [Test]
+    public static void Restore_all_says_so_when_the_saved_originals_stay_behind()
+    {
+        if (!OperatingSystem.IsWindows()) throw new SkipException("only Windows refuses to delete an open file");
+        TestData.Fresh();
+        File.WriteAllText(RegistryBackup.FilePath, Unrestorable("a"));
+        BackupEntry? a = null;
+        RegistryBackup.RevertMatching(e => { a = e; return false; });
+        RestoreResult r;
+        using (new FileStream(RegistryBackup.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            RegistryBackup.Remove(a!); // put back, but the file can't be updated
+            r = RegistryBackup.RestoreAll();
+        }
+        Check.Equal(false, r.Complete);
+        Check.True(r.Message!.StartsWith("Your Windows settings were put back", StringComparison.Ordinal), r.Message);
+        Check.Equal(true, RegistryBackup.RestoreAll().Complete, "the next restore");
+        Check.List(Array.Empty<string>(), Recorded());
+    }
+
+    [Test]
     public static void With_both_copies_damaged_no_new_original_is_recorded_over_them()
     {
         TestData.Fresh();
