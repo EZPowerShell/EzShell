@@ -560,12 +560,16 @@ internal sealed class InputHooks : IDisposable
         if ((k.flags & LLKHF_INJECTED) != 0 && (_sendingAhead || !_acceptInjected))
         {
             if (_sendingAhead || isWin) return false;
-            // A key a remapping tool makes of the one pressed with Win. Windows hasn't seen the Win we hold back, so
-            // the shortcut would be lost and a plain letter typed. (VK_PACKET is text, not a key.)
+            if (IsLockRepeat(vk, down, now)) return true;
             if (down && _winPending && !_comboInjected && vk != VK_PACKET)
             {
                 DropLostWin(now);
-                if (_winPending) return OnComboKey(k);
+                // The key PowerToys makes of the one pressed with Win. Windows hasn't seen the Win we hold back, so the
+                // shortcut would be lost and a plain letter typed.
+                if (_winPending && IsPowerToysRemap(k)) return OnComboKey(k);
+                // Any other program's key may be text typed for a hotkey with Win: with Win it could do anything, up to
+                // locking the PC. Win was used for something, though, so releasing it doesn't open the menu.
+                _comboConsumed |= _winPending;
             }
             return !IsKeyDown(VK_LWIN) && !IsKeyDown(VK_RWIN) && HoldTypedAhead(k, down);
         }
@@ -584,7 +588,7 @@ internal sealed class InputHooks : IDisposable
                     return !_comboInjected;
                 }
                 // The other Win key while one is held: treat as a combination.
-                return OnComboKey(k);
+                return !_comboInjected && OnComboKey(k);
             }
 
             if (!_winKeyClassic || UiLooksHung(now) || ForegroundWantsWinKey() || ForegroundIsElevated(now)) return false;
@@ -634,13 +638,7 @@ internal sealed class InputHooks : IDisposable
         if (_winPending)
             return down ? !_comboInjected && OnComboKey(k) : HoldTypedAhead(k, down);
 
-        // L still held after Win+L keeps repeating until the lock screen is up: don't type it into the app in front.
-        if (vk == 'L' && _lockRepeatTick != 0)
-        {
-            bool repeat = down && now - _lockRepeatTick < LockRepeatMs;
-            _lockRepeatTick = repeat ? now : 0;
-            if (repeat) return true;
-        }
+        if (IsLockRepeat(vk, down, now)) return true;
 
         if (vk == VK_ESCAPE)
         {
@@ -665,6 +663,18 @@ internal sealed class InputHooks : IDisposable
         }
         return HoldTypedAhead(k, down);
     }
+
+    /// <summary>L still held after Win+L repeats until the lock screen is up: that must not be typed into the app in front.</summary>
+    private bool IsLockRepeat(uint vk, bool down, long now)
+    {
+        if (vk != 'L' || _lockRepeatTick == 0 || _winPending) return false;
+        bool repeat = down && now - _lockRepeatTick < LockRepeatMs;
+        _lockRepeatTick = repeat ? now : 0;
+        return repeat;
+    }
+
+    /// <summary>PowerToys marks what it sends: 0x11 for a remapped key, 0x101 for a remapped shortcut.</summary>
+    private static bool IsPowerToysRemap(in KBDLLHOOKSTRUCT k) => k.dwExtraInfo.ToInt64() is 0x11 or 0x101;
 
     /// <summary>
     /// People press Win and type at once, faster than any window can open. Those letters would go to the app in front:
@@ -1406,6 +1416,32 @@ internal sealed class InputHooks : IDisposable
             SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
         }
         catch (Exception ex) { Log.Error("SendWindowsStartPress failed", ex); }
+    }
+
+    /// <summary>
+    /// Runs an action right after this thread received a hot key, pressed by itself: Windows lets the program that a hot
+    /// key belongs to change the foreground window. False if the key didn't arrive.
+    /// </summary>
+    public static bool WithHotKey(Action action)
+    {
+        const int id = 0x4553;
+        if (!RegisterHotKey(IntPtr.Zero, id, 0, VK_UNASSIGNED)) return false;
+        try
+        {
+            var press = new[] { MakeKey(VK_UNASSIGNED, 0, 0), MakeKey(VK_UNASSIGNED, 0, KEYEVENTF_KEYUP) };
+            SendInput((uint)press.Length, press, Marshal.SizeOf<INPUT>());
+            for (int i = 0; i < 20; i++)
+            {
+                if (PeekMessage(out _, new IntPtr(-1), WM_HOTKEY, WM_HOTKEY, PM_REMOVE))
+                {
+                    action();
+                    return true;
+                }
+                Thread.Sleep(10);
+            }
+            return false;
+        }
+        finally { UnregisterHotKey(IntPtr.Zero, id); }
     }
 
     /// <summary>Holds Alt (marked) around an action; used to unlock SetForegroundWindow.</summary>

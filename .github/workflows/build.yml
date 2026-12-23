@@ -10,6 +10,9 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      only:
+        description: Run only the desktop checks whose name matches this (installing always runs)
 
 # Jobs that publish ask for more below. Everything else, including pull requests, is read-only.
 permissions:
@@ -246,10 +249,12 @@ jobs:
 
       - name: Install, use, update and uninstall EzShell
         shell: pwsh
+        env:
+          ONLY: ${{ inputs.only }}
         run: |
           $previous = Get-Item previous/EzShell-Setup-*.exe -ErrorAction SilentlyContinue
           ./tests/windows.ps1 -Setup (Get-Item dist/EzShell-Setup-*.exe).FullName -Portable (Get-Item dist/EzShell-portable-*.zip).FullName `
-            -Previous "$previous" -Out test-results
+            -Previous "$previous" -Out test-results -Only $env:ONLY
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

@@ -248,7 +248,7 @@ public sealed class TaskbarAutoHide : IDisposable
         WatchLocationOf(_window); // before looking, so a change right after the look is not missed
         _fit = FitOf(_window);
         bool? settings = _fit == Fit.Maximized ? IsWindowsSettings(_window) : false;
-        if (settings == null && !force && ++_looks <= 5)
+        if (settings == null && !force && ++_looks <= 40) // 10 seconds: a slow PC takes a while
         {
             Schedule(SettleMs);
             return;

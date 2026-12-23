@@ -12,6 +12,8 @@ param(
     # Installer of the version people have now, to test updating from it.
     [string] $Previous,
     [string] $Out = 'test-results',
+    # Only the checks whose name matches this. Installing always runs.
+    [string] $Only,
     [switch] $IUnderstand
 )
 
@@ -70,7 +72,7 @@ public static class Taskbar {
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint c);
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
-    [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int how);
     public static void Maximize(IntPtr h) { ShowWindow(h, 3); }
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
@@ -97,6 +99,7 @@ public static class Taskbar {
 
 $results = [System.Collections.Generic.List[object]]::new()
 function Check([string] $Name, [scriptblock] $Body) {
+    if ($Only -and $Name -notmatch "$Only|^Desktop is|^Silent install") { return }
     $sw = [Diagnostics.Stopwatch]::StartNew()
     try { & $Body; $ok = $true; $why = '' }
     catch { $ok = $false; $why = "$_" }
@@ -343,8 +346,10 @@ Check 'Dragging a program from All Programs pins it' {
     [Input]::Move($all.X, $all.Y); Start-Sleep -Milliseconds 300; [Input]::Click(); Start-Sleep 1
     $top = $m.Current.BoundingRectangle.Y
     # A program, not a folder: those say whether they are expanded. The right column is further right.
-    $row = Rows $m | Where-Object { $_.X -eq $all.X -and $_.Name -notmatch 'collapsed|expanded|^Back' } | Select-Object -First 1
-    Assert $row 'no program in All Programs'
+    # A scroll bar makes the rows a little narrower.
+    $rows = @(Rows $m)
+    $row = $rows | Where-Object { [Math]::Abs($_.X - $all.X) -lt 40 -and $_.Name -notmatch 'collapsed|expanded|^Back|^All Programs' } | Select-Object -First 1
+    Assert $row "no program in All Programs at $($all.X), but $(($rows | ForEach-Object { "$($_.Name) at $($_.X),$($_.Y)" }) -join '; ')"
     Write-Host "      dragging '$($row.Name)' from $($row.X),$($row.Y); $($pins.Count) pinned before"
     [Input]::Move($row.X, $row.Y); Start-Sleep -Milliseconds 300
     [Input]::MouseDown()
@@ -481,8 +486,8 @@ function Click-StartOver([string] $Kind) {
     }
 }
 
-function Click-StartAfterSearch([switch] $StillOpen) {
-    # Opens and closes Windows Search, then clicks the Start button. Returns whether EzShell's menu opened.
+function Click-StartAfterSearch([switch] $StillOpen, [switch] $WinKey) {
+    # Opens and closes Windows Search, then clicks the Start button. Returns whether EzShell's menu opened and has the focus.
     $at = StartButton # now: while Search is open, Windows hides the button from us
     [Input]::Down($VK.Win); [Input]::Tap(0x53); [Input]::Up($VK.Win) # Win+S
     try { WaitFor { [Input]::Foreground() -like 'SearchHost|*' } 8 'Windows Search' | Out-Null } catch { Write-Host "      Search did not open: $([Input]::Foreground())" }
@@ -491,20 +496,24 @@ function Click-StartAfterSearch([switch] $StillOpen) {
     if (-not $StillOpen) { [Input]::Tap($VK.Esc); Start-Sleep 1; [Input]::Tap($VK.Esc); Start-Sleep 1 }
     [Input]::Move($at.X, $at.Y); Start-Sleep -Milliseconds 500
     $before = [Input]::Foreground()
-    [Input]::Click()
-    $opened = try { [bool](WaitFor { Window 'Start*' } 3 'x') } catch { $false }
-    Write-Host "      after Search$(if ($StillOpen) { ' (still open)' }): menu $opened, foreground before: $before, after: $([Input]::Foreground())"
+    if ($WinKey) { [Input]::Tap($VK.Win) } else { [Input]::Click() }
+    $opened = try { [bool](WaitFor { Window 'Start*' } 5 'x') } catch { $false }
+    $focus = try { [bool](WaitFor { [Input]::Foreground() -like 'EzShell|*' } 3 'x') } catch { $false }
+    Shot "05-search-$StillOpen-$WinKey"
+    Write-Host "      after Search$(if ($StillOpen) { ' (still open)' })$(if ($WinKey) { ', Win key' }): menu $opened, foreground before: $before, after: $([Input]::Foreground())"
     [Input]::Tap($VK.Esc); Start-Sleep -Milliseconds 500
     [Input]::Move(300, 200)
     CloseMenu
-    $opened
+    $opened -and $focus
 }
 
 Check 'The Start button works after Windows Search was open' {
     $closed = Click-StartAfterSearch
     $open = Click-StartAfterSearch -StillOpen
-    Assert $closed 'clicking Start did not open the menu after Search was closed'
-    Assert $open 'clicking Start did not open the menu while Search was open'
+    $key = Click-StartAfterSearch -StillOpen -WinKey
+    Assert $closed 'clicking Start after Search was closed did not open the menu, or it cannot be typed in'
+    Assert $open 'clicking Start while Search is open did not open the menu, or it cannot be typed in'
+    Assert $key 'pressing Win while Search is open did not open the menu, or it cannot be typed in'
 }
 
 Check 'The Start button works with an auto-hide taskbar over a maximized window' {
@@ -568,7 +577,9 @@ Check 'The taskbar hides only while a window is maximized' {
         # Windows' own switch for this must show what the user chose, not what EzShell did.
         Start-Process 'ms-settings:about'
         WaitFor { [Input]::Foreground() -like 'ApplicationFrameHost|*' } 20 "Windows' Settings" | Out-Null
-        [Taskbar]::Maximize([Input]::GetForegroundWindow()); Start-Sleep 3
+        $w = [Input]::GetForegroundWindow()
+        [Taskbar]::Maximize($w); Start-Sleep 3
+        Assert ([Taskbar]::IsZoomed($w) -and [Input]::GetForegroundWindow() -eq $w) "Windows' Settings is not maximized and in front"
         Shot '05-taskbar-windows-settings'
         Write-Host "      foreground: $([Input]::Foreground()); taskbar shows $([Taskbar]::Shown) px"
         Assert (& $shown) "it stayed hidden with Windows' Settings maximized"
@@ -597,9 +608,10 @@ function Set-Language([string] $From, [string] $To) {
     $json = Get-Content "$Data\settings.json" -Raw
     Assert ($json.Contains("`"Language`": `"$From`"")) "the language in settings.json is not '$From'"
     $json.Replace("`"Language`": `"$From`"", "`"Language`": `"$To`"") | Set-Content "$Data\settings.json"
+    $indexed = [regex]::Matches((Log-Text), 'App index:').Count
     Start-Process $Exe -ArgumentList '--settings'
     $script:win = WaitFor { Window 'EzShell*' } 30 'the settings window'
-    WaitFor { (Log-Text) -match 'App index:' } 20 'the app index' | Out-Null
+    WaitFor { [regex]::Matches((Log-Text), 'App index:').Count -gt $indexed } 20 'the app index' | Out-Null
     Start-Sleep 1
 }
 Check 'Every settings page and the menu are shown in German' {
@@ -773,6 +785,7 @@ Check 'Installing replaces a portable copy that is running' {
     # The portable copy leaves the entry of an installed one alone.
     Assert ((Run-App '--exit') -eq 0) 'EzShell did not exit'
     $p = Start-Process "$dir\EzShell.exe" -PassThru; Start-Sleep 5
+    Assert (-not $p.HasExited) 'the portable copy does not stay open'
     $entry = RegValue $RunKey 'EzShell'
     Assert ((Run-App '--exit') -eq 0) 'the portable copy did not exit'
     Start-Process "$App\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'

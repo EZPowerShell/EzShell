@@ -403,6 +403,7 @@ begin
 end;
 
 // An update that failed or was canceled has closed the running copy: start it again, or the classic menu is gone.
+// (A portable copy that CloseCopyElsewhere closed is not: Setup doesn't know where it is.)
 procedure DeinitializeSetup();
 var
   ResultCode: Integer;

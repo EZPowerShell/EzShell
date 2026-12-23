@@ -782,7 +782,8 @@ internal static class SettingsCatalog
     private static string[] Words(string name, string keywords)
     {
         string translated = L.T(keywords);
-        if (translated != keywords) translated += "," + keywords + "," + name;
+        if (translated != keywords) translated += "," + keywords;
+        if (L.T(name) != name) translated += "," + name;
         return translated.Split(',', StringSplitOptions.TrimEntries).Select(AppEntry.Fold).Distinct().ToArray();
     }
 
