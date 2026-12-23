@@ -1,3 +1,4 @@
+using System.Windows;
 using System.Windows.Media;
 using Microsoft.Win32;
 using EzShell.Core;
@@ -37,6 +38,8 @@ internal sealed class MenuTheme
     private string _signature = "";
     public bool IsDark { get; private init; }
     public bool Translucent { get; private init; }
+    /// <summary>One of Windows' contrast themes is on: colours come from there instead of from the settings.</summary>
+    public bool HighContrast { get; private init; }
     public Color Accent { get; private init; }
 
     public Brush LeftBackground { get; private init; } = Brushes.White;
@@ -44,6 +47,12 @@ internal sealed class MenuTheme
     public Brush Foreground { get; private init; } = Brushes.Black;
     public Brush SecondaryForeground { get; private init; } = Brushes.Gray;
     public Brush Hover { get; private init; } = Brushes.LightGray;
+    /// <summary>Line around the highlighted row: the highlight alone is hard to tell from the background.</summary>
+    public Brush HoverOutline { get; private init; } = Brushes.Gray;
+    /// <summary>Text on the highlighted row in contrast themes; null = it keeps its own colour.</summary>
+    public Brush? HoverForeground { get; private init; }
+    /// <summary>Text of rows that can't be used.</summary>
+    public Brush DisabledForeground { get; private init; } = Brushes.Gray;
     public Brush Separator { get; private init; } = Brushes.LightGray;
     public Brush SearchBackground { get; private init; } = Brushes.White;
     public Brush SearchBorder { get; private init; } = Brushes.Gray;
@@ -77,12 +86,78 @@ internal sealed class MenuTheme
     /// </summary>
     public static string CurrentSignature(StartMenuSettings s, bool translucent)
     {
+        if (SystemParameters.HighContrast) return ContrastSignature(s);
         var (dark, accent) = ReadInputs(s);
         return MakeSignature(s, translucent, dark, accent);
     }
 
+    private static string ContrastSignature(StartMenuSettings s) =>
+        $"contrast|{SystemColors.WindowColor}|{SystemColors.WindowTextColor}|{SystemColors.HighlightColor}"
+        + $"|{SystemColors.HighlightTextColor}|{SystemColors.GrayTextColor}|{s.Size}";
+
+    /// <summary>
+    /// Windows' contrast themes: only the colours the user chose there, in the pairs meant for each other, solid,
+    /// and with lines where the normal themes use shades.
+    /// </summary>
+    private static MenuTheme CreateContrast(StartMenuSettings s)
+    {
+        var back = Freeze(new SolidColorBrush(SystemColors.WindowColor));
+        var text = Freeze(new SolidColorBrush(SystemColors.WindowTextColor));
+        var highlight = Freeze(new SolidColorBrush(SystemColors.HighlightColor));
+        return new MenuTheme
+        {
+            _signature = ContrastSignature(s),
+            Metrics = MenuMetrics.For(s.Size),
+            IsDark = Contrast(SystemColors.WindowColor, Colors.White) > Contrast(SystemColors.WindowColor, Colors.Black),
+            Translucent = false,
+            HighContrast = true,
+            Accent = SystemColors.HighlightColor,
+            LeftBackground = back,
+            RightBackground = back,
+            Foreground = text,
+            SecondaryForeground = text,
+            Hover = highlight,
+            HoverOutline = highlight,
+            HoverForeground = Freeze(new SolidColorBrush(SystemColors.HighlightTextColor)),
+            DisabledForeground = Freeze(new SolidColorBrush(SystemColors.GrayTextColor)),
+            Separator = text,
+            SearchBackground = back,
+            SearchBorder = text,
+            AccentBrush = highlight,
+            MenuBackground = back,
+            MenuBorder = text,
+            ScrollThumb = text,
+            PowerBackground = back,
+        };
+    }
+
+    /// <summary>WCAG contrast ratio, 1 (same) to 21 (black on white). Ignores transparency.</summary>
+    public static double Contrast(Color a, Color b)
+    {
+        static double Lin(byte v) { double x = v / 255.0; return x <= 0.04045 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4); }
+        static double L(Color c) => 0.2126 * Lin(c.R) + 0.7152 * Lin(c.G) + 0.0722 * Lin(c.B);
+        double la = L(a), lb = L(b);
+        return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
+    }
+
+    /// <summary>
+    /// <paramref name="color"/>, made lighter (dark theme) or darker until it stands out from every background by
+    /// 3:1, the least that counts as visible for lines and shapes.
+    /// </summary>
+    public static Color VisibleOn(Color color, bool dark, params Color[] backgrounds)
+    {
+        byte end = dark ? (byte)255 : (byte)0;
+        for (int i = 0; i < 20 && backgrounds.Any(b => Contrast(color, b) < 3); i++)
+        {
+            byte Step(byte v) => (byte)Math.Round(v + (end - v) * 0.1);
+            color = Color.FromRgb(Step(color.R), Step(color.G), Step(color.B));
+        }
+        return color;
+    }
+
     public static MenuTheme Create(StartMenuSettings s, bool translucent)
     {
+        if (SystemParameters.HighContrast) return CreateContrast(s);
         var (dark, accent) = ReadInputs(s);
         // Tint over the blurred backdrop. At 0xD0/0xE0 (81-88% opaque) the menu read as a solid colour, so
         // the translucent option looked like it did nothing; this lets the blurred desktop show through while
@@ -108,6 +183,9 @@ internal sealed class MenuTheme
             Hover = Freeze(new SolidColorBrush(s.UseAccentColor
                 ? Color.FromArgb(dark ? (byte)0x66 : (byte)0x40, accent.R, accent.G, accent.B)
                 : (dark ? Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x1C, 0, 0, 0)))),
+            HoverOutline = Freeze(new SolidColorBrush(VisibleOn(accent, dark,
+                Color.FromRgb(left.R, left.G, left.B), Color.FromRgb(right.R, right.G, right.B)))),
+            DisabledForeground = Freeze(new SolidColorBrush(fg2)),
             Separator = Freeze(new SolidColorBrush(dark ? Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x24, 0, 0, 0))),
             SearchBackground = Freeze(new SolidColorBrush(dark ? Color.FromRgb(0x1C, 0x1C, 0x1C) : Colors.White)),
             SearchBorder = Freeze(new SolidColorBrush(dark ? Color.FromRgb(0x45, 0x45, 0x45) : Color.FromRgb(0xC8, 0xC8, 0xC8))),

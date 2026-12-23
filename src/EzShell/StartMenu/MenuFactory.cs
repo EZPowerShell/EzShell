@@ -58,6 +58,11 @@ internal sealed class MenuFactory
         res["SR.MenuFg"] = _theme.Foreground;
         res["SR.MenuBorder"] = _theme.MenuBorder;
         res["SR.MenuHover"] = _theme.Hover;
+        res["SR.MenuHoverLine"] = _theme.HoverOutline;
+        res["SR.MenuHoverFg"] = _theme.HoverForeground ?? _theme.Foreground;
+        // Contrast themes have a colour for this; fading a colour the user chose to be readable would undo it.
+        res["SR.MenuDisabledFg"] = _theme.HighContrast ? _theme.DisabledForeground : _theme.Foreground;
+        res["SR.MenuDisabledOpacity"] = _theme.HighContrast ? 1.0 : 0.45;
         res["SR.ScrollThumb"] = _theme.ScrollThumb;
     }
 

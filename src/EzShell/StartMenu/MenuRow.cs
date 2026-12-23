@@ -22,6 +22,9 @@ internal sealed class MenuRow : Border
     public const string ChevronDown = "";
     public const string ChevronLeft = "";
 
+    /// <summary>Part of the row's size: a row that sets its own Padding has this much less to give.</summary>
+    public const double OutlineWidth = 1;
+
     private readonly MenuTheme _theme;
     private readonly Action<MenuRow?> _select;
     private readonly TextBlock? _chevron;
@@ -36,11 +39,14 @@ internal sealed class MenuRow : Border
         var metrics = theme.Metrics;
         if (fontSize <= 0) fontSize = metrics.FontSize;
         Background = Brushes.Transparent;
+        BorderBrush = Brushes.Transparent; // the outline of the highlight; always there, so rows don't shift
+        BorderThickness = new Thickness(OutlineWidth);
         CornerRadius = new CornerRadius(4);
         Margin = new Thickness(6, 1, 6, 1);
         // Row height follows the menu Size setting through the vertical padding.
         var pad = padding ?? (iconSize >= metrics.BigIcon ? new Thickness(6, 4, 8, 4) : new Thickness(8, 5, 8, 5));
-        Padding = new Thickness(pad.Left, metrics.V(pad.Top), pad.Right, metrics.V(pad.Bottom));
+        Padding = new Thickness(Math.Max(0, pad.Left - OutlineWidth), Math.Max(0, metrics.V(pad.Top) - OutlineWidth),
+                                Math.Max(0, pad.Right - OutlineWidth), Math.Max(0, metrics.V(pad.Bottom) - OutlineWidth));
         SnapsToDevicePixels = true;
         Focusable = false;
 
@@ -216,7 +222,7 @@ internal sealed class MenuRow : Border
     public void MarkUnavailable(string tip)
     {
         IsUnavailable = true;
-        Label.Foreground = _theme.SecondaryForeground;
+        Label.Foreground = _theme.DisabledForeground;
         if (Icon != null) Icon.Opacity = 0.4;
         ToolTip = MakeToolTip(_theme, tip);
         ToolTipService.SetInitialShowDelay(this, 300);
@@ -328,6 +334,10 @@ internal sealed class MenuRow : Border
         {
             _selected = value;
             Background = value ? _theme.Hover : Brushes.Transparent;
+            BorderBrush = value ? _theme.HoverOutline : Brushes.Transparent;
+            var text = value ? _theme.HoverForeground : null;
+            Label.Foreground = text ?? (IsUnavailable ? _theme.DisabledForeground : _theme.Foreground);
+            if (_chevron != null) _chevron.Foreground = text ?? _theme.SecondaryForeground;
         }
     }
 

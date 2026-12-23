@@ -22,6 +22,9 @@ internal sealed class StartMenuWindow : Window
 {
     private const int WM_SYSCOMMAND = 0x0112;
     private const int SC_KEYMENU = 0xF100;
+    private const int WM_SYSCOLORCHANGE = 0x0015;
+    private const int WM_SETTINGCHANGE = 0x001A;
+    private const int WM_THEMECHANGED = 0x031A;
 
     private enum View { Main, AllPrograms, Search }
 
@@ -510,6 +513,7 @@ internal sealed class StartMenuWindow : Window
     private bool WantTranslucent() =>
         _settings.StartMenu.UseTranslucency && !_backdropFailed
         && Environment.OSVersion.Version.Build >= 17763
+        && !SystemParameters.HighContrast
         && MenuTheme.ReadTransparencyEnabled();
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -528,6 +532,13 @@ internal sealed class StartMenuWindow : Window
         // Alt taps (ours or the user's) must not put the window into system-menu mode.
         if (msg == WM_SYSCOMMAND && ((long)wParam & 0xFFF0) == SC_KEYMENU)
             handled = true;
+        // Windows' theme changed while the menu is open (a contrast theme has a keyboard shortcut). When it is
+        // closed the next open notices by itself.
+        if (msg is WM_SYSCOLORCHANGE or WM_THEMECHANGED or WM_SETTINGCHANGE && IsVisible)
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                if (IsVisible && MenuTheme.CurrentSignature(_settings.StartMenu, WantTranslucent()) != _theme.Signature) ApplySettings();
+            }));
         return IntPtr.Zero;
     }
 
@@ -1306,7 +1317,7 @@ internal sealed class StartMenuWindow : Window
         var row = new MenuRow(_theme, Select, "Account settings", 0)
         {
             Child = pic,
-            Padding = new Thickness(ring),
+            Padding = new Thickness(ring - MenuRow.OutlineWidth),
             Margin = new Thickness(-ring),
             CornerRadius = new CornerRadius(picSize / 2 + ring),
             Cursor = Cursors.Hand,
