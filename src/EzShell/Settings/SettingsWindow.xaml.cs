@@ -78,7 +78,10 @@ public partial class SettingsWindow : Window
     private string _openSnapshot = "";
     /// <summary>Settings as last saved; edits are detected by comparing against it.</summary>
     private string _lastSaved = "";
-    private readonly List<string> _history = new();
+    /// <summary>Earlier saved states, newest last. Pins: going back to it also brings back its pinned programs.</summary>
+    private readonly List<(string State, bool Pins)> _history = new();
+    /// <summary>An import replaced the pinned programs since the window opened.</summary>
+    private bool _pinsImported;
 
     private bool _pendingRestart;
     private List<string> _applyFailures = new();
@@ -257,21 +260,23 @@ public partial class SettingsWindow : Window
             }
         }
         if (changed.Count == 0) return;
-        string Patch(string state)
+        string Patch(string state, bool pins)
         {
             try
             {
                 if (JsonNode.Parse(state) is not JsonObject o) return state;
                 foreach (var (section, name, json) in changed)
-                    if (o[section] is JsonObject so) so[name] = JsonNode.Parse(json);
+                    if ((pins || name != nameof(StartMenuSettings.PinnedItems)) && o[section] is JsonObject so) so[name] = JsonNode.Parse(json);
                 // Through AppSettings, so the text matches Snap() exactly (states are compared as text).
                 var settings = o.Deserialize<AppSettings>(AppSettings.JsonOptions)?.Normalize();
                 return settings == null ? state : JsonSerializer.Serialize(settings, AppSettings.JsonOptions);
             }
             catch { return state; }
         }
-        for (int i = 0; i < _history.Count; i++) _history[i] = Patch(_history[i]);
-        _openSnapshot = Patch(_openSnapshot);
+        // Pins as they were before an import stay in the states from before it: undoing the import needs them.
+        int lastImport = _history.FindLastIndex(h => h.Pins);
+        for (int i = 0; i < _history.Count; i++) _history[i] = (Patch(_history[i].State, pins: i > lastImport), _history[i].Pins);
+        _openSnapshot = Patch(_openSnapshot, pins: !_pinsImported);
     }
 
     // ---------- Windows state of the Explorer page ----------
@@ -1181,7 +1186,7 @@ public partial class SettingsWindow : Window
     /// Saves the settings if they changed since the last save and starts applying them. Returns false when
     /// they are invalid or couldn't be saved (the problem is shown in the info bar).
     /// </summary>
-    private bool Commit(bool apply = true)
+    private bool Commit(bool apply = true, bool pinsReplaced = false)
     {
         _saveTimer.Stop();
         if (_busy) { if (!_closed) _saveTimer.Start(); return false; } // a restore/restart is running: try again later
@@ -1207,7 +1212,7 @@ public partial class SettingsWindow : Window
                 return false;
             }
             _problem = null;
-            PushHistory(_lastSaved);
+            PushHistory(_lastSaved, pinsReplaced);
             _lastSaved = now;
             UpdateInfoBar();
             UpdateUndoState();
@@ -1222,10 +1227,10 @@ public partial class SettingsWindow : Window
         }
     }
 
-    private void PushHistory(string state)
+    private void PushHistory(string state, bool pins)
     {
         if (string.IsNullOrEmpty(state)) return;
-        _history.Add(state);
+        _history.Add((state, pins));
         if (_history.Count > MaxUndo) _history.RemoveAt(0);
     }
 
@@ -1333,20 +1338,22 @@ public partial class SettingsWindow : Window
         InfoBar.Visibility = lines.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>Loads a saved state into the live settings; pinned programs (managed by the Start menu) are kept as they are now.</summary>
-    private bool LoadState(string json)
+    /// <summary>
+    /// Loads a saved state into the live settings. Pinned programs are managed by the Start menu, so they are kept as
+    /// they are now, unless <paramref name="pins"/> says an import replaced them.
+    /// </summary>
+    private bool LoadState(string json, bool pins)
     {
         try
         {
             var old = JsonSerializer.Deserialize<AppSettings>(json, AppSettings.JsonOptions)?.Normalize();
             if (old == null) return false;
-            var pins = _settings.StartMenu.PinnedItems;
+            if (!pins) old.StartMenu.PinnedItems = _settings.StartMenu.PinnedItems;
             bool firstRun = _settings.General.FirstRunCompleted;
             CopyProps(_settings.General, old.General);
             CopyProps(_settings.StartMenu, old.StartMenu);
             CopyProps(_settings.Taskbar, old.Taskbar);
             CopyProps(_settings.Explorer, old.Explorer);
-            _settings.StartMenu.PinnedItems = pins;
             _settings.General.FirstRunCompleted = firstRun;
             return true;
         }
@@ -1375,7 +1382,7 @@ public partial class SettingsWindow : Window
         // (e.g. a half-typed tint color) is simply dropped, going back to the last saved state.
         if (!Commit())
         {
-            if (LoadState(_lastSaved))
+            if (LoadState(_lastSaved, pins: false))
             {
                 Rebind();
                 _problem = null;
@@ -1386,9 +1393,10 @@ public partial class SettingsWindow : Window
             return;
         }
         if (_history.Count == 0) return;
-        var prev = _history[^1];
+        var (state, pins) = _history[^1];
         _history.RemoveAt(_history.Count - 1);
-        if (LoadState(prev)) SaveLoaded("Undone.");
+        if (LoadState(state, pins)) SaveLoaded("Undone.");
+        if (pins) _pinsImported = _history.Any(h => h.Pins);
     }
 
     private void Undo_Click(object sender, RoutedEventArgs e) => Undo();
@@ -1398,8 +1406,8 @@ public partial class SettingsWindow : Window
         if (_busy) return;
         Commit();
         if (Snap() == _openSnapshot) return;
-        PushHistory(_lastSaved); // reverting can itself be undone
-        if (LoadState(_openSnapshot)) SaveLoaded("Back to the settings you had when you opened this window.");
+        PushHistory(_lastSaved, _pinsImported); // reverting can itself be undone
+        if (LoadState(_openSnapshot, _pinsImported)) SaveLoaded("Back to the settings you had when you opened this window.");
     }
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
@@ -1635,47 +1643,33 @@ public partial class SettingsWindow : Window
         {
             var dlg = new OpenFileDialog { Title = "Import EzShell settings", Filter = "JSON files (*.json)|*.json" };
             if (dlg.ShowDialog(this) != true) return;
-            if (_busy) return;
-            var text = File.ReadAllText(dlg.FileName);
-            // An unrelated JSON object would otherwise deserialize to all-defaults and silently reset everything.
-            using (var doc = JsonDocument.Parse(text))
-            {
-                if (doc.RootElement.ValueKind != JsonValueKind.Object ||
-                    !new[] { "General", "StartMenu", "Taskbar", "Explorer" }.Any(k =>
-                        doc.RootElement.EnumerateObject().Any(p => string.Equals(p.Name, k, StringComparison.OrdinalIgnoreCase))))
-                    throw new InvalidDataException("This doesn't look like an EzShell settings file.");
-            }
-            var imported = JsonSerializer.Deserialize<AppSettings>(text, AppSettings.JsonOptions);
-            if (imported == null) throw new InvalidDataException("The file is empty.");
-            if (imported.General == null || imported.StartMenu == null || imported.Taskbar == null || imported.Explorer == null)
-                throw new InvalidDataException("The file is missing a settings section.");
-            imported.Normalize();
-            var bad = Validate(imported);
-            if (bad != null) throw new InvalidDataException(bad);
-
-            Commit();
-            // Keep this machine's own startup / first-run state.
-            imported.General.RunAtStartup = _settings.General.RunAtStartup;
-            imported.General.ShowTrayIcon = _settings.General.ShowTrayIcon;
-            imported.General.FirstRunCompleted = _settings.General.FirstRunCompleted;
-            // Importing is the user's choice, so the file's Explorer page values win and are applied below.
-            // A value the file leaves out (null) keeps what Windows uses now, which the switches already show.
-            foreach (var prop in typeof(ExplorerSettings).GetProperties())
-                if (prop.CanRead && prop.CanWrite && prop.GetIndexParameters().Length == 0 && prop.GetValue(imported.Explorer) == null)
-                    prop.SetValue(imported.Explorer, prop.GetValue(_settings.Explorer));
-            CopyProps(_settings.General, imported.General);
-            CopyProps(_settings.StartMenu, imported.StartMenu);
-            CopyProps(_settings.Taskbar, imported.Taskbar);
-            CopyProps(_settings.Explorer, imported.Explorer);
-            Rebind();
-            Commit();
-            SetStatus("Settings imported. Use Undo to go back.");
+            if (!_busy) Import(File.ReadAllText(dlg.FileName));
         }
         catch (Exception ex)
         {
             Log.Error("Import failed", ex);
             MessageBox.Show(this, "Couldn't import settings: " + ex.Message, "EzShell", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
+    }
+
+    /// <summary>Throws with a message for the user when the text can't be used; then nothing has changed.</summary>
+    private void Import(string text)
+    {
+        Commit();
+        var import = SettingsImport.Read(text, _settings);
+        var bad = Validate(import.Settings);
+        if (bad != null) throw new InvalidDataException(bad);
+        bool pinsReplaced = !import.Settings.StartMenu.PinnedItems.SequenceEqual(_settings.StartMenu.PinnedItems);
+        CopyProps(_settings.General, import.Settings.General);
+        CopyProps(_settings.StartMenu, import.Settings.StartMenu);
+        CopyProps(_settings.Taskbar, import.Settings.Taskbar);
+        CopyProps(_settings.Explorer, import.Settings.Explorer);
+        Rebind();
+        if (!Commit(pinsReplaced: pinsReplaced)) return; // the info bar says why
+        _pinsImported |= pinsReplaced;
+        if (import.LeftOutMessage is { } leftOut)
+            MessageBox.Show(this, "Settings imported.\n\n" + leftOut, "EzShell", MessageBoxButton.OK, MessageBoxImage.Information);
+        SetStatus("Settings imported. Use Undo to go back.");
     }
 
     private async void RestoreAll_Click(object sender, RoutedEventArgs e)
