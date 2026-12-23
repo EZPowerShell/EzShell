@@ -2,6 +2,8 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -105,6 +107,7 @@ internal sealed class StartMenuWindow : Window
     /// <summary>Keyboard-navigable rows of the right column, top to bottom (items, then the power buttons).</summary>
     private readonly List<MenuRow> _rightRows = new();
     private MenuRow? _lastRightRow;
+    private MenuRow? _accountRow;
     private MenuRow? _lastLeftRow;
 
     /// <summary>
@@ -777,6 +780,7 @@ internal sealed class StartMenuWindow : Window
         CancelPendingHover();
         _iconsReleased = false;
         _rightRows.Clear();
+        _accountRow = null;
         _lastRightRow = null;
         _lastLeftRow = null;
 
@@ -911,7 +915,7 @@ internal sealed class StartMenuWindow : Window
             _toggleRow.Visibility = Visibility.Collapsed;
             _toggleSeparator.Visibility = Visibility.Collapsed;
         }
-        _toggleRow.Invoked = () => ShowView(_view == View.AllPrograms ? View.Main : View.AllPrograms);
+        _toggleRow.Invoked = () => SwitchView(_view == View.AllPrograms ? View.Main : View.AllPrograms);
         Grid.SetRow(_toggleRow, 2);
         grid.Children.Add(_toggleRow);
 
@@ -981,6 +985,7 @@ internal sealed class StartMenuWindow : Window
             IsHitTestVisible = false,
         };
         host.Children.Add(_searchHint);
+        AutomationProperties.SetName(_search, _searchHint.Text);
         UpdateSearchHost();
         return host;
     }
@@ -1275,8 +1280,6 @@ internal sealed class StartMenuWindow : Window
             Height = picSize,
             CornerRadius = new CornerRadius(picSize / 2),
             Background = _theme.PowerBackground,
-            Cursor = Cursors.Hand,
-            ToolTip = MenuRow.MakeToolTip(_theme, "Account settings"),
         };
         try
         {
@@ -1297,9 +1300,30 @@ internal sealed class StartMenuWindow : Window
         {
             Log.Warn($"Account picture failed to load: {ex.Message}");
         }
-        pic.MouseLeftButtonUp += (_, _) => HideAndOpen(() => Launcher.Launch("ms-settings:yourinfo"));
-        DockPanel.SetDock(pic, Dock.Left);
-        panel.Children.Add(pic);
+        // A row like the others, so the arrow keys and screen readers reach it; its highlight is a ring around the
+        // picture. The margin takes back the ring's width: the picture stays where it is.
+        const double ring = 3;
+        var row = new MenuRow(_theme, Select, "Account settings", 0)
+        {
+            Child = pic,
+            Padding = new Thickness(ring),
+            Margin = new Thickness(-ring),
+            CornerRadius = new CornerRadius(picSize / 2 + ring),
+            Cursor = Cursors.Hand,
+            ToolTip = MenuRow.MakeToolTip(_theme, "Account settings"),
+        };
+        void OpenAccount() => HideAndOpen(() => Launcher.Launch("ms-settings:yourinfo"));
+        row.Invoked = OpenAccount;
+        row.ContextMenuFactory = () =>
+        {
+            var m = _menus.Create();
+            m.Items.Add(_menus.Item("Account settings", OpenAccount, bold: true));
+            return m;
+        };
+        _accountRow = row;
+        _rightRows.Add(row);
+        DockPanel.SetDock(row, Dock.Left);
+        panel.Children.Add(row);
         panel.Children.Add(new TextBlock
         {
             Text = UserInfo.DisplayNameOrUser,
@@ -1435,6 +1459,13 @@ internal sealed class StartMenuWindow : Window
 
     // =========================================================================================
     // Views
+
+    /// <summary>Changes the view because the user asked for it.</summary>
+    private void SwitchView(View v)
+    {
+        ShowView(v);
+        Announce(_view == View.AllPrograms ? "All Programs" : "Pinned and recent programs");
+    }
 
     private void ShowView(View v)
     {
@@ -1753,8 +1784,7 @@ internal sealed class StartMenuWindow : Window
                     if (child is MenuRow { Payload: AppEntry pe } row
                         && string.Equals(pe.Path, path, StringComparison.OrdinalIgnoreCase))
                     {
-                        Select(row);
-                        row.BringIntoView();
+                        SelectByKeyboard(row);
                         break;
                     }
                 }
@@ -1849,7 +1879,7 @@ internal sealed class StartMenuWindow : Window
             {
                 var child = new StackPanel { Visibility = Visibility.Collapsed };
                 var state = new FolderState(folder, child, depth + 1);
-                var row = new MenuRow(_theme, Select, folder.Name, SmallIcon, MenuRow.ChevronRight) { Payload = state, Depth = depth };
+                var row = new MenuRow(_theme, Select, folder.Name, SmallIcon, MenuRow.ChevronRight) { Payload = state, Depth = depth, Expanded = false };
                 if (depth > 0) row.Margin = new Thickness(6 + depth * 16, 1, 6, 1);
                 if (folder.Directories.Count > 0) RequestIcon(row, folder.Directories[0], SmallIcon);
                 row.Invoked = () => ToggleFolder(row, state, null);
@@ -1899,6 +1929,8 @@ internal sealed class StartMenuWindow : Window
         state.Expanded = target;
         state.Panel.Visibility = target ? Visibility.Visible : Visibility.Collapsed;
         row.SetChevron(target ? MenuRow.ChevronDown : MenuRow.ChevronRight);
+        row.Expanded = target;
+        if (row.IsSelected) Announce(row);
         if (target && bringIntoView)
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
             {
@@ -1983,7 +2015,9 @@ internal sealed class StartMenuWindow : Window
         var keep = selected == null ? null
             : selected.Payload is AppEntry was ? RowFor(_searchPanel, was.Path) : more;
         Select(keep ?? _searchPanel.Children.OfType<MenuRow>().First());
-        if (keep == null) _searchScroll.ScrollToTop();
+        if (keep != null) return;
+        _searchScroll.ScrollToTop();
+        Announce(_selected, message, typing: true);
     }
 
     // ---- Selection and keyboard -----------------------------------------------------------
@@ -2001,13 +2035,46 @@ internal sealed class StartMenuWindow : Window
         }
     }
 
+    /// <summary>
+    /// Tells a screen reader which row is highlighted. Keyboard focus never leaves the search box, so nothing else
+    /// would: this sends a UI Automation notification from the box, which screen readers speak wherever their
+    /// cursor is. Does nothing, and creates nothing, unless a program is listening for notifications.
+    /// </summary>
+    private void Announce(MenuRow? row, string? before = null, bool typing = false)
+    {
+        if (row == null || !AutomationPeer.ListenerExists(AutomationEvents.Notification)) return;
+        var rows = _rightRows.Contains(row) ? _rightRows : NavigableRows();
+        string text = row.Describe(rows.IndexOf(row) + 1, rows.Count);
+        Announce(before == null ? text : before + " " + text, typing);
+    }
+
+    private void Announce(string text, bool typing = false)
+    {
+        if (!AutomationPeer.ListenerExists(AutomationEvents.Notification)) return;
+        try
+        {
+            // While moving through rows each one replaces the last, or holding an arrow key would queue them all up.
+            // While typing the reader first finishes the letter it is echoing.
+            UIElementAutomationPeer.CreatePeerForElement(_search)?.RaiseNotificationEvent(
+                AutomationNotificationKind.Other,
+                typing ? AutomationNotificationProcessing.MostRecent : AutomationNotificationProcessing.ImportantMostRecent,
+                text, "EzShell.StartMenu.Row");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Announcing the highlighted row failed: {ex.Message}");
+        }
+    }
+
     private bool InRightColumn => _selected != null && _rightRows.Contains(_selected);
 
     /// <summary>Moves the keyboard selection into the right column (the item used last, else the first).</summary>
     private void EnterRightColumn()
     {
         if (_rightRows.Count == 0) return;
-        var target = _lastRightRow != null && _rightRows.Contains(_lastRightRow) ? _lastRightRow : _rightRows[0];
+        // The account picture is above the first item but is not where people want to start.
+        var target = _lastRightRow != null && _rightRows.Contains(_lastRightRow) ? _lastRightRow
+            : _rightRows.FirstOrDefault(r => r != _accountRow) ?? _rightRows[0];
         SelectByKeyboard(target);
     }
 
@@ -2029,6 +2096,7 @@ internal sealed class StartMenuWindow : Window
         SuppressHoverUntilMouseMoves();
         Select(row);
         row.BringIntoView();
+        Announce(row);
     }
 
     /// <summary>Keys while the selection is in the right column. Returns true if the key was used.</summary>
@@ -2044,9 +2112,11 @@ internal sealed class StartMenuWindow : Window
                 SelectByKeyboard(_rightRows[next]);
                 return true;
             case Key.Home:
+            case Key.PageUp:
                 SelectByKeyboard(_rightRows[0]);
                 return true;
             case Key.End:
+            case Key.PageDown:
                 SelectByKeyboard(_rightRows[^1]);
                 return true;
             case Key.Right:
@@ -2134,10 +2204,30 @@ internal sealed class StartMenuWindow : Window
         if (rows.Count == 0) return;
         int i = _selected != null ? rows.IndexOf(_selected) : -1;
         int next = i < 0 ? (delta > 0 ? 0 : rows.Count - 1) : (i + delta + rows.Count) % rows.Count;
-        SuppressHoverUntilMouseMoves();
-        Select(rows[next]);
-        rows[next].BringIntoView();
+        SelectByKeyboard(rows[next]);
     }
+
+    /// <summary>Home, End, Page Up and Page Down in the left column.</summary>
+    private void JumpSelection(Key key)
+    {
+        var rows = NavigableRows();
+        if (rows.Count == 0) return;
+        double height = rows[0].ActualHeight + rows[0].Margin.Top + rows[0].Margin.Bottom;
+        double view = (_leftHost.Child as ScrollViewer)?.ViewportHeight ?? 0;
+        // One row less than fits, so the last row seen stays in view.
+        int page = height > 0 ? Math.Max(1, (int)(view / height) - 1) : 1;
+        int current = _selected != null ? rows.IndexOf(_selected) : -1;
+        SelectByKeyboard(rows[JumpTarget(key, current, rows.Count, page)]);
+    }
+
+    /// <summary>The row to jump to; <paramref name="current"/> is -1 when none is highlighted.</summary>
+    public static int JumpTarget(Key key, int current, int count, int page) => key switch
+    {
+        Key.Home => 0,
+        Key.End => count - 1,
+        Key.PageUp => Math.Max(0, current - page),
+        _ => Math.Min(count - 1, Math.Max(current, 0) + page),
+    };
 
     /// <summary>
     /// Keyboard navigation scrolls rows under a resting mouse pointer; WPF then raises MouseEnter on
@@ -2203,7 +2293,7 @@ internal sealed class StartMenuWindow : Window
             {
                 case Key.Escape:
                     if (_search.Text.Length > 0) _search.Text = "";
-                    else if (_view == View.AllPrograms) ShowView(View.Main);
+                    else if (_view == View.AllPrograms) SwitchView(View.Main);
                     else HideMenu();
                     e.Handled = true;
                     break;
@@ -2213,6 +2303,11 @@ internal sealed class StartMenuWindow : Window
                     break;
                 case Key.Up:
                     MoveSelection(-1);
+                    e.Handled = true;
+                    break;
+                case Key.Home or Key.End when _search.Text.Length == 0: // else they move the caret
+                case Key.PageUp or Key.PageDown:
+                    JumpSelection(key);
                     e.Handled = true;
                     break;
                 case Key.Enter:
@@ -2227,11 +2322,11 @@ internal sealed class StartMenuWindow : Window
                     break;
                 case Key.Left when _view == View.AllPrograms && _search.Text.Length == 0:
                     if (_selected?.Payload is FolderState fs2 && fs2.Expanded) ToggleFolder(_selected, fs2, false);
-                    else if (_selected == null || _selected.Depth == 0) ShowView(View.Main);
+                    else if (_selected == null || _selected.Depth == 0) SwitchView(View.Main);
                     e.Handled = true;
                     break;
                 case Key.Right when _view == View.Main && _search.Text.Length == 0:
-                    if (_selected == _toggleRow) ShowView(View.AllPrograms);
+                    if (_selected == _toggleRow) SwitchView(View.AllPrograms);
                     else EnterRightColumn();
                     e.Handled = true;
                     break;
@@ -2328,6 +2423,7 @@ internal sealed class StartMenuWindow : Window
         menu.HorizontalOffset = horizontalOffset;
         menu.Closed += (_, _) =>
         {
+            owner.CloseSubmenu = null;
             if (_openSubmenu != menu) return;
             _openSubmenu = null;
             _submenuWatch.Stop();
@@ -2336,12 +2432,18 @@ internal sealed class StartMenuWindow : Window
             // typing and the arrow keys keep working.
             Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
             {
-                try { if (IsVisible && !_hiding && _openSubmenu == null) FocusSearch(); }
+                try
+                {
+                    if (!IsVisible || _hiding || _openSubmenu != null) return;
+                    FocusSearch();
+                    Announce(_selected);
+                }
                 catch { }
             }));
         };
         if (focusFirst) menu.Opened += (_, _) => FocusFirstItem(menu);
         _openSubmenu = menu;
+        owner.CloseSubmenu = CloseSubmenu;
         menu.IsOpen = true;
 
         // Baseline: whatever the pointer rests on now (the owner when hover-opened, anything when

@@ -1,4 +1,7 @@
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -198,6 +201,10 @@ internal sealed class MenuRow : Border
     public Action? HoverEnded { get; set; }
     /// <summary>Opens this row's submenu with its first entry focused (keyboard: Right / Enter / Space).</summary>
     public Action? OpenSubmenuFromKeyboard { get; set; }
+    /// <summary>For folders in the All Programs tree: whether the folder is open (null = not a folder).</summary>
+    public bool? Expanded { get; set; }
+    /// <summary>Set while this row's submenu is open: closes it.</summary>
+    public Action? CloseSubmenu { get; set; }
     /// <summary>Shell path the icon was loaded from, so icons can be reloaded at another DPI.</summary>
     public string? IconPath { get; set; }
     /// <summary>Logical (DIP) size of the icon.</summary>
@@ -238,6 +245,80 @@ internal sealed class MenuRow : Border
     public void SetChevron(string glyph)
     {
         if (_chevron != null) _chevron.Text = glyph;
+    }
+
+    /// <summary>Highlights the row, as the mouse or the arrow keys do.</summary>
+    public void Select() => _select(this);
+
+    /// <summary>What a screen reader calls the row. Rows without text (the power arrow) go by their tooltip.</summary>
+    public string SpokenName => Label.Text.Length > 0 ? Label.Text : (ToolTip as ToolTip)?.Content as string ?? "";
+
+    /// <summary>The row as a sentence for screen readers: "Games, collapsed, 3 of 12".</summary>
+    public string Describe(int position, int count) =>
+        Describe(SpokenName, Expanded, OpenSubmenuFromKeyboard != null, IsUnavailable, position, count);
+
+    public static string Describe(string name, bool? expanded, bool submenu, bool unavailable, int position, int count) =>
+        name
+        + (unavailable ? ", no longer available" : "")
+        + (expanded switch { true => ", expanded", false => ", collapsed", null => submenu ? ", submenu" : "" })
+        + (position > 0 ? $", {position} of {count}" : "");
+
+    /// <summary>Only runs when a screen reader or another automation client asks for the row.</summary>
+    protected override AutomationPeer OnCreateAutomationPeer() => new Peer(this);
+
+    /// <summary>
+    /// Presents the row as one menu item. Without it the row is just loose text to a screen reader, with the
+    /// arrow glyph read out beside it, and nothing that can be opened.
+    /// </summary>
+    private sealed class Peer : FrameworkElementAutomationPeer, IInvokeProvider, IExpandCollapseProvider, ISelectionItemProvider
+    {
+        private readonly MenuRow _row;
+        public Peer(MenuRow row) : base(row) { _row = row; }
+
+        protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.MenuItem;
+        protected override string GetClassNameCore() => nameof(MenuRow);
+        protected override string GetNameCore() => _row.SpokenName;
+        protected override string GetHelpTextCore() => _row.IsUnavailable ? "No longer available" : "";
+        protected override List<AutomationPeer>? GetChildrenCore() => null; // name and glyph are not items of their own
+
+        private bool HasSubmenu => _row.OpenSubmenuFromKeyboard != null;
+
+        public override object? GetPattern(PatternInterface pattern) => pattern switch
+        {
+            PatternInterface.Invoke => _row.Invoked != null ? this : null,
+            PatternInterface.ExpandCollapse => HasSubmenu || _row.Expanded != null ? this : null,
+            PatternInterface.SelectionItem => this,
+            _ => base.GetPattern(pattern),
+        };
+
+        // Automation calls must return at once, also when the action opens a menu or starts a program.
+        private void Later(Action? action)
+        {
+            if (action != null) _row.Dispatcher.BeginInvoke(action);
+        }
+
+        void IInvokeProvider.Invoke() => Later(_row.Invoked);
+
+        ExpandCollapseState IExpandCollapseProvider.ExpandCollapseState =>
+            (HasSubmenu ? _row.CloseSubmenu != null : _row.Expanded == true) ? ExpandCollapseState.Expanded : ExpandCollapseState.Collapsed;
+
+        void IExpandCollapseProvider.Expand()
+        {
+            if (HasSubmenu) Later(_row.OpenSubmenuFromKeyboard);
+            else if (_row.Expanded == false) Later(_row.Invoked);
+        }
+
+        void IExpandCollapseProvider.Collapse()
+        {
+            if (HasSubmenu) Later(_row.CloseSubmenu);
+            else if (_row.Expanded == true) Later(_row.Invoked);
+        }
+
+        bool ISelectionItemProvider.IsSelected => _row.IsSelected;
+        IRawElementProviderSimple? ISelectionItemProvider.SelectionContainer => null;
+        void ISelectionItemProvider.Select() => _row.Select();
+        void ISelectionItemProvider.AddToSelection() => _row.Select();
+        void ISelectionItemProvider.RemoveFromSelection() { } // the highlight moves, it isn't taken away
     }
 
     public bool IsSelected
