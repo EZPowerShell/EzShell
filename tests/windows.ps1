@@ -368,6 +368,15 @@ function Assert-OldVersionWorks([int] $OldId, [int] $Files) {
     WaitFor { $p = App-Process; $p -and $p.Id -ne $OldId } 20 'the old version to start again' | Out-Null
 }
 
+function Wait-Copying {
+    # Until Setup has moved the old version aside and started on the new files.
+    $end = [DateTime]::UtcNow.AddSeconds(60)
+    while (-not ([IO.File]::Exists("$App\EzShell previous version\wpfgfx_cor3.dll") -and [IO.File]::Exists("$App\Accessibility.dll"))) {
+        Assert ([DateTime]::UtcNow -lt $end) 'setup did not start copying'
+        Start-Sleep -Milliseconds 5
+    }
+}
+
 Check 'An update that finds a file in use leaves the old version working' {
     Mark-Files
     $old = (App-Process).Id; $count = @(App-Files).Count
@@ -380,22 +389,36 @@ Check 'An update that finds a file in use leaves the old version working' {
 Check 'An update that is blocked halfway puts the old version back' {
     $old = (App-Process).Id; $count = @(App-Files).Count
     $code = Run-Setup $Setup 'update-halfway.log' -Meanwhile {
-        # Setup has started copying: take the name of the last file it has to write.
-        $end = [DateTime]::UtcNow.AddSeconds(60)
-        while (-not ([IO.File]::Exists("$App\EzShell previous version\wpfgfx_cor3.dll") -and [IO.File]::Exists("$App\Accessibility.dll"))) {
-            Assert ([DateTime]::UtcNow -lt $end) 'setup did not start copying'
-            Start-Sleep -Milliseconds 5
-        }
+        Wait-Copying
+        # The last file Setup has to write.
         $file = [IO.File]::Open("$App\wpfgfx_cor3.dll", 'CreateNew', 'ReadWrite', 'None')
+        $script:second = Run-Setup $Setup 'update-second.log'
         Start-Sleep 12
         $file.Dispose()
     }
     Assert ($code -ne 0) 'setup reported success'
+    Assert ($second -ne 0) 'a second setup ran at the same time'
     Assert ((Get-Content "$Out\update-halfway.log" -Raw) -match 'Rolling back changes') 'setup was not blocked while copying'
     Assert-OldVersionWorks $old $count
     # Nothing is in the way now: the same update works and replaces everything.
     Assert ((Run-Setup $Setup 'update-after-blocked.log') -eq 0) 'the next update reported an error'
     Assert (-not (App-Files | Where-Object LastWriteTimeUtc -eq $Mark)) 'the next update did not replace every file'
+    Assert (-not (Get-ChildItem $App -Directory)) 'the old version was left behind'
+    WaitFor { App-Process } 20 'EzShell to start' | Out-Null
+}
+
+Check 'The next update repairs one that was cut off' {
+    $count = @(App-Files).Count
+    Run-Setup $Setup 'update-cut-off.log' -Meanwhile {
+        Wait-Copying
+        # Setup runs as two processes, the second from a temporary folder.
+        Get-Process | Where-Object { $_.Path -eq $Setup -or $_.Path -like "$env:TEMP\is-*" } | Stop-Process -Force
+    } | Out-Null
+    Assert (Test-Path "$App\EzShell previous version") 'setup was not cut off'
+    Remove-Item "$App\is-*.tmp" # what a killed Setup leaves behind
+    Assert ((Run-Setup $Setup 'update-after-cut-off.log') -eq 0) 'the next update reported an error'
+    Assert ((Get-Content "$Out\update-after-cut-off.log" -Raw) -match 'The last update was cut off') 'setup did not notice'
+    Assert (@(App-Files).Count -eq $count) "$(@(App-Files).Count) files instead of $count"
     Assert (-not (Get-ChildItem $App -Directory)) 'the old version was left behind'
     WaitFor { App-Process } 20 'EzShell to start' | Out-Null
 }
