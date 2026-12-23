@@ -466,18 +466,20 @@
                                    Text="EzShell adds a classic Start menu, taskbar volume control and a few File Explorer options that Windows doesn't have a switch for. It works alongside Windows Settings rather than replacing it. Changes are saved and applied as soon as you make them, and you can use Undo at the bottom if you change your mind."/>
                         <TextBlock Text="Choose a starting point" Style="{StaticResource SectionHeader}"/>
                         <UniformGrid Columns="2">
-                            <Button Style="{StaticResource CardButton}" Tag="classic" Click="Preset_Click" AutomationProperties.Name="Classic preset">
+                            <Button Style="{StaticResource CardButton}" Tag="classic" Click="Preset_Click" AutomationProperties.Name="Classic preset"
+                                    AutomationProperties.HelpText="{Binding Text, ElementName=ClassicPresetText}">
                                 <StackPanel>
                                     <TextBlock Text="&#xE7C4;" FontFamily="{DynamicResource IconFont}" FontSize="28" Foreground="{DynamicResource AccentTextBrush}" Margin="0,0,0,8"/>
                                     <TextBlock Text="Classic" FontSize="16" FontWeight="SemiBold"/>
-                                    <TextBlock Text="The Windows key and the Start button open the classic Start menu. Scroll over the clock to change the volume, or middle-click it to mute." Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,6,0,0"/>
+                                    <TextBlock x:Name="ClassicPresetText" Text="The Windows key and the Start button open the classic Start menu. Scroll over the clock to change the volume, or middle-click it to mute." Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,6,0,0"/>
                                 </StackPanel>
                             </Button>
-                            <Button Style="{StaticResource CardButton}" Tag="off" Click="Preset_Click" Margin="0" AutomationProperties.Name="Plain Windows 11 preset">
+                            <Button Style="{StaticResource CardButton}" Tag="off" Click="Preset_Click" Margin="0" AutomationProperties.Name="Plain Windows 11 preset"
+                                    AutomationProperties.HelpText="{Binding Text, ElementName=PlainPresetText}">
                                 <StackPanel>
                                     <TextBlock Text="&#xE713;" FontFamily="{DynamicResource IconFont}" FontSize="28" Foreground="{DynamicResource AccentTextBrush}" Margin="0,0,0,8"/>
                                     <TextBlock Text="Plain Windows 11" FontSize="16" FontWeight="SemiBold"/>
-                                    <TextBlock Text="Turns off the classic Start menu, volume scrolling and the taskbar style. EzShell keeps running in the background." Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,6,0,0"/>
+                                    <TextBlock x:Name="PlainPresetText" Text="Turns off the classic Start menu, volume scrolling and the taskbar style. EzShell keeps running in the background." Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,6,0,0"/>
                                 </StackPanel>
                             </Button>
                         </UniformGrid>
@@ -591,7 +593,7 @@
                             <StackPanel x:Name="RightColumnList"/>
                             <TextBlock Text="Your own folders in the right column" Style="{StaticResource SectionHeader}"/>
                             <StackPanel x:Name="CustomFolderList" Background="Transparent" MouseLeave="CustomFolderList_MouseLeave"/>
-                            <Button Content="Add folder..." HorizontalAlignment="Left" Margin="0,6,0,0" Padding="14,5" Click="AddFolder_Click"/>
+                            <Button x:Name="BtnAddFolder" Content="Add folder..." HorizontalAlignment="Left" Margin="0,6,0,0" Padding="14,5" Click="AddFolder_Click"/>
                         </StackPanel>
 
                         <TextBlock Text="Windows Start menu" Style="{StaticResource SectionHeader}"/>
@@ -755,7 +757,7 @@
                         <local:SettingRow Title="Copy diagnostic info" Description="Copies your EzShell version, Windows build and which features are on, ready to paste into a bug report. It doesn't include any personal data.">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock x:Name="CopyStatus" Foreground="{DynamicResource SubtleBrush}" VerticalAlignment="Center" Margin="0,0,10,0" TextWrapping="NoWrap"/>
-                                <Button Content="Copy" Click="CopyDiagnostics_Click" Margin="0"/>
+                                <Button Content="Copy" Click="CopyDiagnostics_Click" Margin="0" AutomationProperties.Name="Copy diagnostic info"/>
                             </StackPanel>
                         </local:SettingRow>
                     </StackPanel>

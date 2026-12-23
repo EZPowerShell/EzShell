@@ -783,6 +783,9 @@ public partial class SettingsWindow : Window
         string? text = tb.Appearance == TaskbarAppearance.Default
             ? TaskbarStyler.ProbeUnsupported()
             : TaskbarStyler.StatusText ?? TaskbarStyler.ProbeUnsupported();
+        // Only news: this runs after every edit, on every page.
+        if (_ready && text != null && text != AppearanceStatus.Text && PageTaskbar.IsVisible)
+            ScreenReader.Say(this, text, "TaskbarStyle");
         AppearanceStatus.Text = text ?? "";
         AppearanceStatus.Visibility = text == null ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -828,11 +831,13 @@ public partial class SettingsWindow : Window
         {
             var folder = list[i];
             int index = i;
+            string title = string.IsNullOrWhiteSpace(folder.Name) ? folder.Path : folder.Name!;
             var cb = new ComboBox
             {
                 MinWidth = 100, ItemsSource = ItemModes, SelectedValuePath = "Value", DisplayMemberPath = "Label",
                 SelectedValue = folder.Mode, Margin = new Thickness(0, 0, 8, 0),
             };
+            System.Windows.Automation.AutomationProperties.SetName(cb, title);
             cb.SelectionChanged += (_, _) => { if (cb.SelectedValue is RightItemMode m) folder.Mode = m; };
             Button Small(string glyph, string tip, bool enabled, Action act)
             {
@@ -841,12 +846,19 @@ public partial class SettingsWindow : Window
                     Content = new TextBlock { Text = glyph, FontFamily = (FontFamily)FindResource("IconFont"), TextWrapping = TextWrapping.NoWrap },
                     ToolTip = tip, Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(2, 0, 0, 0), IsEnabled = enabled,
                 };
-                System.Windows.Automation.AutomationProperties.SetName(b, tip);
+                System.Windows.Automation.AutomationProperties.SetName(b, $"{tip}: {title}");
                 b.Click += (_, _) =>
                 {
                     try { act(); } catch (Exception ex) { Log.Error("Folder edit failed", ex); }
                     // Rebuild after this click finishes routing (the button is removed by the rebuild).
-                    Dispatcher.BeginInvoke(() => { if (!_closed) { BuildCustomFolders(); BuildPreview(); } });
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        if (_closed) return;
+                        BuildCustomFolders();
+                        BuildPreview();
+                        int now = list.IndexOf(folder);
+                        FocusFolderButton(now >= 0 ? now : index, tip);
+                    });
                     ScheduleSave();
                 };
                 return b;
@@ -859,12 +871,25 @@ public partial class SettingsWindow : Window
             buttons.Children.Add(Small("", "Move down", index < list.Count - 1, () =>
                 { int i = list.IndexOf(folder); if (i >= 0 && i < list.Count - 1) { list.RemoveAt(i); list.Insert(i + 1, folder); } }));
             buttons.Children.Add(Small("", "Remove", true, () => list.Remove(folder)));
-            string title = string.IsNullOrWhiteSpace(folder.Name) ? folder.Path : folder.Name!;
             CustomFolderList.Children.Add(new SettingRow
             {
                 Title = title, Description = string.IsNullOrWhiteSpace(folder.Name) ? "" : folder.Path, Content = buttons,
             });
         }
+    }
+
+    /// <summary>
+    /// After the list was rebuilt: focus the same button of the same folder again, so pressing Move up twice works.
+    /// At the end of the list that button is off, and after Remove the folder is gone; then the nearest one.
+    /// </summary>
+    private void FocusFolderButton(int index, string tip)
+    {
+        index = Math.Min(index, CustomFolderList.Children.Count - 1);
+        if (index < 0) { BtnAddFolder.Focus(); return; }
+        if (CustomFolderList.Children[index] is not SettingRow { Content: Panel panel }) return;
+        CustomFolderList.UpdateLayout(); // the new rows can't take the focus before that
+        var buttons = panel.Children.OfType<Button>().Where(b => b.IsEnabled).ToList();
+        (buttons.FirstOrDefault(b => Equals(b.ToolTip, tip)) ?? buttons.FirstOrDefault())?.Focus();
     }
 
     private void AddFolder_Click(object sender, RoutedEventArgs e)
@@ -1199,7 +1224,10 @@ public partial class SettingsWindow : Window
 
     private void SetStatus(string text)
     {
-        if (!_closed) StatusText.Text = text;
+        if (_closed) return;
+        StatusText.Text = text;
+        // Read out what is worth interrupting for, not "Saved" after every switch or what is still going on.
+        if (!text.EndsWith('…') && text is not ("Saved." or "All changes saved and applied.")) ScreenReader.Say(this, text, "Status");
     }
 
     private void UpdateUndoState()
@@ -1227,7 +1255,9 @@ public partial class SettingsWindow : Window
         if (_pendingRestart) lines.Add("Some changes only take effect after Explorer restarts. Any open File Explorer windows will close.");
         if (_problem != null) lines.Add(_problem);
         lines.AddRange(_applyFailures);
-        InfoText.Text = string.Join("\n", lines);
+        string info = string.Join("\n", lines);
+        if (info != InfoText.Text) ScreenReader.Say(this, info, "Info");
+        InfoText.Text = info;
         BtnRestartNow.Visibility = _pendingRestart ? Visibility.Visible : Visibility.Collapsed;
         InfoBar.Visibility = lines.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -1748,6 +1778,7 @@ public partial class SettingsWindow : Window
             {
                 Clipboard.SetText(text);
                 CopyStatus.Text = "Copied";
+                ScreenReader.Say(this, CopyStatus.Text, "Copy");
                 return;
             }
             catch (Exception ex) when (attempt < 4 && ex is System.Runtime.InteropServices.ExternalException)
@@ -1758,6 +1789,7 @@ public partial class SettingsWindow : Window
             {
                 Log.Warn("Copy diagnostic info failed: " + ex.Message);
                 CopyStatus.Text = "Couldn't copy";
+                ScreenReader.Say(this, CopyStatus.Text, "Copy");
                 return;
             }
         }
