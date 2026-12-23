@@ -69,6 +69,7 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] Taskbar on the left, right and top of the screen, if your Windows offers it: the menu opens next to the Start button and stays on screen.
 - [ ] Two monitors (if you have them): the menu opens on the monitor you clicked, and icons are sharp on both.
 - [ ] Turn on taskbar auto-hide in Windows Settings: clicking Start still opens the classic menu, including over a maximized window, with and without a normal title bar. With the menu size **Large**, the Start button stays uncovered.
+- [ ] Open Windows Search (**Win+S**), with and without text in it, then click Start or press Win: Search closes, and you can type in the classic menu at once. The same with Windows' own Start (**Shift+Win**).
 - [ ] Swap the mouse buttons in Windows Settings: clicking Search and the first app next to Start still works, also when you move away quickly.
 - [ ] Restart the graphics driver (**Win+Ctrl+Shift+B**) and reconnect over Remote Desktop: the menu still draws.
 - [ ] Tray icon → **Restart Explorer** asks first. After **Yes**, the menu and tray icon keep working. Do it again and choose **Exit EzShell** at once: Win opens Windows' own Start straight away.

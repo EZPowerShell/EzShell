@@ -1418,30 +1418,11 @@ internal sealed class InputHooks : IDisposable
         catch (Exception ex) { Log.Error("SendWindowsStartPress failed", ex); }
     }
 
-    /// <summary>
-    /// Runs an action right after this thread received a hot key, pressed by itself: Windows lets the program that a hot
-    /// key belongs to change the foreground window. False if the key didn't arrive.
-    /// </summary>
-    public static bool WithHotKey(Action action)
+    /// <summary>Presses Esc (marked) in whatever has the focus.</summary>
+    public static void SendEscape()
     {
-        const int id = 0x4553;
-        if (!RegisterHotKey(IntPtr.Zero, id, 0, VK_UNASSIGNED)) return false;
-        try
-        {
-            var press = new[] { MakeKey(VK_UNASSIGNED, 0, 0), MakeKey(VK_UNASSIGNED, 0, KEYEVENTF_KEYUP) };
-            SendInput((uint)press.Length, press, Marshal.SizeOf<INPUT>());
-            for (int i = 0; i < 20; i++)
-            {
-                if (PeekMessage(out _, new IntPtr(-1), WM_HOTKEY, WM_HOTKEY, PM_REMOVE))
-                {
-                    action();
-                    return true;
-                }
-                Thread.Sleep(10);
-            }
-            return false;
-        }
-        finally { UnregisterHotKey(IntPtr.Zero, id); }
+        var press = new[] { MakeKey(VK_ESCAPE, 0x01, 0), MakeKey(VK_ESCAPE, 0x01, KEYEVENTF_KEYUP) };
+        SendInput((uint)press.Length, press, Marshal.SizeOf<INPUT>());
     }
 
     /// <summary>Holds Alt (marked) around an action; used to unlock SetForegroundWindow.</summary>

@@ -240,7 +240,8 @@ function Rows($Menu) {
         $r = $e.Current.BoundingRectangle
         if ($r.IsEmpty) { continue }
         [pscustomobject]@{ Name = $e.Current.Name; X = [int]($r.X + $r.Width / 2); Y = [int]($r.Y + $r.Height / 2)
-            Selected = $e.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected }
+            Selected = $e.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected
+            Folder = [System.Windows.Automation.ExpandCollapsePattern]::Pattern -in $e.GetSupportedPatterns() }
     }
 }
 function Open-Menu {
@@ -345,10 +346,9 @@ Check 'Dragging a program from All Programs pins it' {
     Assert $all 'no All Programs row'
     [Input]::Move($all.X, $all.Y); Start-Sleep -Milliseconds 300; [Input]::Click(); Start-Sleep 1
     $top = $m.Current.BoundingRectangle.Y
-    # A program, not a folder: those say whether they are expanded. The right column is further right.
-    # A scroll bar makes the rows a little narrower.
+    # The right column is further right, and a scroll bar makes the rows a little narrower.
     $rows = @(Rows $m)
-    $row = $rows | Where-Object { [Math]::Abs($_.X - $all.X) -lt 40 -and $_.Name -notmatch 'collapsed|expanded|^Back|^All Programs' } | Select-Object -First 1
+    $row = $rows | Where-Object { [Math]::Abs($_.X - $all.X) -lt 40 -and $_.Y -lt $all.Y - 30 -and -not $_.Folder } | Select-Object -First 1
     Assert $row "no program in All Programs at $($all.X), but $(($rows | ForEach-Object { "$($_.Name) at $($_.X),$($_.Y)" }) -join '; ')"
     Write-Host "      dragging '$($row.Name)' from $($row.X),$($row.Y); $($pins.Count) pinned before"
     [Input]::Move($row.X, $row.Y); Start-Sleep -Milliseconds 300
@@ -486,34 +486,40 @@ function Click-StartOver([string] $Kind) {
     }
 }
 
-function Click-StartAfterSearch([switch] $StillOpen, [switch] $WinKey) {
-    # Opens and closes Windows Search, then clicks the Start button. Returns whether EzShell's menu opened and has the focus.
+function Open-MenuAfter([string] $Flyout, [switch] $StillOpen, [switch] $WinKey) {
+    # Opens Windows' Search or its own Start menu, closes it again or not, then clicks the Start button or presses Win.
+    # Returns whether EzShell's menu opened and can be typed in.
     $at = StartButton # now: while Search is open, Windows hides the button from us
-    [Input]::Down($VK.Win); [Input]::Tap(0x53); [Input]::Up($VK.Win) # Win+S
-    try { WaitFor { [Input]::Foreground() -like 'SearchHost|*' } 8 'Windows Search' | Out-Null } catch { Write-Host "      Search did not open: $([Input]::Foreground())" }
+    if ($Flyout -eq 'SearchHost') { [Input]::Down($VK.Win); [Input]::Tap(0x53); [Input]::Up($VK.Win) } # Win+S
+    else { [Input]::Down(0x10); [Input]::Tap($VK.Win); [Input]::Up(0x10) } # Shift+Win
+    try { WaitFor { [Input]::Foreground() -like "$Flyout|*" } 8 $Flyout | Out-Null } catch { Write-Host "      $Flyout did not open: $([Input]::Foreground())" }
     Start-Sleep 1
-    Shot '05-search-open'
     if (-not $StillOpen) { [Input]::Tap($VK.Esc); Start-Sleep 1; [Input]::Tap($VK.Esc); Start-Sleep 1 }
+    $name = "$Flyout $(if ($StillOpen) { 'still open' } else { 'closed' }), $(if ($WinKey) { 'Win key' } else { 'click' })"
+    Shot "05-$name-before"
     [Input]::Move($at.X, $at.Y); Start-Sleep -Milliseconds 500
     $before = [Input]::Foreground()
     if ($WinKey) { [Input]::Tap($VK.Win) } else { [Input]::Click() }
-    $opened = try { [bool](WaitFor { Window 'Start*' } 5 'x') } catch { $false }
-    $focus = try { [bool](WaitFor { [Input]::Foreground() -like 'EzShell|*' } 3 'x') } catch { $false }
-    Shot "05-search-$StillOpen-$WinKey"
-    Write-Host "      after Search$(if ($StillOpen) { ' (still open)' })$(if ($WinKey) { ', Win key' }): menu $opened, foreground before: $before, after: $([Input]::Foreground())"
+    $opened = try { [bool](WaitFor { (Window 'Start*') -and [Input]::Foreground() -like 'EzShell|*' } 5 'x') } catch { $false }
+    Start-Sleep 1
+    $stays = [Input]::Foreground() -like 'EzShell|*'
+    Shot "05-$name"
+    Write-Host "      ${name}: menu opened $opened, stays $stays; foreground before: $before, after: $([Input]::Foreground())"
     [Input]::Tap($VK.Esc); Start-Sleep -Milliseconds 500
     [Input]::Move(300, 200)
-    CloseMenu
-    $opened -and $focus
+    try { CloseMenu } catch { [Input]::Click(); Start-Sleep 1 }
+    $opened -and $stays
 }
 
-Check 'The Start button works after Windows Search was open' {
-    $closed = Click-StartAfterSearch
-    $open = Click-StartAfterSearch -StillOpen
-    $key = Click-StartAfterSearch -StillOpen -WinKey
-    Assert $closed 'clicking Start after Search was closed did not open the menu, or it cannot be typed in'
-    Assert $open 'clicking Start while Search is open did not open the menu, or it cannot be typed in'
-    Assert $key 'pressing Win while Search is open did not open the menu, or it cannot be typed in'
+Check 'The menu opens after and over Windows Search and Start' {
+    $wrong = @(
+        if (-not (Open-MenuAfter 'SearchHost')) { 'a click after Search was closed' }
+        if (-not (Open-MenuAfter 'SearchHost' -StillOpen)) { 'a click while Search is open' }
+        if (-not (Open-MenuAfter 'SearchHost' -StillOpen -WinKey)) { 'the Win key while Search is open' }
+        if (-not (Open-MenuAfter 'StartMenuExperienceHost' -StillOpen)) { "a click while Windows' Start is open" }
+        if (-not (Open-MenuAfter 'StartMenuExperienceHost' -StillOpen -WinKey)) { "the Win key while Windows' Start is open" }
+    )
+    Assert (-not $wrong) "no menu that can be typed in after: $($wrong -join '; ')"
 }
 
 Check 'The Start button works with an auto-hide taskbar over a maximized window' {

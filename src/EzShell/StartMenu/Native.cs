@@ -59,8 +59,6 @@ internal static class Native
     public const uint KEYEVENTF_UNICODE = 0x0004;
 
     public const uint PM_NOREMOVE = 0x0000;
-    public const uint PM_REMOVE = 1;
-    public const int WM_HOTKEY = 0x0312;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct POINT
@@ -168,14 +166,6 @@ internal static class Native
 
     [DllImport("user32.dll")]
     public static extern int GetMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

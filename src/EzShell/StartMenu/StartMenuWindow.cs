@@ -212,7 +212,6 @@ internal sealed class StartMenuWindow : Window
     public void ShowMenu(POINT? clickPoint)
     {
         _anchorPoint = clickPoint;
-        Temp("ShowMenu");
         SuppressHoverUntilMouseMoves(); // the pointer may rest where the menu opens
         UpdateNewPrograms();
         // So that a program just added to the search path is found by its name.
@@ -243,9 +242,7 @@ internal sealed class StartMenuWindow : Window
         try
         {
             Position();
-            Temp("before Show");
             Show();
-            Temp("after Show");
             Position();
             try { SetIconScale(VisualTreeHelper.GetDpi(this).PixelsPerDip); } // what WPF actually renders at
             catch (Exception ex) { Log.Warn($"Reading the window DPI failed: {ex.Message}"); }
@@ -275,7 +272,6 @@ internal sealed class StartMenuWindow : Window
     /// </summary>
     private void OnDeactivated()
     {
-        Temp("deactivated");
         if (_hiding || !IsVisible || _showing) return;
         if (Environment.TickCount64 - _shownTick < ActivationGraceMs && _regrabs < 2 && (LastInputTime() == _shownInput || OnlyTyped()))
         {
@@ -718,7 +714,6 @@ internal sealed class StartMenuWindow : Window
         if (_hwnd == IntPtr.Zero) return;
         try
         {
-            Temp("start");
             if (GetForegroundWindow() == _hwnd) return;
 
             // Sharing the foreground thread's input state first: a plain SetForegroundWindow from the background
@@ -730,11 +725,10 @@ internal sealed class StartMenuWindow : Window
             if (fgThread != 0 && fgThread != me && IsResponding(fg))
             {
                 bool attached = AttachThreadInput(me, fgThread, true);
-                Temp($"attached {attached}");
                 try
                 {
                     BringWindowToTop(_hwnd);
-                    Temp($"set {SetForegroundWindow(_hwnd)}");
+                    SetForegroundWindow(_hwnd);
                 }
                 finally
                 {
@@ -744,15 +738,9 @@ internal sealed class StartMenuWindow : Window
             if (GetForegroundWindow() == _hwnd) return;
             if (SetForegroundWindow(_hwnd) && GetForegroundWindow() == _hwnd) return;
 
-            Temp("before Alt");
-            InputHooks.WithAltTap(() => Temp($"Alt: {SetForegroundWindow(_hwnd)}"));
-            Temp("after Alt");
-            if (GetForegroundWindow() == _hwnd) return;
-            InputHooks.WithHotKey(() => Temp($"hot key: {SetForegroundWindow(_hwnd)}"));
-            Temp("after hot key");
-            if (GetForegroundWindow() == _hwnd) return;
-            InputHooks.WithAltTap(() => { System.Threading.Thread.Sleep(50); Temp($"slow Alt: {SetForegroundWindow(_hwnd)}"); });
-            Temp("after slow Alt");
+            InputHooks.WithAltTap(() => SetForegroundWindow(_hwnd));
+            if (GetForegroundWindow() != _hwnd && CloseWindowsFlyout())
+                InputHooks.WithAltTap(() => SetForegroundWindow(_hwnd));
             if (GetForegroundWindow() != _hwnd) Log.Warn("Could not bring the Start menu to the foreground");
         }
         catch (Exception ex)
@@ -761,11 +749,25 @@ internal sealed class StartMenuWindow : Window
         }
     }
 
-    private static void Temp(string text)
+    /// <summary>
+    /// Windows' Search and its own Start menu keep the focus: while one of them is open, no program can take it, and what
+    /// is typed goes there. Both close with Esc, Search perhaps only at the second one when it holds text. Waits less
+    /// than a second. True if one was open and is closed.
+    /// </summary>
+    private static bool CloseWindowsFlyout()
     {
-        IntPtr w = GetForegroundWindow();
-        GetWindowThreadProcessId(w, out uint pid);
-        Log.Info($"TEMP focus: {text}; front: {w:X} process {pid}");
+        IntPtr flyout = GetForegroundWindow();
+        if (flyout == IntPtr.Zero || GetClassName(flyout) != "Windows.UI.Core.CoreWindow") return false;
+        for (int press = 0; press < 2; press++)
+        {
+            InputHooks.SendEscape();
+            for (int i = 0; i < 25; i++)
+            {
+                if (GetForegroundWindow() != flyout) return true;
+                Thread.Sleep(15);
+            }
+        }
+        return false;
     }
 
     /// <summary>Whether a window handles messages right now. Waits a tenth of a second at most.</summary>
