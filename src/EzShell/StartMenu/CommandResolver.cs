@@ -19,12 +19,14 @@ internal sealed record CommandMatch(AppEntry Entry, bool IsLikely, string? Progr
 
     /// <summary>
     /// Whether it goes above the results. The name of a program alone ("help", "find") can also be how someone
-    /// searches: then a result with a word that starts like that comes first.
+    /// searches: then a result with a word that starts like that comes first. So does any result for a program with
+    /// arguments: "powershell 7" is the name of a program, not Windows PowerShell started with a 7.
     /// </summary>
     public bool GoesFirst(string text, IEnumerable<AppEntry> results)
     {
+        if (Entry.Arguments != null) return IsLikely && !results.Any();
         if (IsLikely) return true;
-        if (Program == null || Entry.Arguments != null) return false;
+        if (Program == null) return false;
         string q = AppEntry.WithoutProgramExtension(AppEntry.Fold(text.Trim()));
         return !results.Any(e => e.SearchName.StartsWith(q, StringComparison.Ordinal) || e.ExeName == q
             || e.Words.Any(w => w.StartsWith(q, StringComparison.Ordinal)) || e.Keywords.Contains(q));
@@ -55,13 +57,18 @@ internal static class CommandResolver
             if (Schemes.Any(s => text.Length > s.Length && text.StartsWith(s, StringComparison.OrdinalIgnoreCase)))
                 return new CommandMatch(new AppEntry(L.F("Open {0}", text), text, AppKind.Command, iconPath: NeutralIcon), IsLikely: true);
 
+            var (name, args) = Split(Environment.ExpandEnvironmentVariables(text));
+            // Nothing is looked up on a server, so only the text can tell a program with arguments from a path with spaces.
+            if (args.Length > 0 && IsPath(name) && PathCheck.MayBlock(name)
+                && (text[0] == '"' || Extensions.Contains(Path.GetExtension(name), StringComparer.OrdinalIgnoreCase)))
+                return Run(text, name, args, name) with { IsLikely = true };
+
             string expanded = Environment.ExpandEnvironmentVariables(text).Trim('"');
             if (IsPath(expanded) && Exists(expanded))
                 return new CommandMatch(new AppEntry(L.F("Open {0}", text), expanded, AppKind.Command, iconPath: Icon(expanded)), IsLikely: true);
 
-            var (name, args) = Split(Environment.ExpandEnvironmentVariables(text));
             if (IsPath(name))
-                return args.Length > 0 && Exists(name) ? Run(text, name, args, name) : null;
+                return args.Length > 0 && Exists(name) ? Run(text, name, args, name) with { IsLikely = true } : null;
             if (name.Length < 2 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return null;
             return FindProgram(name) is { } found ? Run(text, found.Target, args, found.File) : null;
         }

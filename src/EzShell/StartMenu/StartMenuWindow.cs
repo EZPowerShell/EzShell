@@ -214,6 +214,8 @@ internal sealed class StartMenuWindow : Window
         _anchorPoint = clickPoint;
         SuppressHoverUntilMouseMoves(); // the pointer may rest where the menu opens
         UpdateNewPrograms();
+        // So that a program just added to the search path is found by its name.
+        if (_settings.StartMenu.SearchRunsCommands) ThreadPool.QueueUserWorkItem(_ => ShellEnvironment.Refresh());
         _lastRightRow = null;
         _lastLeftRow = null;
         // Icons are rasterised for the monitor the menu opens on; rows built below use this scale.
@@ -1898,9 +1900,14 @@ internal sealed class StartMenuWindow : Window
     private void UpdateNewPrograms()
     {
         var snap = _index.Snapshot;
-        if (!_settings.StartMenu.HighlightNewPrograms || !snap.IsLoaded || snap == _newProgramsFor) return;
-        _newProgramsFor = snap;
-        _newPrograms.Update(snap);
+        if (!_settings.StartMenu.HighlightNewPrograms)
+        {
+            _newPrograms.Forget();
+            _newProgramsFor = null;
+            return;
+        }
+        if (!snap.IsLoaded || snap == _newProgramsFor) return;
+        if (_newPrograms.Update(snap)) _newProgramsFor = snap;
         CountNewPrograms();
     }
 
@@ -2035,6 +2042,7 @@ internal sealed class StartMenuWindow : Window
             }
             if (_view == from) return;
             ShowView(from);
+            if (from == View.Search) RequestFiles(); // files found during the drag had no list to go to
             if (from != View.AllPrograms) return;
             _allScroll.UpdateLayout();
             _allScroll.ScrollToVerticalOffset(offset);
@@ -2229,7 +2237,7 @@ internal sealed class StartMenuWindow : Window
         bool empty = string.IsNullOrWhiteSpace(_search.Text); // only spaces: nothing to search for yet
         if (!_settings.StartMenu.ShowSearchBox) UpdateSearchHost();
         _searchMoved = false;
-        _fileSearch.Request(_settings.StartMenu.SearchIncludesFiles ? _search.Text : "");
+        RequestFiles();
         _files = empty ? new() : FileSearch.StillMatching(_files, _search.Text);
         if (empty)
         {
@@ -2252,6 +2260,8 @@ internal sealed class StartMenuWindow : Window
         if (_searchMessage != null) UpdateSearchResults(sameText: true);
         else if (changed) FillFiles(); // only these: the other rows may be about to be clicked
     }
+
+    private void RequestFiles() => _fileSearch.Request(_settings.StartMenu.SearchIncludesFiles ? _search.Text : "");
 
     private StackPanel _filesPanel = new();
 

@@ -688,7 +688,7 @@ public partial class SettingsWindow : Window
         foreach (var (page, row) in AllRows())
         {
             string hay = $"{row.Title} {row.Description} {PageNames[page]}";
-            if (!words.All(w => hay.Contains(w, StringComparison.OrdinalIgnoreCase))) continue;
+            if (!words.All(w => hay.Contains(w, StringComparison.OrdinalIgnoreCase)) || IsHiddenOn(_pages[page], row)) continue;
             if (++count > 60) break;
             var content = new StackPanel();
             content.Children.Add(new TextBlock { Text = row.Title, FontSize = 14 });
@@ -702,6 +702,14 @@ public partial class SettingsWindow : Window
             SearchResults.Children.Add(b);
         }
         SearchTitle.Text = count == 0 ? L.F("No settings match \"{0}\"", query) : L.T("Search results");
+    }
+
+    /// <summary>Its part of the page is not shown now (colors of your own while others are picked).</summary>
+    private static bool IsHiddenOn(DependencyObject page, DependencyObject row)
+    {
+        for (DependencyObject? d = row; d != null && d != page; d = LogicalTreeHelper.GetParent(d))
+            if (d is UIElement { Visibility: not Visibility.Visible }) return true;
+        return false;
     }
 
     private void JumpTo(int page, SettingRow row)

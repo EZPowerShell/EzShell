@@ -316,6 +316,31 @@ public static class SearchTests
         foreach (var text in new[] { @"\\", @"\\\", "note: buy milk", "word", "a:b", "" }) Check.Equal(false, CommandResolver.IsPath(text), text);
     }
 
+    [Test]
+    public static void On_a_server_a_program_with_arguments_is_told_from_a_path()
+    {
+        foreach (var (text, path, args) in new (string, string, string?)[]
+                 {
+                     ("\"\\\\nas\\my tools\\setup.exe\" /S", @"\\nas\my tools\setup.exe", "/S"),
+                     (@"\\nas\tools\setup.exe /S", @"\\nas\tools\setup.exe", "/S"),
+                     (@"\\nas\my tools\setup.exe", @"\\nas\my tools\setup.exe", null),
+                     (@"\\nas\my files", @"\\nas\my files", null),
+                 })
+        {
+            var match = CommandResolver.Resolve(text);
+            Check.Equal((path, args), (match?.Entry.Path, match?.Entry.Arguments), text);
+            Check.Equal(true, match!.GoesFirst(text, []), text);
+        }
+    }
+
+    [Test]
+    public static void Only_programs_can_be_run_as_administrator()
+    {
+        foreach (var (text, can) in new[] { ("https://example.com", false), ("mailto:a@example.com", false), (@"\\nas\a.exe", true), (@"\\nas\docs", false) })
+            Check.Equal(can, CommandResolver.Resolve(text)!.Entry.CanRunAsAdmin, text);
+        Check.Equal(true, Command("winword", "winword.exe").Entry.CanRunAsAdmin, "by name");
+    }
+
     private static CommandMatch Command(string text, string file, string? args = null) =>
         new(new AppEntry("Run " + text, file, AppKind.Command, args), CommandResolver.LooksLikeArguments(args ?? ""), file);
 
@@ -329,6 +354,7 @@ public static class SearchTests
         Check.Equal(true, Command("ping", @"C:\Windows\System32\PING.EXE").GoesFirst("ping", []), "nothing else found");
         Check.Equal(false, Command("find my letter", @"C:\Windows\System32\find.exe", "my letter").GoesFirst("find my letter", []), "a search");
         Check.Equal(true, Command("ping 1.1.1.1", @"C:\Windows\System32\PING.EXE", "1.1.1.1").GoesFirst("ping 1.1.1.1", []), "with an address");
+        Check.Equal(false, Command("powershell 7", @"C:\x\powershell.exe", "7").GoesFirst("powershell 7", [Link("PowerShell 7 (x64)", @"C:\y\pwsh.exe")]), "a program with that name");
     }
 
     [Test]

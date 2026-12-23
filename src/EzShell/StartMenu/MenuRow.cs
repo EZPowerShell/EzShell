@@ -401,6 +401,7 @@ internal sealed class MenuRow : Border
     }
 
     private Point _pressedAt;
+    private bool PressedOnChevron => ChevronInvoked != null && _pressedAt.X >= ActualWidth - ChevronHitWidth;
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
@@ -410,7 +411,7 @@ internal sealed class MenuRow : Border
 
     private void StartDragIfMoved(MouseEventArgs e)
     {
-        if (!_pressed || DragStarted == null || e.LeftButton != MouseButtonState.Pressed) return;
+        if (!_pressed || DragStarted == null || PressedOnChevron || e.LeftButton != MouseButtonState.Pressed) return;
         var moved = e.GetPosition(this) - _pressedAt;
         if (Math.Abs(moved.X) < SystemParameters.MinimumHorizontalDragDistance
             && Math.Abs(moved.Y) < SystemParameters.MinimumVerticalDragDistance) return;
@@ -424,7 +425,7 @@ internal sealed class MenuRow : Border
         if (!_pressed) return;
         _pressed = false;
         e.Handled = true;
-        if (ChevronInvoked != null && e.GetPosition(this).X >= ActualWidth - ChevronHitWidth) ChevronInvoked();
+        if (PressedOnChevron) ChevronInvoked!();
         else Invoked?.Invoke();
     }
 

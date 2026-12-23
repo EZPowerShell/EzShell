@@ -59,9 +59,9 @@ internal static class PathCheck
         return driveType(root) != DriveType.NoRootDirectory && !exists(path);
     }
 
-    /// <summary>"C:\" for "C:\folder", null for anything without a drive letter.</summary>
+    /// <summary>"C:\" for "C:\folder" and "C:", null for anything without a drive letter.</summary>
     private static string? DriveRoot(string path) =>
-        path.Length >= 3 && path[1] == ':' && path[2] is '\\' or '/' && char.IsAsciiLetter(path[0]) ? path[..2] + '\\' : null;
+        path.Length >= 2 && path[1] == ':' && char.IsAsciiLetter(path[0]) && (path.Length == 2 || path[2] is '\\' or '/') ? path[..2] + '\\' : null;
 
     private static DriveType TypeOf(string root)
     {

@@ -113,7 +113,8 @@ internal sealed class AppEntry
     /// <summary>Windows has no "Run as administrator" for web links (.url) and ClickOnce apps (.appref-ms).</summary>
     public bool CanRunAsAdmin => Kind is AppKind.Program
         || (Kind is AppKind.Shortcut && Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
-        || (Kind is AppKind.Command && WithoutProgramExtension(Path) != Path);
+        // A colon further in than a drive's belongs to an address: https://example.com is no .com program.
+        || (Kind is AppKind.Command && WithoutProgramExtension(Path) != Path && Path.IndexOf(':') <= 1);
     public bool HasFileLocation => Kind is AppKind.Shortcut or AppKind.Program or AppKind.File;
 }
 

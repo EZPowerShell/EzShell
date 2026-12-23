@@ -20,14 +20,17 @@ internal sealed class FileSearch
     /// <summary>More rows than needed are asked for, because shortcuts and app data are dropped afterwards.</summary>
     private const int Fetch = 24;
     private static readonly TimeSpan TypingPause = TimeSpan.FromMilliseconds(180);
-    private const long RetryAfterFailureMs = 5 * 60_000;
+    // Names soon again: Windows starts its search service some minutes after sign-in.
+    private const long RetryNamesMs = 60_000, RetryContentsMs = 5 * 60_000;
+    /// <summary>Longer than the two timeouts of a query together. One that hangs anyway must not end file search for good.</summary>
+    private static readonly TimeSpan GiveUp = TimeSpan.FromSeconds(15);
 
     private readonly DispatcherTimer _pause;
     private readonly Action<string, List<AppEntry>> _found;
     private string _wanted = "";
     private bool _running;
     // Names and contents fail separately: a contents query can time out on a large index that finds names at once.
-    private long _namesFailed = -RetryAfterFailureMs, _contentsFailed = -RetryAfterFailureMs;
+    private long _namesFailed = -RetryNamesMs, _contentsFailed = -RetryContentsMs;
 
     /// <param name="found">
     /// Called on the UI thread with the searched text and all files found so far; the last time with
@@ -48,11 +51,11 @@ internal sealed class FileSearch
     {
         _wanted = text;
         _pause.Stop();
-        IsSearching = text.Trim().Length >= 2 && Words(text).Count > 0 && !FailedLately(_namesFailed);
+        IsSearching = text.Trim().Length >= 2 && Words(text).Count > 0 && !FailedLately(_namesFailed, RetryNamesMs);
         if (IsSearching) _pause.Start();
     }
 
-    private static bool FailedLately(long tick) => Environment.TickCount64 - tick < RetryAfterFailureMs;
+    private static bool FailedLately(long tick, long wait) => Environment.TickCount64 - tick < wait;
 
     private async void RunNext()
     {
@@ -62,11 +65,11 @@ internal sealed class FileSearch
         var files = new List<AppEntry>();
         try
         {
-            files = await Task.Run(() => Query(text, NameColumn, files));
-            if (files.Count < MaxResults && text == _wanted && !FailedLately(_contentsFailed))
+            files = await Task.Run(() => Query(text, NameColumn, files)).WaitAsync(GiveUp);
+            if (files.Count < MaxResults && text == _wanted && !FailedLately(_contentsFailed, RetryContentsMs))
             {
                 if (files.Count > 0) _found(text, files);
-                try { files = await Task.Run(() => Query(text, ContentsColumn, files)); }
+                try { files = await Task.Run(() => Query(text, ContentsColumn, files)).WaitAsync(GiveUp); }
                 catch (Exception ex)
                 {
                     _contentsFailed = Environment.TickCount64;

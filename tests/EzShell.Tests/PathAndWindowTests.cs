@@ -17,7 +17,7 @@ public static class PathAndWindowTests
         foreach (var (path, slow) in new[]
                  {
                      (@"C:\gone", false), (@"N:\x", true), ("N:/x", true), (@"\\srv\s", true), (@"\\?\C:\x", true),
-                     (@"Z:\x", true), (@"U:\x", false), ("relative", false), ("C:", false),
+                     (@"Z:\x", true), (@"U:\x", false), ("relative", false), ("C:", false), ("N:", true), ("N:x", false),
                  })
             Check.Equal(slow, PathCheck.MayBlock(path, Drive), path);
     }
@@ -28,7 +28,7 @@ public static class PathAndWindowTests
         foreach (var (path, missing) in new[]
                  {
                      (@"C:\gone", true), (@"C:\here", false), (@"N:\gone", false), (@"\\srv\gone", false),
-                     (@"U:\gone", false), ("relative", true),
+                     (@"U:\gone", false), ("relative", true), ("N:", false), ("U:", false),
                  })
             Check.Equal(missing, PathCheck.IsMissing(path, Drive, p => p.EndsWith("here")), path);
     }
