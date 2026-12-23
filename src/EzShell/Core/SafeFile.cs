@@ -9,10 +9,13 @@ namespace EzShell.Core;
 /// </summary>
 internal static class SafeFile
 {
-    /// <summary>Throws IOException / UnauthorizedAccessException when the file stays locked for <paramref name="seconds"/>.</summary>
+    /// <summary>
+    /// Throws IOException / UnauthorizedAccessException when the file stays locked for <paramref name="seconds"/>.
+    /// A file another program has open for writing counts as locked: it may be only half there.
+    /// </summary>
     public static string Read(string path, int seconds = 1) => Retry(seconds, () =>
     {
-        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         using var reader = new StreamReader(fs, Encoding.UTF8);
         return reader.ReadToEnd();
     });
@@ -37,7 +40,15 @@ internal static class SafeFile
         });
     }
 
-    private static T Retry<T>(int seconds, Func<T> action)
+    /// <summary>Does nothing when the file isn't there; throws when it stays locked.</summary>
+    public static void Delete(string path) => Retry(1, () =>
+    {
+        if (File.Exists(path)) File.Delete(path);
+        return true;
+    });
+
+    /// <summary>Tries again every 0.1 s while a file is locked.</summary>
+    public static T Retry<T>(int seconds, Func<T> action)
     {
         for (int attempt = 0; ; attempt++)
         {

@@ -219,6 +219,40 @@ public static class SettingsTests
         Check.Equal(text, File.ReadAllText(AppSettings.FilePath + ".bad"));
     }
 
+    [Test]
+    public static void A_file_that_is_still_being_written_is_not_taken_for_damaged()
+    {
+        TestData.Fresh();
+        string text = Json(Mine());
+        File.WriteAllText(AppSettings.FilePath, text[..(text.Length / 2)]);
+        using var rest = new Timer(_ => File.WriteAllText(AppSettings.FilePath, text), null, 300, Timeout.Infinite);
+        var s = AppSettings.Load();
+        Check.Equal(text, Json(s));
+        Check.True(!File.Exists(AppSettings.FilePath + ".bad"), "the file isn't damaged");
+    }
+
+    [Test]
+    public static void A_file_another_program_has_open_for_writing_counts_as_locked()
+    {
+        if (!OperatingSystem.IsWindows()) throw new SkipException("only Windows knows how others opened a file");
+        TestData.Fresh();
+        using var writer = new FileStream(AppSettings.FilePath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
+        Check.Throws<IOException>(() => SafeFile.Read(AppSettings.FilePath, seconds: 0), "reading");
+    }
+
+    [Test]
+    public static void A_file_with_a_bad_value_that_cannot_be_copied_is_never_overwritten()
+    {
+        TestData.Fresh();
+        string text = Edited(j => j["StartMenu"]!["Size"] = "Gigantic");
+        File.WriteAllText(AppSettings.FilePath, text);
+        Directory.CreateDirectory(AppSettings.FilePath + ".bad"); // in the way of the copy
+        var s = AppSettings.Load();
+        Check.Equal(true, s.FileWasLocked);
+        Check.Throws<IOException>(s.Save, "Save without a copy of the original");
+        Check.Equal(text, File.ReadAllText(AppSettings.FilePath));
+    }
+
     // Takes about 5 seconds: Load waits that long for the other program to let go.
     [Test]
     public static void A_locked_settings_file_is_never_overwritten()

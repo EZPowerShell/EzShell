@@ -163,36 +163,52 @@ public sealed class AppSettings
     public event EventHandler? Saved;
 
     /// <summary>
-    /// The settings file is there but another program kept it locked, so these are the defaults. It may well be
-    /// fine: Save() refuses to replace it, and nothing may treat this as a first run.
+    /// The settings file is there but another program kept it locked, so these are the defaults (or it was damaged
+    /// and couldn't be copied first). It may well be fine: Save() refuses to replace it, and nothing may treat this
+    /// as a first run.
     /// </summary>
     [JsonIgnore]
     public bool FileWasLocked { get; private set; }
 
     public static AppSettings Load()
     {
-        string json;
+        List<string> dropped;
+        AppSettings? loaded;
+        AppSettings? Read() => Parse(SafeFile.Read(FilePath, seconds: 5), dropped = new());
         try
         {
             if (!File.Exists(FilePath)) return new AppSettings();
             // Worth a wait: the alternative is a whole session without the user's settings.
-            json = SafeFile.Read(FilePath, seconds: 5);
+            loaded = Read();
+            // Not complete: perhaps another program (a sync or backup tool) is just writing it.
+            for (int i = 0; loaded == null && i < 10; i++)
+            {
+                Thread.Sleep(100);
+                loaded = Read();
+            }
         }
         catch (Exception ex)
         {
             Log.Error("settings.json couldn't be opened; using defaults until EzShell is started again", ex);
             return new AppSettings { FileWasLocked = true };
         }
-        var dropped = new List<string>();
-        var loaded = Parse(json, dropped);
         if (loaded != null && dropped.Count == 0) return loaded;
         Log.Error(loaded == null ? "settings.json is damaged; using defaults"
             : "settings.json has values this version can't use; using the default for " + string.Join(", ", dropped));
-        // Keep the original for inspection: the next Save() replaces it.
-        try { File.Copy(FilePath, FilePath + ".bad", overwrite: true); } catch { }
         // Starting over like a first run changes nothing in Windows: the Explorer values stay null until the
         // settings window reads them from Windows.
-        return loaded ?? new AppSettings();
+        loaded ??= new AppSettings();
+        // Keep the original for inspection: the next Save() replaces it. So without a copy there is no saving.
+        try
+        {
+            SafeFile.Retry(1, () => { File.Copy(FilePath, FilePath + ".bad", overwrite: true); return true; });
+        }
+        catch (Exception ex)
+        {
+            Log.Error("settings.json couldn't be copied, so it stays as it is until EzShell is started again", ex);
+            loaded.FileWasLocked = true;
+        }
+        return loaded;
     }
 
     /// <summary>
@@ -296,7 +312,7 @@ public sealed class AppSettings
     public void Save()
     {
         if (FileWasLocked)
-            throw new IOException("another program was using EzShell's settings file when EzShell started. Exit EzShell and start it again to get your settings back.");
+            throw new IOException("EzShell couldn't read its settings file when it started. Exit EzShell and start it again to get your settings back.");
         SafeFile.Write(FilePath, JsonSerializer.Serialize(this, JsonOptions));
         Saved?.Invoke(this, EventArgs.Empty);
     }
