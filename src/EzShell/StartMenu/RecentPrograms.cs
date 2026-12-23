@@ -15,7 +15,7 @@ internal sealed class RecentItem
 
 /// <summary>
 /// Tracks launches made through the menu in %AppData%\EzShell\recent.json.
-/// Used from the UI thread; saving happens on the thread pool.
+/// Safe from any thread (a program on a server is started off the UI thread); saving happens on the thread pool.
 /// </summary>
 internal sealed class RecentPrograms
 {
