@@ -18,10 +18,10 @@ public sealed record SettingsImport(AppSettings Settings, int NetworkItems, int 
         bool Has(string section, string? name = null) =>
             root is JsonObject o && o[section] is JsonObject s && (name == null || s.ContainsKey(name));
         if (!Has("General", "RunAtStartup") || !Has("StartMenu", "WinKeyOpens") || !Has("Taskbar") || !Has("Explorer"))
-            throw new InvalidDataException("This isn't a settings file exported from EzShell.");
+            throw new InvalidDataException(L.T("This isn't a settings file exported from EzShell."));
 
         var unknown = new List<string>();
-        var s = AppSettings.Parse(text, unknown) ?? throw new InvalidDataException("The file is damaged.");
+        var s = AppSettings.Parse(text, unknown) ?? throw new InvalidDataException(L.T("The file is damaged."));
 
         // How EzShell starts, updates and what may control it stays as it is on this PC: the file may come from
         // another PC, or from someone else.
@@ -59,11 +59,13 @@ public sealed record SettingsImport(AppSettings Settings, int NetworkItems, int 
         {
             var parts = new List<string>();
             if (NetworkItems > 0)
-                parts.Add((NetworkItems == 1 ? "1 pinned program or folder was" : $"{NetworkItems} pinned programs or folders were")
-                    + " left out, because they are on a network. Add them again on this PC if you need them.");
+                parts.Add(NetworkItems == 1
+                    ? L.T("1 pinned program or folder was left out, because it is on a network. Add it again on this PC if you need it.")
+                    : L.F("{0} pinned programs or folders were left out, because they are on a network. Add them again on this PC if you need them.", NetworkItems));
             if (UnknownValues > 0)
-                parts.Add((UnknownValues == 1 ? "1 setting in the file isn't" : $"{UnknownValues} settings in the file aren't")
-                    + " known to this version of EzShell, so the default is used instead.");
+                parts.Add(UnknownValues == 1
+                    ? L.T("1 setting in the file isn't known to this version of EzShell, so the default is used instead.")
+                    : L.F("{0} settings in the file aren't known to this version of EzShell, so the default is used instead.", UnknownValues));
             return parts.Count == 0 ? null : string.Join("\n\n", parts);
         }
     }

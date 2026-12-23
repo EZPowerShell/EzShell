@@ -8,6 +8,7 @@ By taking part you agree to the [Code of Conduct](CODE_OF_CONDUCT.md). Contribut
 
 - **Test it.** Work through [TESTING.md](TESTING.md) on your PC and report what fails. This is the most useful thing right now.
 - **Report a bug.** Use the [bug report form](https://github.com/EZPowerShell/EzShell/issues/new/choose). Paste the text from **About → Copy diagnostic info**, and attach `%AppData%\EzShell\ezshell.log` if you can.
+- **Check a translation.** The German, Spanish and French texts were written by an AI model. If you speak one of them, [read how to correct it](src/EzShell/Languages/README.md) or add another language.
 - **Suggest a feature.** Use the feature request form. Read [What EzShell won't do](#what-ezshell-wont-do) first.
 - **Report a security problem.** Privately, as described in [SECURITY.md](SECURITY.md). Never in a public issue.
 

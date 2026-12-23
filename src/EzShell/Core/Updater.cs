@@ -87,7 +87,7 @@ public static class Updater
         if (Interlocked.CompareExchange(ref s_busy, 1, 0) != 0) return Available;
         try
         {
-            Set(UpdateStatus.Checking, "Checking for updates…");
+            Set(UpdateStatus.Checking, L.T("Checking for updates…"));
             var found = await FindNewerAsync(channel).ConfigureAwait(false);
             LastChecked = DateTime.Now;
             Available = found;
@@ -98,22 +98,22 @@ public static class Updater
             }
             else
             {
-                Set(UpdateStatus.UpToDate, $"You have the newest version ({CurrentVersion}).");
+                Set(UpdateStatus.UpToDate, L.F("You have the newest version ({0}).", CurrentVersion));
             }
             return found;
         }
         catch (Exception ex)
         {
             Log.Warn($"Update check failed: {ex.Message}");
-            Set(UpdateStatus.Failed, FriendlyError(ex, "Couldn't check for updates"));
+            Set(UpdateStatus.Failed, FriendlyError(ex, L.T("Couldn't check for updates")));
             return null;
         }
         finally { Interlocked.Exchange(ref s_busy, 0); }
     }
 
     internal static string AvailableMessage(UpdateInfo info, string current) => info.IsOlder
-        ? $"{info.Version} is the newest version of the kind you picked, but it's older than the one you have ({current}). Install it only if you want to go back."
-        : $"EzShell {info.Version} is available. You have {current}.";
+        ? L.F("{0} is the newest version of the kind you picked, but it's older than the one you have ({1}). Install it only if you want to go back.", info.Version, current)
+        : L.F("EzShell {0} is available. You have {1}.", info.Version, current);
 
     /// <summary>How long to wait for the next automatic check after this many failed ones in a row. A PC that was
     /// offline at sign-in shouldn't wait a day, but one that stays offline is soon left alone.</summary>
@@ -223,7 +223,7 @@ public static class Updater
         if (Interlocked.CompareExchange(ref s_busy, 1, 0) != 0) return false;
         try
         {
-            Set(UpdateStatus.Downloading, $"Downloading EzShell {info.Version}…");
+            Set(UpdateStatus.Downloading, L.F("Downloading EzShell {0}…", info.Version));
             string path;
             for (int attempt = 1; ; attempt++)
             {
@@ -231,7 +231,7 @@ public static class Updater
                 Available = found;
                 if (found == null)
                 {
-                    Set(UpdateStatus.UpToDate, $"EzShell {info.Version} isn't offered any more. You have the newest version ({CurrentVersion}).");
+                    Set(UpdateStatus.UpToDate, L.F("EzShell {0} isn't offered any more. You have the newest version ({1}).", info.Version, CurrentVersion));
                     return false;
                 }
                 if (found.IsOlder && !info.IsOlder)
@@ -241,7 +241,7 @@ public static class Updater
                     return false;
                 }
                 info = found;
-                Set(UpdateStatus.Downloading, $"Downloading EzShell {info.Version}…");
+                Set(UpdateStatus.Downloading, L.F("Downloading EzShell {0}…", info.Version));
                 try
                 {
                     path = await DownloadAsync(info).ConfigureAwait(false);
@@ -254,7 +254,7 @@ public static class Updater
                 }
             }
 
-            Set(UpdateStatus.Installing, $"Installing EzShell {info.Version}. EzShell will restart…");
+            Set(UpdateStatus.Installing, L.F("Installing EzShell {0}. EzShell will restart…", info.Version));
             Log.Info($"Installing update {info.Version} from {path}");
             // /VERYSILENT: no wizard. The installer runs "EzShell.exe --exit" to close this copy and, because it
             // is silent, starts the new one when it's done, or this one again if it fails (see installer\EzShell.iss).
@@ -270,7 +270,7 @@ public static class Updater
         {
             Log.Warn($"Update to {info.Version} failed: {ex}");
             DeleteDownloads();
-            Set(UpdateStatus.Failed, FriendlyError(ex, "Couldn't install the update"));
+            Set(UpdateStatus.Failed, FriendlyError(ex, L.T("Couldn't install the update")));
             return false;
         }
         finally { Interlocked.Exchange(ref s_busy, 0); }
@@ -284,17 +284,17 @@ public static class Updater
 
         string sums = Encoding.UTF8.GetString(await GetBytesAsync(info.SumsUrl).ConfigureAwait(false));
         string expected = ExpectedHash(sums, info.SetupName)
-            ?? throw new InvalidDataException($"SHA256SUMS.txt has no line for {info.SetupName}.");
+            ?? throw new InvalidDataException(L.F("SHA256SUMS.txt has no line for {0}.", info.SetupName));
 
         string path = Path.Combine(UpdatesDir, info.SetupName);
         long written = await DownloadToFileAsync(info.SetupUrl, path).ConfigureAwait(false);
         if (info.SetupSize > 0 && written != info.SetupSize)
-            throw new InvalidDataException("The download is incomplete.");
+            throw new InvalidDataException(L.T("The download is incomplete."));
         string actual;
         await using (var fs = File.OpenRead(path))
             actual = Convert.ToHexString(await SHA256.HashDataAsync(fs).ConfigureAwait(false));
         if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("The download doesn't match its published checksum.");
+            throw new InvalidDataException(L.T("The download doesn't match its published checksum."));
         return path;
     }
 
@@ -308,8 +308,8 @@ public static class Updater
                 await setup.WaitForExitAsync().ConfigureAwait(false);
                 await Task.Delay(TimeSpan.FromSeconds(5)).ConfigureAwait(false); // we may be closing right now
                 Log.Warn($"The installer of {version} ended with exit code {setup.ExitCode}, and EzShell is still running. See {SetupLog}");
-                if (setup.ExitCode == 0) Set(UpdateStatus.UpToDate, $"EzShell {version} is installed. Exit EzShell and start it again to use it.");
-                else Set(UpdateStatus.Failed, $"Couldn't install EzShell {version}. Details are in {SetupLog}.");
+                if (setup.ExitCode == 0) Set(UpdateStatus.UpToDate, L.F("EzShell {0} is installed. Exit EzShell and start it again to use it.", version));
+                else Set(UpdateStatus.Failed, L.F("Couldn't install EzShell {0}. Details are in {1}.", version, SetupLog));
             }
         }
         catch (Exception ex) { Log.Error("Watching the installer failed", ex); }
@@ -431,11 +431,11 @@ public static class Updater
 
     private static string FriendlyError(Exception ex, string what) => ex switch
     {
-        UpdateHttpException { Status: 404 } => $"{what}: the files weren't found on GitHub. Try again later.",
-        UpdateHttpException { Status: 403 or 429 } => $"{what}: GitHub is limiting requests. Try again in an hour.",
-        HttpRequestException or TaskCanceledException => $"{what}: no connection to GitHub.",
+        UpdateHttpException { Status: 404 } => what + ": " + L.T("the files weren't found on GitHub. Try again later."),
+        UpdateHttpException { Status: 403 or 429 } => what + ": " + L.T("GitHub is limiting requests. Try again in an hour."),
+        HttpRequestException or TaskCanceledException => what + ": " + L.T("no connection to GitHub."),
         InvalidDataException => $"{what}: {ex.Message}",
-        _ => $"{what}. Details are in the log.",
+        _ => what + ". " + L.T("Details are in the log."),
     };
 
     private static void Set(UpdateStatus status, string message)

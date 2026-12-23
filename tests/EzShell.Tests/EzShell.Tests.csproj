@@ -14,9 +14,9 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\EzShell\EzShell.csproj" />
   </ItemGroup>
-  <!-- Start on the base runtime alone. The logic under test doesn't need WPF, and Linux and macOS don't have it.
-       A test that touches a WPF type would fail there: such things belong in tests/windows.ps1. -->
-  <Target Name="StartWithoutWpf" BeforeTargets="GenerateBuildRuntimeConfigurationFiles">
+  <!-- Linux and macOS don't have WPF, so there the tests start on the base runtime alone. A test that touches a WPF
+       type skips itself there (see MenuThemeTests); using the app's windows belongs in tests/windows.ps1. -->
+  <Target Name="StartWithoutWpf" BeforeTargets="GenerateBuildRuntimeConfigurationFiles" Condition="!$([MSBuild]::IsOSPlatform('Windows'))">
     <ItemGroup>
       <RuntimeFramework Remove="Microsoft.WindowsDesktop.App" />
     </ItemGroup>

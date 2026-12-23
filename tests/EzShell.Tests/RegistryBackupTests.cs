@@ -165,7 +165,7 @@ public static class RegistryBackupTests
         using (new FileStream(RegistryBackup.FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
             r = TweakEngine.RestoreAll();
         Check.Equal(false, r.Complete);
-        Check.True(r.Message!.Contains("another program"), r.Message);
+        Check.True(r.Message!.Contains("Another program"), r.Message);
         Check.True(File.Exists(RegistryBackup.FilePath), "the backup was moved or deleted");
     }
 
@@ -177,7 +177,7 @@ public static class RegistryBackupTests
         var r = TweakEngine.RestoreAll();
         Check.Equal(new RestoreResult(0, 1), r);
         Check.Equal(false, r.Complete);
-        Check.Equal("One Windows setting couldn't be put back. EzShell still has the saved values, so you can try again.", r.Message);
+        Check.Equal("One Windows setting couldn't be put back. EzShell still has the saved value, so you can try again.", r.Message);
         Check.List(new[] { "a" }, Recorded());
         Check.True(File.Exists(Copy), "the second copy is kept too");
     }

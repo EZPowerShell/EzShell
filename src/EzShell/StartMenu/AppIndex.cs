@@ -656,7 +656,7 @@ internal sealed class AppIndex : IDisposable
         return results.Select(e =>
             names[e.Name].Count() < 2 ? e.Name
             : e.Folder != null ? $"{e.Name} ({e.Folder})"
-            : IsStorePackage(e.Path) ? $"{e.Name} (Store app)" : e.Name).ToList();
+            : IsStorePackage(e.Path) ? L.F("{0} (Store app)", e.Name) : e.Name).ToList();
     }
 
     public static int Score(AppEntry e, string q, string[] tokens)
@@ -766,10 +766,14 @@ internal static class SettingsCatalog
     private const string SettingsIcon = @"shell:AppsFolder\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
 
     private static AppEntry S(string name, string uri, params string[] kw) =>
-        new(name, uri, AppKind.Setting, iconPath: SettingsIcon) { Keywords = kw };
+        new(L.T(name), uri, AppKind.Setting, iconPath: SettingsIcon) { Keywords = WithEnglish(name, kw) };
 
     private static AppEntry C(string name, string exe, string? args, params string[] kw) =>
-        new(name, exe, AppKind.Setting, args, ResolveIcon(exe)) { Keywords = kw };
+        new(L.T(name), exe, AppKind.Setting, args, ResolveIcon(exe)) { Keywords = WithEnglish(name, kw) };
+
+    /// <summary>A translated entry is still found by its English name: guides on the web use those.</summary>
+    private static string[] WithEnglish(string name, string[] keywords) =>
+        L.T(name) == name ? keywords : keywords.Append(AppEntry.Fold(name)).ToArray();
 
     /// <summary>regedit.exe lives in %windir%, not System32; fall back to it so the icon is found.</summary>
     private static string ResolveIcon(string exe)

@@ -149,6 +149,8 @@ public sealed class ExplorerSettings
 
 public sealed class GeneralSettings
 {
+    /// <summary>A code from <see cref="L.Available"/>; empty = the language Windows is shown in.</summary>
+    public string Language { get; set; } = "";
     public bool RunAtStartup { get; set; } = true;
     public bool ShowTrayIcon { get; set; } = true;
     /// <summary>Give memory back to Windows when EzShell is idle (Start menu closed).</summary>
@@ -315,6 +317,7 @@ public sealed class AppSettings
         if (!Enum.IsDefined(StartMenu.PowerButtonAction)) StartMenu.PowerButtonAction = PowerAction.ShutDown;
         if (!Enum.IsDefined(Taskbar.WheelVolume)) Taskbar.WheelVolume = WheelVolumeMode.Off;
         if (!Enum.IsDefined(StartMenu.Size)) StartMenu.Size = MenuSize.Normal;
+        if (!L.Available.Any(l => l.Code == General.Language)) General.Language = "";
         if (!Enum.IsDefined(Taskbar.Appearance)) Taskbar.Appearance = TaskbarAppearance.Default;
         if (!Enum.IsDefined(General.UpdateChannel)) General.UpdateChannel = UpdateChannel.Auto;
 
@@ -342,7 +345,7 @@ public sealed class AppSettings
     public void Save()
     {
         if (FileWasLocked)
-            throw new IOException("EzShell couldn't read its settings file when it started. Exit EzShell and start it again to get your settings back.");
+            throw new IOException(L.T("EzShell couldn't read its settings file when it started. Exit EzShell and start it again to get your settings back."));
         SafeFile.Write(FilePath, JsonSerializer.Serialize(this, JsonOptions));
         Saved?.Invoke(this, EventArgs.Empty);
     }

@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using EzShell.Core;
 
 namespace EzShell.Settings;
 
@@ -39,7 +40,7 @@ public class SettingRow : ContentControl
 
     public static readonly DependencyProperty MayNotWorkNoteProperty =
         DependencyProperty.Register(nameof(MayNotWorkNote), typeof(string), typeof(SettingRow),
-            new PropertyMetadata("Might not work on every version of Windows."));
+            new PropertyMetadata(L.T("Might not work on every version of Windows.")));
 
     public static readonly DependencyProperty IsHighlightedProperty =
         DependencyProperty.Register(nameof(IsHighlighted), typeof(bool), typeof(SettingRow), new PropertyMetadata(false));
@@ -63,7 +64,7 @@ public class SettingRow : ContentControl
     /// Toggles have no label of their own; give the hosted control the row title for screen readers, and the
     /// description as its help text. Names the page sets itself are left alone.
     /// </summary>
-    private void NameContent()
+    internal void NameContent()
     {
         if (Content is not DependencyObject control) return;
         // A button is known by its own text, which can change ("Check now", "Install 1.2"). It only takes the title
@@ -71,7 +72,7 @@ public class SettingRow : ContentControl
         bool ownName = control is Button { Content: string text } && !Title.Contains(text.TrimEnd('.'), StringComparison.OrdinalIgnoreCase);
         string name = ownName ? "" : Title;
         string help = ownName ? $"{Title}. {Description}".TrimEnd() : Description;
-        if (NeedsRestart) help = $"{help} Takes effect after Explorer restarts.".TrimStart();
+        if (NeedsRestart) help = $"{help} {L.T("Takes effect after Explorer restarts.")}".TrimStart();
         if (AutomationProperties.GetName(control) == _givenName) AutomationProperties.SetName(control, _givenName = name);
         if (AutomationProperties.GetHelpText(control) == _givenHelp) AutomationProperties.SetHelpText(control, _givenHelp = help);
     }

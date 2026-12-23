@@ -57,7 +57,7 @@ public static class TweakEngine
     {
         new Tweak
         {
-            Id = ClassicMenuId, Name = "Classic context menu", NeedsRestart = true,
+            Id = ClassicMenuId, Name = L.T("Classic context menu"), NeedsRestart = true,
             Switch = e => e.ClassicContextMenu,
             Ops = on => new[] { NewMenuClsid, NewMenuClsid2 }
                 .Select(c => on ? Op.BlockClass(c) : Op.UnblockClass(c)).ToArray(),
@@ -67,21 +67,21 @@ public static class TweakEngine
         },
         new Tweak
         {
-            Id = "explorer.hidehome", Name = "Hide Home in navigation pane", NeedsRestart = true,
+            Id = "explorer.hidehome", Name = L.T("Hide Home in navigation pane"), NeedsRestart = true,
             Switch = e => e.HideHomeInNavPane,
             Ops = on => Dword(HomeClsid, PinnedValue, 0, on),
             Capture = s => s.Explorer.HideHomeInNavPane = RegIo.GetDword(HomeClsid, PinnedValue) == 0,
         },
         new Tweak
         {
-            Id = "explorer.hidegallery", Name = "Hide Gallery in navigation pane", NeedsRestart = true,
+            Id = "explorer.hidegallery", Name = L.T("Hide Gallery in navigation pane"), NeedsRestart = true,
             Switch = e => e.HideGalleryInNavPane,
             Ops = on => Dword(GalleryClsid, PinnedValue, 0, on),
             Capture = s => s.Explorer.HideGalleryInNavPane = RegIo.GetDword(GalleryClsid, PinnedValue) == 0,
         },
         new Tweak
         {
-            Id = "explorer.websearch", Name = "Web search in Start", NeedsRestart = true,
+            Id = "explorer.websearch", Name = L.T("Web search in Start"), NeedsRestart = true,
             Switch = e => e.DisableWebSearchInStart,
             // HKCU\Software\Policies is read-only for standard users, so use the per-user Search values.
             Ops = on => new[] { "BingSearchEnabled", "CortanaConsent" }.SelectMany(n => Dword(SearchKey, n, 0, on)).ToArray(),
@@ -89,14 +89,14 @@ public static class TweakEngine
         },
         new Tweak
         {
-            Id = "explorer.classicalttab", Name = "Classic Alt+Tab", NeedsRestart = true,
+            Id = "explorer.classicalttab", Name = L.T("Classic Alt+Tab"), NeedsRestart = true,
             Switch = e => e.ClassicAltTab,
             Ops = on => Dword(ExplorerKey, "AltTabSettings", 1, on),
             Capture = s => s.Explorer.ClassicAltTab = RegIo.GetDword(ExplorerKey, "AltTabSettings") == 1,
         },
         new Tweak
         {
-            Id = "taskbar.lastactiveclick", Name = "Taskbar button opens the last used window", NeedsRestart = true,
+            Id = "taskbar.lastactiveclick", Name = L.T("Taskbar button opens the last used window"), NeedsRestart = true,
             Switch = e => e.LastActiveClick,
             Ops = on => Dword(AdvancedKey, "LastActiveClick", 1, on),
             Capture = s => s.Explorer.LastActiveClick = RegIo.GetDword(AdvancedKey, "LastActiveClick") == 1,
@@ -160,18 +160,18 @@ public static class TweakEngine
                 {
                     Log.Warn($"Tweak '{t.Id}' blocked: {ex.Message}");
                     result.Failures.Add(new TweakFailure(t.Id, t.Name,
-                        $"{t.Name}: couldn't change — Windows blocks this value, so it stays as Windows has it"));
+                        L.F("{0}: not changed. Windows blocks this setting.", t.Name)));
                 }
                 catch (BackupException ex)
                 {
                     Log.Error($"Tweak '{t.Id}' not applied", ex);
-                    result.Failures.Add(new TweakFailure(t.Id, t.Name, $"{t.Name}: not changed, because {ex.Message}."
-                        + (ex.Damaged ? " \"Restore all Windows defaults\" on the Advanced page lets it start over." : "")));
+                    result.Failures.Add(new TweakFailure(t.Id, t.Name, L.F("{0}: not changed. {1}", t.Name, ex.Message)
+                        + (ex.Damaged ? " " + L.T("\"Restore all Windows defaults\" on the Advanced page lets it start over.") : "")));
                 }
                 catch (Exception ex)
                 {
                     Log.Error($"Tweak '{t.Id}' failed", ex);
-                    result.Failures.Add(new TweakFailure(t.Id, t.Name, $"{t.Name}: couldn't change ({ex.Message})"));
+                    result.Failures.Add(new TweakFailure(t.Id, t.Name, L.F("{0}: not changed. {1}", t.Name, ex.Message)));
                 }
             }
         }
@@ -241,7 +241,7 @@ public static class TweakEngine
     private static RestoreResult RestoreFailed(string what, Exception ex)
     {
         Log.Error(what + " failed", ex);
-        return new RestoreResult(0, 0, ex is BackupException ? ex.Message : "something went wrong (details are in the log)");
+        return new RestoreResult(0, 0, ex is BackupException ? ex.Message : L.T("Something went wrong. Details are in the log."));
     }
 
     /// <summary>Every (key\name) value and COM class key a tweak can touch.</summary>

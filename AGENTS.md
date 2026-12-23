@@ -17,6 +17,7 @@ EzShell is a Windows 11 tray app (C#, .NET 10, WPF, plus WinForms for the tray i
 |---|---|
 | `App.xaml.cs` | Entry point, single instance, tray icon, command-line switches (`--settings`, `--exit`, `--restore`). |
 | `Core/AppSettings.cs` | All settings, saved as JSON in `%AppData%\EzShell\settings.json`. `Normalize()` repairs bad or old files. |
+| `Core/L.cs`, `Languages/` | Translations. The English text is the key: `L.T("text")`, or `L.F("text {0}", value)`. `L.Apply` translates the plain texts in `SettingsWindow.xaml`; inside a template use `{core:T 'text'}`. |
 | `Core/SafeFile.cs` | Reads and writes files that another program may have locked. |
 | `Core/SettingsImport.cs` | Checks imported settings files. |
 | `Core/Updater.cs` | The only network code (GitHub releases). |
@@ -36,7 +37,7 @@ EzShell is a Windows 11 tray app (C#, .NET 10, WPF, plus WinForms for the tray i
 4. If it changes a Windows value, add a `Tweak` in `TweakEngine`, which backs up the original value for you. Its setting is `bool?`: `null` means "leave Windows alone". Write only when the user flips the switch, never at startup.
 5. Add it to `DiagnosticInfo()` in `SettingsWindow.xaml.cs`, a row or note in `README.md`, and checks in `TESTING.md`.
 
-Settings text is for non-technical users: short, plain sentences, saying what the user sees.
+Settings text is for non-technical users: short, plain sentences, saying what the user sees. Put every text users see through `L.T` or `L.F` (log lines stay English), and update `Languages/*.json` when you add or change one ([how](src/EzShell/Languages/README.md)). Don't build sentences from parts.
 
 ## Rules that block a merge
 

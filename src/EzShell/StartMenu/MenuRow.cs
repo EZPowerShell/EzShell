@@ -5,6 +5,7 @@ using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using EzShell.Core;
 
 namespace EzShell.StartMenu;
 
@@ -295,10 +296,10 @@ internal sealed class MenuRow : Border
 
     public static string Describe(string name, bool? expanded, bool submenu, bool unavailable, int position, int count, bool isNew = false) =>
         name
-        + (isNew ? ", new" : "")
-        + (unavailable ? ", no longer available" : "")
-        + (expanded switch { true => ", expanded", false => ", collapsed", null => submenu ? ", submenu" : "" })
-        + (position > 0 ? $", {position} of {count}" : "");
+        + (isNew ? ", " + L.T("new") : "")
+        + (unavailable ? ", " + L.T("no longer available") : "")
+        + (expanded switch { true => ", " + L.T("expanded"), false => ", " + L.T("collapsed"), null => submenu ? ", " + L.T("submenu") : "" })
+        + (position > 0 ? ", " + L.F("{0} of {1}", position, count) : "");
 
     /// <summary>Only runs when a screen reader or another automation client asks for the row.</summary>
     protected override AutomationPeer OnCreateAutomationPeer() => new Peer(this);
@@ -315,7 +316,7 @@ internal sealed class MenuRow : Border
         protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.MenuItem;
         protected override string GetClassNameCore() => nameof(MenuRow);
         protected override string GetNameCore() => _row.SpokenName;
-        protected override string GetHelpTextCore() => _row.IsUnavailable ? "No longer available" : "";
+        protected override string GetHelpTextCore() => _row.IsUnavailable ? L.T("No longer available") : "";
         protected override List<AutomationPeer>? GetChildrenCore() => null; // name and glyph are not items of their own
 
         private bool HasSubmenu => _row.OpenSubmenuFromKeyboard != null;

@@ -32,12 +32,29 @@ Windows SmartScreen will warn because the installer is unsigned: choose **More i
 | Start menu | Windows 7-style two-column menu: pinned and recent programs with the files you last opened in them, All Programs tree with new programs highlighted, right-column folders and system links (shown or hidden; folders and This PC also as a cascading menu), plus your own folders as links or cascading menus, power button with Sleep, Restart, Sign out, Lock and others. Drag a program to the top of the menu to pin it, or drag pins to reorder them. Opens from the Win key and the taskbar Start button. **Shift+Win** or **Shift+click** opens the normal Windows Start. Works with Narrator and contrast themes. |
 | Search | Type to find programs (by name or file name, such as `cmd` or `winword`), Windows Settings pages, and your files and folders. Runs commands and opens paths and addresses too, like the Run box: `ping 1.1.1.1`, `%temp%`, `\\server\share`. |
 | Menu colors | Follows your Windows theme and accent color. Or choose blue glass in the style of Windows 7, classic gray, or your own colors. |
-| Taskbar | Scroll the mouse wheel over the taskbar (or just the clock and tray area) to change the volume; middle-click the clock area to mute; hide the taskbar only while a window is maximized; transparent, acrylic or blur appearance (experimental). All of these are off until you turn them on; muting needs volume scrolling on. |
-| Explorer | Classic (full) right-click menus (some Windows versions ignore this), hide Home or Gallery in the left pane, no web results in search. |
-| Switching windows | Click a program's taskbar button to open its last used window; classic icon-grid Alt+Tab (before Windows 11 24H2). |
+| Taskbar | Scroll the mouse wheel over the taskbar (or just the clock and tray area) to change the volume; middle-click the clock area to mute; hide the taskbar only while a window is maximized; transparent, acrylic or blur style (experimental). All of these are off until you turn them on; muting needs volume scrolling on. |
+| Explorer | Classic (full) right-click menus, hide Home or Gallery in the left pane, no web results in search. |
+| Switching windows | Click a program's taskbar button to open its last used window; classic icon-grid Alt+Tab. |
 | Settings | Each feature has its own switch. Changes apply as you make them, with Undo, Revert all, Reset page, search (Ctrl+F) and a live Start menu preview. Links open the matching Windows Settings page for related options Windows controls. Open it from the tray icon, the Start menu's **EzShell settings** link or the **EzShell Settings** shortcut. |
+| Languages | English, German, Spanish and French: the language Windows is shown in, or the one you pick under **Advanced**. The three translations were written by an AI model and need [a native speaker's check](src/EzShell/Languages/README.md). |
 | Lightweight | No timers or polling when idle unless a feature needs them. No Windows setting is changed at startup; EzShell only renews its own start-at-sign-in entry. The Start menu is built on first use and frees its memory after a few idle minutes (**Advanced → Trim memory when idle**). |
 | Safety | EzShell records the original value before changing it. **Advanced → Restore all Windows defaults** or uninstalling puts it back. |
+
+## Depends on your Windows version
+
+Some Windows updates take away what a feature relies on. EzShell says so in its settings where it can tell.
+
+- **Classic right-click menus:** Windows updates since November 2026 (KB5132061) need a second registry value. EzShell writes it too, but Microsoft doesn't document it, so a later update may change it again.
+- **Classic Alt+Tab** only works before Windows 11 24H2.
+- **Taskbar style** has no visible effect on current Windows 11 versions, because Windows draws the taskbar background itself.
+- **No web results in search:** newer Windows versions have their own switch for this. Use that one if you have it.
+
+## Known limits
+
+- Windows' own Start still opens when you tap Start with touch or a pen, use the Win key on the on-screen keyboard, or press Win while a program running as administrator is in front.
+- In a Remote Desktop, VMware, Hyper-V, VirtualBox, Citrix desktop or Parsec window, the Win key goes to the other PC.
+- File search uses the Windows search index, so it only finds what Windows indexes.
+- Hiding the taskbar for a maximized window hides it on every screen: Windows has one auto-hide option for all of them.
 
 ## Works alongside Windows
 
@@ -50,7 +67,6 @@ Taskbar labels and icon sizes, Windows 7 tray, restyled Explorer command bar and
 ## Troubleshooting
 
 - The log is at `%AppData%\EzShell\ezshell.log` (**About → Open log folder**).
-- Windows' own Start still opens when you tap Start with touch or a pen, use the Win key on the on-screen keyboard, or press Win while a program running as administrator is in front.
 - **Sleep** and **Hibernate** appear only if your PC supports them. If your power button is set to one it can't do, it shows **Shut down**.
 - If you start EzShell as administrator, it restarts itself with normal rights.
 - If the Win key or Start button stops opening the menu, right-click the tray icon and choose **Exit EzShell**: Windows' own Start comes back at once.

@@ -54,7 +54,7 @@ internal static class Launcher
         catch (Exception ex)
         {
             Log.Error($"Launching '{LogName(target)}' failed: {Reason(ex)}");
-            TellUser($"{name ?? LogName(target)} couldn't be opened.\n\n{Reason(ex)}");
+            TellUser(L.F("{0} couldn't be opened.\n\n{1}", name ?? LogName(target), Reason(ex)));
             return false;
         }
     }
@@ -97,7 +97,7 @@ internal static class Launcher
         catch (Exception ex)
         {
             Log.Error($"explorer.exe {argument} failed", ex);
-            TellUser($"Explorer couldn't be opened.\n\n{Reason(ex)}");
+            TellUser(L.F("Explorer couldn't be opened.\n\n{0}", Reason(ex)));
         }
     }
 
@@ -122,7 +122,7 @@ internal static class Launcher
 
     public static void SearchInExplorer(string text)
     {
-        Launch("search-ms:query=" + Uri.EscapeDataString(text), name: "The search in File Explorer");
+        Launch("search-ms:query=" + Uri.EscapeDataString(text), name: L.T("The search in File Explorer"));
     }
 
     private static string Quote(string s) => s.Contains(' ') || s.Contains(',') ? "\"" + s + "\"" : s;

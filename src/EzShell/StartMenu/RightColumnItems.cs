@@ -123,20 +123,20 @@ internal static class RightColumnItems
         return new[]
         {
             new RightItemDef("UserFolder", UserInfo.DisplayNameOrUser, 0, OpenFolder(user), user),
-            new RightItemDef("Documents", "Documents", 0, OpenFolder(docs), docs),
-            new RightItemDef("Pictures", "Pictures", 0, OpenFolder(pics), pics),
-            new RightItemDef("Music", "Music", 0, OpenFolder(music), music),
-            new RightItemDef("Videos", "Videos", 0, OpenFolder(videos), videos),
-            new RightItemDef("Downloads", "Downloads", 0, OpenFolder(downloads), downloads),
-            new RightItemDef("Computer", "This PC", 1, () => Launcher.Explorer("shell:MyComputerFolder")),
-            new RightItemDef("Network", "Network", 1, () => Launcher.Explorer("shell:NetworkPlacesFolder")),
-            new RightItemDef("ControlPanel", "Control Panel", 2, () => Launcher.Launch(System.IO.Path.Combine(Environment.SystemDirectory, "control.exe"))),
-            new RightItemDef("Settings", "Settings", 2, () => Launcher.Launch("ms-settings:")),
-            new RightItemDef("DevicesAndPrinters", "Devices and Printers", 2,
+            new RightItemDef("Documents", L.T("Documents"), 0, OpenFolder(docs), docs),
+            new RightItemDef("Pictures", L.T("Pictures"), 0, OpenFolder(pics), pics),
+            new RightItemDef("Music", L.T("Music"), 0, OpenFolder(music), music),
+            new RightItemDef("Videos", L.T("Videos"), 0, OpenFolder(videos), videos),
+            new RightItemDef("Downloads", L.T("Downloads"), 0, OpenFolder(downloads), downloads),
+            new RightItemDef("Computer", L.T("This PC"), 1, () => Launcher.Explorer("shell:MyComputerFolder")),
+            new RightItemDef("Network", L.T("Network"), 1, () => Launcher.Explorer("shell:NetworkPlacesFolder")),
+            new RightItemDef("ControlPanel", L.T("Control Panel"), 2, () => Launcher.Launch(System.IO.Path.Combine(Environment.SystemDirectory, "control.exe"))),
+            new RightItemDef("Settings", L.T("Settings"), 2, () => Launcher.Launch("ms-settings:")),
+            new RightItemDef("DevicesAndPrinters", L.T("Devices and Printers"), 2,
                 () => Launcher.Explorer("shell:::{A8A91A66-3A7D-4424-8D24-04E180695C7A}")),
-            new RightItemDef("DefaultPrograms", "Default Programs", 2,
+            new RightItemDef("DefaultPrograms", L.T("Default Programs"), 2,
                 () => Launcher.Launch(System.IO.Path.Combine(Environment.SystemDirectory, "control.exe"), "/name Microsoft.DefaultPrograms")),
-            new RightItemDef("Run", "Run...", 3, () => Launcher.Explorer("shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}")),
+            new RightItemDef("Run", L.T("Run..."), 3, () => Launcher.Explorer("shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}")),
         };
     }
 

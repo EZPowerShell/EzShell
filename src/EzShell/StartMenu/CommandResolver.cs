@@ -53,11 +53,11 @@ internal static class CommandResolver
         try
         {
             if (Schemes.Any(s => text.Length > s.Length && text.StartsWith(s, StringComparison.OrdinalIgnoreCase)))
-                return new CommandMatch(new AppEntry("Open " + text, text, AppKind.Command, iconPath: NeutralIcon), IsLikely: true);
+                return new CommandMatch(new AppEntry(L.F("Open {0}", text), text, AppKind.Command, iconPath: NeutralIcon), IsLikely: true);
 
             string expanded = Environment.ExpandEnvironmentVariables(text).Trim('"');
             if (IsPath(expanded) && Exists(expanded))
-                return new CommandMatch(new AppEntry("Open " + text, expanded, AppKind.Command, iconPath: Icon(expanded)), IsLikely: true);
+                return new CommandMatch(new AppEntry(L.F("Open {0}", text), expanded, AppKind.Command, iconPath: Icon(expanded)), IsLikely: true);
 
             var (name, args) = Split(Environment.ExpandEnvironmentVariables(text));
             if (IsPath(name))
@@ -73,7 +73,7 @@ internal static class CommandResolver
     }
 
     private static CommandMatch Run(string text, string target, string args, string file) =>
-        new(new AppEntry("Run " + text, target, AppKind.Command, args.Length > 0 ? args : null, Icon(file)),
+        new(new AppEntry(L.F("Run {0}", text), target, AppKind.Command, args.Length > 0 ? args : null, Icon(file)),
             LooksLikeArguments(args), file);
 
     private static string Icon(string path) => PathCheck.MayBlock(path) ? NeutralIcon : path;

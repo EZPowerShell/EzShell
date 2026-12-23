@@ -557,6 +557,35 @@ Check 'The taskbar hides only while a window is maximized' {
     Assert (-not (Test-Path "$Data\taskbar-autohide.restore")) 'the marker file was left behind'
 }
 
+function Set-Language([string] $From, [string] $To) {
+    Assert ((Run-App '--exit') -eq 0) 'EzShell did not exit'
+    $json = Get-Content "$Data\settings.json" -Raw
+    Assert ($json.Contains("`"Language`": `"$From`"")) "the language in settings.json is not '$From'"
+    $json.Replace("`"Language`": `"$From`"", "`"Language`": `"$To`"") | Set-Content "$Data\settings.json"
+    Start-Process $Exe -ArgumentList '--settings'
+    $script:win = WaitFor { Window 'EzShell*' } 30 'the settings window'
+    Start-Sleep 1
+}
+Check 'Every settings page and the menu are shown in German' {
+    # The words, not how good they are: no English text that has a translation may be left.
+    $german = Get-Content "$PSScriptRoot\..\src\EzShell\Languages\de.json" -Raw | ConvertFrom-Json -AsHashtable
+    Set-Language '' 'de'
+    try {
+        $left = foreach ($n in 1..6) {
+            [Input]::Down(0x11); [Input]::Tap(0x30 + $n); [Input]::Up(0x11)
+            Start-Sleep -Milliseconds 700
+            Shot "06-german-$n"
+            Tree $win | ForEach-Object Name | Where-Object { $_ -and $german.ContainsKey($_) -and $german[$_] -cne $_ } | ForEach-Object { "page ${n}: $_" }
+        }
+        Assert (-not $left) "still in English: $(($left | Select-Object -Unique) -join '; ')"
+        $names = @(Tree (Open-Menu) | ForEach-Object Name)
+        Shot '06-german-menu'
+        CloseMenu
+        Assert ($names -contains $german['All Programs']) 'the menu does not show All Programs in German'
+        Assert ($names -contains $german['Control Panel']) 'the menu does not show Control Panel in German'
+    } finally { Set-Language 'de' '' }
+}
+
 Check 'Update over a running copy keeps settings and restarts' {
     $old = (App-Process).Id
     Assert ((Run-Setup $Setup 'update.log') -eq 0) 'setup reported an error'

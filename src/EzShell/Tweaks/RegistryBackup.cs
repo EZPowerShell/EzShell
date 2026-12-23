@@ -181,10 +181,10 @@ public sealed record RestoreResult(int Restored, int Failed, string? Problem = n
     public bool Complete => Failed == 0 && Problem == null && !NotForgotten;
 
     /// <summary>What to tell the user when it isn't complete, else null.</summary>
-    public string? Message => Problem != null ? $"Windows settings weren't put back, because {Problem}."
-        : Failed > 0 ? (Failed == 1 ? "One Windows setting" : $"{Failed} Windows settings")
-            + " couldn't be put back. EzShell still has the saved values, so you can try again."
-        : NotForgotten ? "Your Windows settings were put back, but another program is using EzShell's saved copy of the old values. Restore again in a moment to remove it."
+    public string? Message => Problem != null ? L.F("Windows settings weren't put back. {0}", Problem)
+        : Failed == 1 ? L.T("One Windows setting couldn't be put back. EzShell still has the saved value, so you can try again.")
+        : Failed > 1 ? L.F("{0} Windows settings couldn't be put back. EzShell still has the saved values, so you can try again.", Failed)
+        : NotForgotten ? L.T("Your Windows settings were put back, but another program is using EzShell's saved copy of the old values. Restore again in a moment to remove it.")
         : null;
 
     public RestoreResult Add(RestoreResult other) =>
@@ -228,9 +228,9 @@ internal static class RegistryBackup
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Log.Error("Could not read backup.json", ex);
-            throw new BackupException("another program is using EzShell's saved copy of the original values", damaged: false, ex);
+            throw new BackupException(L.T("Another program is using EzShell's saved copy of the original values."), damaged: false, ex);
         }
-        throw new BackupException("EzShell's saved copy of the original values is damaged", damaged: true);
+        throw new BackupException(L.T("EzShell's saved copy of the original values is damaged."), damaged: true);
     }
 
     /// <summary>Null when the text isn't a complete backup.</summary>
@@ -294,7 +294,7 @@ internal static class RegistryBackup
         catch (Exception ex)
         {
             _file!.Entries.Remove(e);
-            throw new BackupException("EzShell couldn't save the original value first", damaged: false, ex);
+            throw new BackupException(L.T("EzShell couldn't save the original value first."), damaged: false, ex);
         }
     }
 

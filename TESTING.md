@@ -115,6 +115,7 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] Put one wrong value in `settings.json` and start EzShell: only that setting resets.
 - [ ] Type `#12` as the tint, change another option and close: the option is saved and the tint is unchanged.
 - [ ] Delete `settings-window.json` and open Settings at 150 to 200% scaling: the whole window is on screen.
+- [ ] **Advanced → Language:** pick each one, then exit EzShell and start it again. The settings, the Start menu, the tray menu and messages are in that language, and no text is cut off. With **Same as Windows**, EzShell follows the Windows display language.
 - [ ] **Restore all Windows defaults** also undoes changes made by an older build of EzShell.
 - [ ] Close and reopen: the window remembers its size, position and last page. Unplug a second monitor: it still opens on screen.
 - [ ] Keyboard: **Tab** and the arrow keys move through the page list, **Ctrl+1** to **Ctrl+6** switch pages, **Esc** closes.
