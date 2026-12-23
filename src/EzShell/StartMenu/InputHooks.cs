@@ -255,7 +255,7 @@ internal sealed class InputHooks : IDisposable
                 {
                     if (_heldTimer != UIntPtr.Zero && (UIntPtr)(ulong)(long)msg.wParam == _heldTimer)
                     {
-                        if (_held) Log.Warn("Checking a click next to the Start button took too long; passing it to Windows");
+                        if (_held) LogLater("Checking a click next to the Start button took too long; passing it to Windows");
                         ResolveHeldClick(start: false);
                         continue;
                     }
@@ -271,9 +271,9 @@ internal sealed class InputHooks : IDisposable
                 if (msg.hwnd == IntPtr.Zero && msg.message == WM_APP_SLOW)
                 {
                     if (msg.wParam == IntPtr.Zero)
-                        Log.Warn("Windows also got a Win key down the hook had swallowed (hook answered too late); released it without opening Windows Start");
+                        LogLater("Windows also got a Win key down the hook had swallowed (hook answered too late); released it without opening Windows Start");
                     else if (_slowLogs++ < 10)
-                        Log.Warn($"The keyboard hook saw a Win key {(long)msg.wParam} ms late (process paged out or busy); Windows may have handled it too");
+                        LogLater($"The keyboard hook saw a Win key {(long)msg.wParam} ms late (process paged out or busy); Windows may have handled it too");
                     continue;
                 }
                 // Volume keys are injected here, outside the hook callbacks (posted by MouseProc).
@@ -298,7 +298,7 @@ internal sealed class InputHooks : IDisposable
         }
         catch (Exception ex)
         {
-            Log.Error("Hook thread crashed", ex);
+            LogLater("Hook thread crashed", ex);
             try { ready.Set(); } catch { }
         }
         finally
@@ -309,6 +309,13 @@ internal sealed class InputHooks : IDisposable
             RemoveHooks();
         }
     }
+
+    /// <summary>
+    /// Everything on the hook thread logs through this. Every key press and mouse move in Windows waits for that
+    /// thread, and writing a file can take long (busy disk, antivirus, AppData on a server).
+    /// </summary>
+    private static void LogLater(string message, Exception? ex = null) =>
+        ThreadPool.UnsafeQueueUserWorkItem(_ => { if (ex == null) Log.Warn(message); else Log.Error(message, ex); }, null);
 
     private void SetHooks()
     {
@@ -323,14 +330,14 @@ internal sealed class InputHooks : IDisposable
     {
         _kbSeen = (uint)Environment.TickCount;
         _kbHook = SetWindowsHookEx(WH_KEYBOARD_LL, _kbProc!, GetModuleHandle(null), 0);
-        if (_kbHook == IntPtr.Zero) Log.Warn($"SetWindowsHookEx(WH_KEYBOARD_LL) failed: {Marshal.GetLastWin32Error()}");
+        if (_kbHook == IntPtr.Zero) LogLater($"SetWindowsHookEx(WH_KEYBOARD_LL) failed: {Marshal.GetLastWin32Error()}");
     }
 
     private void InstallMouseHook()
     {
         _mouseSeen = (uint)Environment.TickCount;
         _mouseHook = SetWindowsHookEx(WH_MOUSE_LL, _mouseProc!, GetModuleHandle(null), 0);
-        if (_mouseHook == IntPtr.Zero) Log.Warn($"SetWindowsHookEx(WH_MOUSE_LL) failed: {Marshal.GetLastWin32Error()}");
+        if (_mouseHook == IntPtr.Zero) LogLater($"SetWindowsHookEx(WH_MOUSE_LL) failed: {Marshal.GetLastWin32Error()}");
     }
 
     /// <summary>Hook thread (message loop, never inside a hook callback): adds/removes hooks as configured.</summary>
@@ -362,7 +369,7 @@ internal sealed class InputHooks : IDisposable
         }
         catch (Exception ex)
         {
-            if (_errorCount++ < 20) Log.Error("Updating input hooks failed", ex);
+            if (_errorCount++ < 20) LogLater("Updating input hooks failed", ex);
         }
     }
 
@@ -411,7 +418,7 @@ internal sealed class InputHooks : IDisposable
             // Win is held (auto-repeat keeps _lastWinEventTick fresh): don't pull the rug out mid-press.
             if (_winPending && Environment.TickCount64 - _lastWinEventTick < StaleWinMs) return;
 
-            if (_reinstallCount++ < 20) Log.Warn("Input hooks stopped receiving input (removed by Windows?); re-installing them");
+            if (_reinstallCount++ < 20) LogLater("Input hooks stopped receiving input (removed by Windows?); re-installing them");
             ResetKeyState();
             DropHeldClick();
             _swallowLUp = false;
@@ -422,7 +429,7 @@ internal sealed class InputHooks : IDisposable
         }
         catch (Exception ex)
         {
-            if (_errorCount++ < 20) Log.Error("Hook watchdog failed", ex);
+            if (_errorCount++ < 20) LogLater("Hook watchdog failed", ex);
         }
     }
 
@@ -444,7 +451,7 @@ internal sealed class InputHooks : IDisposable
             catch (Exception ex)
             {
                 ResetKeyState();
-                if (_errorCount++ < 20) Log.Error("Keyboard hook error", ex);
+                if (_errorCount++ < 20) LogLater("Keyboard hook error", ex);
             }
             if (wasPending != _winPending) SyncMouseHookForWin();
             if (swallow) return new IntPtr(1);
@@ -691,7 +698,7 @@ internal sealed class InputHooks : IDisposable
                     _swallowLUp = false;
                     _swallowMUp = false;
                     _wheelAccum = 0;
-                    if (_errorCount++ < 20) Log.Error("Mouse hook error", ex);
+                    if (_errorCount++ < 20) LogLater("Mouse hook error", ex);
                 }
             }
         }
@@ -818,9 +825,9 @@ internal sealed class InputHooks : IDisposable
             if (_heldUp) inputs.Add(MakeMouse(MOUSEEVENTF_LEFTUP));
             uint sent = SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<INPUT>());
             if (sent != inputs.Count && _injectErrors++ < 10)
-                Log.Warn($"SendInput(click) sent {sent} of {inputs.Count} events: {Marshal.GetLastWin32Error()}");
+                LogLater($"SendInput(click) sent {sent} of {inputs.Count} events: {Marshal.GetLastWin32Error()}");
         }
-        catch (Exception ex) { if (_injectErrors++ < 10) Log.Error("Replaying a click failed", ex); }
+        catch (Exception ex) { if (_injectErrors++ < 10) LogLater("Replaying a click failed", ex); }
         if (MenuVisible) Post(HookRequest.OutsideClick, _heldPt, track: false);
     }
 
@@ -987,11 +994,11 @@ internal sealed class InputHooks : IDisposable
         try
         {
             if (!PostThreadMessage(_threadId, message, wParam, IntPtr.Zero) && _injectErrors++ < 10)
-                Log.Warn($"PostThreadMessage(volume) failed: {Marshal.GetLastWin32Error()}");
+                LogLater($"PostThreadMessage(volume) failed: {Marshal.GetLastWin32Error()}");
         }
         catch (Exception ex)
         {
-            if (_injectErrors++ < 10) Log.Error("Posting a volume request failed", ex);
+            if (_injectErrors++ < 10) LogLater("Posting a volume request failed", ex);
         }
     }
 
@@ -1018,7 +1025,7 @@ internal sealed class InputHooks : IDisposable
             if (sent != inputs.Length)
             {
                 if (_injectErrors++ < 10)
-                    Log.Warn($"SendInput(volume) sent {sent} of {inputs.Length} events: {Marshal.GetLastWin32Error()}");
+                    LogLater($"SendInput(volume) sent {sent} of {inputs.Length} events: {Marshal.GetLastWin32Error()}");
                 // Never leave a volume key logically held down.
                 if (sent % 2 == 1)
                     SendInput(1, new[] { MakeKey((ushort)vk, scan, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP) }, Marshal.SizeOf<INPUT>());
@@ -1026,7 +1033,7 @@ internal sealed class InputHooks : IDisposable
         }
         catch (Exception ex)
         {
-            if (_injectErrors++ < 10) Log.Error("Injecting a volume key failed", ex);
+            if (_injectErrors++ < 10) LogLater("Injecting a volume key failed", ex);
         }
     }
 
@@ -1036,7 +1043,7 @@ internal sealed class InputHooks : IDisposable
     {
         if (track) Interlocked.CompareExchange(ref _requestPostedTick, Environment.TickCount64, 0);
         try { _post(request, pt); }
-        catch (Exception ex) { if (_errorCount++ < 20) Log.Error("Posting hook request failed", ex); }
+        catch (Exception ex) { if (_errorCount++ < 20) LogLater("Posting hook request failed", ex); }
     }
 
     /// <summary>Remote desktop / VM windows forward the Win key to the guest: leave it alone.</summary>
