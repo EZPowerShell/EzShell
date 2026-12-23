@@ -106,7 +106,9 @@ internal sealed class AppEntry
 
     public string IconSource => IconPath ?? Path;
     public bool CanPin => Kind != AppKind.Setting;
-    public bool CanRunAsAdmin => Kind is AppKind.Shortcut or AppKind.Program;
+    /// <summary>Windows has no "Run as administrator" for web links (.url) and ClickOnce apps (.appref-ms).</summary>
+    public bool CanRunAsAdmin => Kind is AppKind.Program
+        || (Kind is AppKind.Shortcut && Path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase));
     public bool HasFileLocation => Kind is AppKind.Shortcut or AppKind.Program;
 }
 

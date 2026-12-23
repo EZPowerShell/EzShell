@@ -14,9 +14,10 @@ internal static class Launcher
     private static string ExplorerExe => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
 
     public static bool Launch(AppEntry entry, bool runAsAdmin = false) =>
-        Launch(entry.Path, entry.Arguments, runAsAdmin);
+        Launch(entry.Path, entry.Arguments, runAsAdmin, entry.Name);
 
-    public static bool Launch(string target, string? arguments = null, bool runAsAdmin = false)
+    /// <param name="name">What the error message calls it (default: the target).</param>
+    public static bool Launch(string target, string? arguments = null, bool runAsAdmin = false, string? name = null)
     {
         try
         {
@@ -46,9 +47,38 @@ internal static class Launcher
         }
         catch (Exception ex)
         {
-            Log.Error($"Launching '{target}' failed", ex);
+            Log.Error($"Launching '{LogName(target)}' failed: {Reason(ex)}");
+            TellUser($"{name ?? LogName(target)} couldn't be opened.\n\n{Reason(ex)}");
             return false;
         }
+    }
+
+    /// <summary>
+    /// A target as it may appear in the log, which people attach to bug reports: only the scheme of a link, because
+    /// the rest can be private (search-ms: carries the text typed in the search box, web links can carry tokens).
+    /// </summary>
+    internal static string LogName(string target)
+    {
+        int colon = target.IndexOf(':');
+        return colon > 1 && !target.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) ? target[..(colon + 1)] : target;
+    }
+
+    /// <summary>Windows' own text for the error: .NET's message for a failed start repeats the whole target.</summary>
+    private static string Reason(Exception ex) =>
+        ex is Win32Exception w ? $"{new Win32Exception(w.NativeErrorCode).Message} ({w.NativeErrorCode})" : ex.Message;
+
+    /// <summary>
+    /// Shows an error message without waiting for it, on its own thread: the menu and the Win key must keep working
+    /// while it is open.
+    /// </summary>
+    public static void TellUser(string text)
+    {
+        var thread = new Thread(() =>
+        {
+            try { Native.MessageBox(IntPtr.Zero, text, "EzShell", Native.MB_ICONWARNING | Native.MB_SETFOREGROUND); }
+            catch (Exception ex) { Log.Error("Showing a message failed", ex); }
+        }) { IsBackground = true, Name = "EzShell.Message" };
+        thread.Start();
     }
 
     /// <summary>Runs explorer.exe with the given argument (shell: locations, CLSIDs, folders).</summary>
@@ -61,6 +91,7 @@ internal static class Launcher
         catch (Exception ex)
         {
             Log.Error($"explorer.exe {argument} failed", ex);
+            TellUser($"Explorer couldn't be opened.\n\n{Reason(ex)}");
         }
     }
 
@@ -85,7 +116,7 @@ internal static class Launcher
 
     public static void SearchInExplorer(string text)
     {
-        Launch("search-ms:query=" + Uri.EscapeDataString(text));
+        Launch("search-ms:query=" + Uri.EscapeDataString(text), name: "The search in File Explorer");
     }
 
     private static string Quote(string s) => s.Contains(' ') || s.Contains(',') ? "\"" + s + "\"" : s;

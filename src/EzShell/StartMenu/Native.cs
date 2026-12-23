@@ -590,6 +590,17 @@ internal static class Native
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool ExitWindowsEx(uint uFlags, uint dwReason);
 
+    public const uint MB_ICONWARNING = 0x30;
+    public const uint MB_SETFOREGROUND = 0x10000;
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "MessageBoxW")]
+    public static extern int MessageBox(IntPtr hWnd, string text, string caption, uint type);
+
+    /// <summary>Fills a SYSTEM_POWER_CAPABILITIES (76 bytes; <see cref="PowerActions"/> reads the few it needs).</summary>
+    [DllImport("powrprof.dll")]
+    [return: MarshalAs(UnmanagedType.U1)]
+    public static extern bool GetPwrCapabilities([Out] byte[] capabilities);
+
     [DllImport("powrprof.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.U1)]
     public static extern bool SetSuspendState(
