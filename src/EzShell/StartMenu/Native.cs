@@ -668,6 +668,8 @@ internal static class Native
 
     public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
     public const int TokenElevation = 20;
+    public const int TokenElevationType = 18;
+    public const int TokenElevationTypeFull = 2; // elevated, and the user also has a normal-rights token
 
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern IntPtr OpenProcess(uint desiredAccess, [MarshalAs(UnmanagedType.Bool)] bool inheritHandle, uint processId);

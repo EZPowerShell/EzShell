@@ -27,6 +27,7 @@ public partial class App : Application
     private const string MutexName = @"Local\EzShell.SingleInstance";
     private const string ShowSettingsEventName = @"Local\EzShell.ShowSettings";
     private const string ExitEventName = @"Local\EzShell.Exit";
+    private const string HandoverEventName = @"Local\EzShell.Handover";
 
     /// <summary>How long exiting waits for work that must not be cut in half (applying settings, restarting Explorer).</summary>
     private static readonly TimeSpan WorkWait = TimeSpan.FromSeconds(15);
@@ -92,6 +93,15 @@ public partial class App : Application
             EndProcess(WaitForRunningInstanceToExit() ? 0 : 1);
             return;
         }
+
+        if (!args.Contains("--restore") && HandOverToNormalCopy(args.Contains("--settings")))
+        {
+            EndProcess(0);
+            return;
+        }
+
+        // Before anything reads %AppData%\EzShell (including --restore, which needs the tweak backup).
+        LegacyMigration.Run();
 
         if (args.Contains("--restore"))
         {
@@ -482,6 +492,47 @@ public partial class App : Application
             finally { p.Dispose(); }
         }
         return found;
+    }
+
+    /// <summary>
+    /// Started as administrator (by an installer run that way, or "Run as administrator"), everything opened from the
+    /// menu would get administrator rights without asking. Starts a copy with normal rights through Explorer, which
+    /// has them, and returns true once that copy runs. When that doesn't work this copy carries on: better than no
+    /// Start menu. With UAC off, or signed in as the built-in Administrator, there are no lower rights to go to.
+    /// </summary>
+    private static bool HandOverToNormalCopy(bool showSettings)
+    {
+        if (!IsElevatedThroughUac() || IsInstanceRunning()) return false;
+        if (Native.FindWindow("Shell_TrayWnd", null) == IntPtr.Zero) return false; // no Explorer to ask: this would start one as administrator
+        using var handover = CreateEvent(HandoverEventName, out bool first);
+        if (!first) return false; // started by a copy that is handing over: Explorer has administrator rights itself
+        try
+        {
+            string explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+            using (Process.Start(new ProcessStartInfo(explorer, $"\"{Environment.ProcessPath}\"") { UseShellExecute = false })) { }
+            for (long start = Environment.TickCount64; Environment.TickCount64 - start < StartWait.TotalMilliseconds;)
+            {
+                Thread.Sleep(100);
+                if (!IsInstanceRunning()) continue;
+                Log.Info("Started as administrator; a copy with normal rights has taken over");
+                if (showSettings) SignalIfExists(ShowSettingsEventName);
+                return true;
+            }
+            Log.Warn("Started as administrator, and no copy with normal rights appeared; carrying on as administrator");
+        }
+        catch (Exception ex) { Log.Error("Starting a copy with normal rights failed; carrying on as administrator", ex); }
+        return false;
+    }
+
+    private static bool IsElevatedThroughUac()
+    {
+        if (!Native.OpenProcessToken(Native.GetCurrentProcess(), Native.TOKEN_QUERY, out IntPtr token)) return false;
+        try
+        {
+            return Native.GetTokenInformation(token, Native.TokenElevationType, out int type, sizeof(int), out _)
+                && type == Native.TokenElevationTypeFull;
+        }
+        finally { Native.CloseHandle(token); }
     }
 
     /// <summary>Opens (or brings forward) the settings window, optionally on <paramref name="page"/>.</summary>
