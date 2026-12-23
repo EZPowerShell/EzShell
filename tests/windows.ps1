@@ -121,9 +121,10 @@ function RegValue([string] $Key, [string] $Name) {
     (Get-Item $Key).GetValue($Name, $null, 'DoNotExpandEnvironmentNames')
 }
 function App-Process { Get-Process EzShell -ErrorAction SilentlyContinue }
-function Run-Setup([string] $File, [string] $Log, [string[]] $More = @()) {
+function Run-Setup([string] $File, [string] $Log, [string[]] $More = @(), [scriptblock] $Meanwhile = {}) {
     $a = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/LOG=`"$Out\$Log`"") + $More
     $p = Start-Process $File -ArgumentList $a -PassThru
+    & $Meanwhile
     Assert ($p.WaitForExit(180000)) 'setup did not finish in 3 minutes'
     $p.ExitCode
 }
@@ -343,20 +344,52 @@ Check 'Update over a running copy keeps settings and restarts' {
     Assert (@(App-Process).Count -eq 1) 'two copies are running'
 }
 
-Check 'An update that finds a file in use leaves the old version working' {
+# Dates the program's files, to see later which ones Setup replaced.
+$Mark = [DateTime]::new(2001, 2, 3, 4, 5, 6, [DateTimeKind]::Utc)
+function App-Files { Get-ChildItem $App -File | Where-Object Name -notlike 'unins*' }
+function Mark-Files {
+    Assert ((Run-App '--exit') -eq 0) 'EzShell did not exit'
+    foreach ($f in App-Files) { $f.LastWriteTimeUtc = $Mark }
+    Start-Process $Exe; WaitFor { App-Process } 20 'EzShell to start' | Out-Null
     Start-Sleep 2
-    $old = (App-Process).Id
-    # A date of its own shows whether Setup replaced the file. EzShell doesn't load this one.
-    $mark = [DateTime]::new(2001, 2, 3, 4, 5, 6, [DateTimeKind]::Utc)
-    (Get-Item "$App\clrgc.dll").LastWriteTimeUtc = $mark
+}
+function Assert-OldVersionWorks([int] $OldId, [int] $Files) {
+    $replaced = @(App-Files | Where-Object LastWriteTimeUtc -ne $Mark | ForEach-Object Name)
+    Assert ($replaced.Count -eq 0) "setup replaced: $($replaced -join ', ')"
+    Assert (@(App-Files).Count -eq $Files) "$(@(App-Files).Count) files instead of $Files"
+    Assert (-not (Get-ChildItem $App -Directory)) "folder left behind: $((Get-ChildItem $App -Directory).Name)"
+    WaitFor { $p = App-Process; $p -and $p.Id -ne $OldId } 20 'the old version to start again' | Out-Null
+}
+
+Check 'An update that finds a file in use leaves the old version working' {
+    Mark-Files
+    $old = (App-Process).Id; $count = @(App-Files).Count
     $file = [IO.File]::Open("$App\createdump.exe", 'Open', 'Read', 'None')
     try { $code = Run-Setup $Setup 'update-locked.log' } finally { $file.Dispose() }
     Assert ($code -ne 0) 'setup reported success'
-    Assert ((Get-Item "$App\clrgc.dll").LastWriteTimeUtc -eq $mark) 'setup replaced some of the files'
-    WaitFor { $p = App-Process; $p -and $p.Id -ne $old } 20 'the old version to start again' | Out-Null
-    # And once the file is free, the same update works.
-    Assert ((Run-Setup $Setup 'update-after-locked.log') -eq 0) 'the next update reported an error'
-    Assert ((Get-Item "$App\clrgc.dll").LastWriteTimeUtc -ne $mark) 'the next update did not replace the files'
+    Assert-OldVersionWorks $old $count
+}
+
+Check 'An update that is blocked halfway puts the old version back' {
+    $old = (App-Process).Id; $count = @(App-Files).Count
+    $code = Run-Setup $Setup 'update-halfway.log' -Meanwhile {
+        # Setup has started copying: take the name of the last file it has to write.
+        $end = [DateTime]::UtcNow.AddSeconds(60)
+        while (-not ([IO.File]::Exists("$App\EzShell previous version\wpfgfx_cor3.dll") -and [IO.File]::Exists("$App\Accessibility.dll"))) {
+            Assert ([DateTime]::UtcNow -lt $end) 'setup did not start copying'
+            Start-Sleep -Milliseconds 5
+        }
+        $file = [IO.File]::Open("$App\wpfgfx_cor3.dll", 'CreateNew', 'ReadWrite', 'None')
+        Start-Sleep 12
+        $file.Dispose()
+    }
+    Assert ($code -ne 0) 'setup reported success'
+    Assert ((Get-Content "$Out\update-halfway.log" -Raw) -match 'Rolling back changes') 'setup was not blocked while copying'
+    Assert-OldVersionWorks $old $count
+    # Nothing is in the way now: the same update works and replaces everything.
+    Assert ((Run-Setup $Setup 'update-after-blocked.log') -eq 0) 'the next update reported an error'
+    Assert (-not (App-Files | Where-Object LastWriteTimeUtc -eq $Mark)) 'the next update did not replace every file'
+    Assert (-not (Get-ChildItem $App -Directory)) 'the old version was left behind'
     WaitFor { App-Process } 20 'EzShell to start' | Out-Null
 }
 

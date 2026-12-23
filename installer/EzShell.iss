@@ -10,6 +10,8 @@
 
 #define MyAppName "EzShell"
 #define MyAppExe "EzShell.exe"
+; Holds the old version's files during an update. Inside {app}, so moving them there is only a rename.
+#define OldVersionFolder "EzShell previous version"
 
 [Setup]
 AppId={{6B0E8F4C-2E7B-4F1D-9C61-5A3D2E1F7A90}
@@ -23,7 +25,7 @@ DefaultDirName={localappdata}\Programs\{#MyAppName}
 DisableDirPage=auto
 ; Never append to the uninstall log of an older version: the 0.1.x logs say "delete the whole install folder",
 ; which would take the user's own files with it if they picked a folder of theirs. What only an older version
-; installed is removed in CurStepChanged instead.
+; installed is removed by SetOldVersionAside instead.
 UninstallLogMode=overwrite
 DisableProgramGroupPage=yes
 DefaultGroupName={#MyAppName}
@@ -54,8 +56,6 @@ Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 ; Leftovers of the builds released as "ShellRevive" (same AppId, old folder and shortcut).
 Type: filesandordirs; Name: "{localappdata}\Programs\ShellRevive"
 Type: files; Name: "{userprograms}\ShellRevive Settings.lnk"
-; The one .NET file with a version number in its name, so every .NET update used to leave one more behind.
-Type: files; Name: "{app}\mscordaccore_amd64_amd64_*.dll"
 
 [Icons]
 Name: "{userprograms}\{#MyAppName} Settings"; Filename: "{app}\{#MyAppExe}"; Parameters: "--settings"
@@ -66,6 +66,8 @@ Filename: "{app}\{#MyAppExe}"; Parameters: "--settings"; Description: "Start {#M
 Filename: "{app}\{#MyAppExe}"; Flags: nowait skipifnotsilent
 
 [UninstallDelete]
+; Only there if an update was cut off, or if another program was still using one of the old files.
+Type: filesandordirs; Name: "{app}\{#OldVersionFolder}"
 ; Downloads of the in-app updater. Never list {app} here: it can hold files that aren't EzShell's.
 Type: filesandordirs; Name: "{localappdata}\EzShell\Updates"
 Type: dirifempty; Name: "{localappdata}\EzShell"
@@ -74,6 +76,7 @@ Type: dirifempty; Name: "{localappdata}\EzShell"
 var
   ExistingExe: String;       // the copy being updated, if there is one
   OldFiles: TStringList;     // the .dll files of that copy
+  SetAside: TStringList;     // its files that are in OldVersionDir now
   Installed, RestoreFailed: Boolean;
 
 function OldNameDir: String;
@@ -141,25 +144,96 @@ begin
   end;
 end;
 
-// Checks every file Setup is about to replace. Waits up to ten seconds (antivirus lets go of a file within moments).
-// Returns the file still in use, or ''.
-function FindLockedFile: String;
+function OldVersionDir: String;
+begin
+  Result := ExpandConstant('{app}\{#OldVersionFolder}\');
+end;
+
+// Moves these files from {app} to OldVersionDir, but none while one of them is in use. Waits up to ten seconds
+// (antivirus lets go of a file within moments). Returns the file still in use, or ''.
+function MoveToOldVersionDir(Files: TStringList): String;
 var
-  Files: TStringList;
+  Dir: String;
   I, Attempt: Integer;
 begin
-  Files := PayloadFiles;
-  Files.Add('unins000.exe');
-  Files.Add('unins000.dat');
+  Dir := ExpandConstant('{app}\');
   for Attempt := 1 to 20 do
   begin
     Result := '';
     for I := 0 to Files.Count - 1 do
-      if (Result = '') and IsLocked(ExpandConstant('{app}\') + Files[I]) then Result := Files[I];
-    if Result = '' then Break;
+      if (Result = '') and IsLocked(Dir + Files[I]) then Result := Files[I];
+    // Setup replaces the uninstaller last.
+    if (Result = '') and IsLocked(Dir + 'unins000.exe') then Result := 'unins000.exe';
+    if (Result = '') and IsLocked(Dir + 'unins000.dat') then Result := 'unins000.dat';
+    for I := 0 to Files.Count - 1 do
+      if (Result = '') and FileExists(Dir + Files[I]) then
+      begin
+        ForceDirectories(OldVersionDir);
+        if RenameFile(Dir + Files[I], OldVersionDir + Files[I]) then
+          SetAside.Add(Files[I])
+        else
+          Result := Files[I]; // locked since the check
+      end;
+    if Result = '' then Exit;
     Sleep(500);
   end;
+end;
+
+// Moves the old version out of the way before anything is copied, or stops Setup while it is still whole. Setup
+// can't undo replacing a file, so a file locked halfway through an update would leave a mix of two versions. This
+// way Setup only adds files, and PutOldVersionBack undoes an update that fails.
+procedure SetOldVersionAside;
+var
+  Files: TStringList;
+  FindRec: TFindRec;
+  InUse: String;
+begin
+  DelTree(OldVersionDir, True, True, True);
+  SetAside := TStringList.Create;
+  Files := PayloadFiles;
+  Files.AddStrings(OldFiles);
+  // The one .NET file with a version number in its name. Older versions left one behind with every .NET update.
+  if FindFirst(ExpandConstant('{app}\mscordaccore_amd64_amd64_*.dll'), FindRec) then
+  begin
+    repeat Files.Add(FindRec.Name); until not FindNext(FindRec);
+    FindClose(FindRec);
+  end;
+  repeat
+    InUse := MoveToOldVersionDir(Files);
+    if InUse = '' then Break;
+    Log('Still in use: ' + InUse);
+    // Nobody is there to choose Retry in a silent update.
+    if WizardSilent() then Abort;
+    if SuppressibleMsgBox('Another program is using ' + ExpandConstant('{app}\') + InUse + '.' + #13#10#13#10 +
+      'Close that program and choose Retry, or choose Cancel to keep the EzShell you have.',
+      mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then Abort;
+  until False;
   Files.Free;
+end;
+
+// After an update that failed. Setup has removed its new files by now, unless another program is using one: wait
+// up to half a minute for that.
+procedure PutOldVersionBack;
+var
+  I, Attempt: Integer;
+  Path: String;
+begin
+  if SetAside = nil then Exit;
+  for Attempt := 1 to 60 do
+  begin
+    for I := SetAside.Count - 1 downto 0 do
+    begin
+      Path := ExpandConstant('{app}\') + SetAside[I];
+      if FileExists(Path) then DeleteFile(Path);
+      if RenameFile(OldVersionDir + SetAside[I], Path) then SetAside.Delete(I);
+    end;
+    if SetAside.Count = 0 then Break;
+    Sleep(500);
+  end;
+  if SetAside.Count = 0 then
+    RemoveDir(OldVersionDir)
+  else
+    Log('Could not put back: ' + SetAside.CommaText);
 end;
 
 // Another .NET program can have files with the same names as EzShell's. Installing would replace them, and
@@ -173,7 +247,8 @@ begin
   Dir := AddBackslash(Dir);
   // EzShell's own folder, or a copy of EzShell (perhaps a damaged one) or of its old name.
   if (CompareText(Dir, ExpandConstant('{localappdata}\Programs\{#MyAppName}\')) = 0) or FileExists(Dir + '{#MyAppExe}')
-    or FileExists(Dir + 'EzShell.dll') or FileExists(Dir + 'ShellRevive.exe') then Exit;
+    or FileExists(Dir + 'EzShell.dll') or FileExists(Dir + 'ShellRevive.exe')
+    or DirExists(Dir + '{#OldVersionFolder}') then Exit;
   Files := PayloadFiles;
   for I := 0 to Files.Count - 1 do
     if (Result = '') and FileExists(Dir + Files[I]) then Result := Files[I];
@@ -225,40 +300,29 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  Locked: String;
-  NewFiles: TStringList;
-  I: Integer;
+  Attempt: Integer;
 begin
-  if (CurStep = ssInstall) and WizardSilent() then
-  begin
-    // Setup can't put replaced files back, so a file in use would leave a mix of two versions. Nobody is there
-    // to choose Retry in a silent update: stop while the old version is still whole.
-    Locked := FindLockedFile;
-    if Locked <> '' then
-    begin
-      Log('Still in use, so nothing was changed: ' + Locked);
-      Abort;
-    end;
-  end;
-
+  if CurStep = ssInstall then SetOldVersionAside;
   if CurStep = ssPostInstall then
   begin
     Installed := True;
-    // Remove what the previous version had and this one doesn't.
-    NewFiles := PayloadFiles;
-    for I := 0 to OldFiles.Count - 1 do
-      if NewFiles.IndexOf(OldFiles[I]) < 0 then
-        DeleteFile(ExpandConstant('{app}\') + OldFiles[I]);
-    NewFiles.Free;
+    // What is still in use after five seconds goes with the next update, or when EzShell is uninstalled.
+    for Attempt := 1 to 10 do
+    begin
+      if not DirExists(OldVersionDir) or DelTree(OldVersionDir, True, True, True) then Break;
+      Sleep(500);
+    end;
   end;
 end;
 
-// A silent update that failed closed the running copy: start it again, or the classic menu would be gone.
+// An update that failed or was canceled has closed the running copy: start it again, or the classic menu would be gone.
 procedure DeinitializeSetup();
 var
   ResultCode: Integer;
 begin
-  if (ExistingExe <> '') and not Installed and WizardSilent() then
+  if Installed then Exit;
+  PutOldVersionBack;
+  if ExistingExe <> '' then
     Exec(ExistingExe, '', '', SW_SHOW, ewNoWait, ResultCode);
 end;
 
