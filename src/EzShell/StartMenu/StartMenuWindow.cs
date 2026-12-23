@@ -255,12 +255,13 @@ internal sealed class StartMenuWindow : Window
     /// Lost activation. Normally that closes the menu; but right after opening, focus can move without the user
     /// doing anything (an auto-hide taskbar sliding in, the shell reacting to a Win key it also received, a
     /// just-closed app handing activation on). Then the menu takes the focus back (twice at most) instead of
-    /// vanishing before it was seen. Any input since opening (click elsewhere, Alt+Tab, ...) closes it as usual.
+    /// vanishing before it was seen. Any input since opening (click elsewhere, Alt+Tab, ...) closes it as usual,
+    /// except typing into the search box, which many people start together with the Win key.
     /// </summary>
     private void OnDeactivated()
     {
         if (_hiding || !IsVisible || _showing) return;
-        if (Environment.TickCount64 - _shownTick < ActivationGraceMs && _regrabs < 2 && LastInputTime() == _shownInput)
+        if (Environment.TickCount64 - _shownTick < ActivationGraceMs && _regrabs < 2 && (LastInputTime() == _shownInput || OnlyTyped()))
         {
             _regrabs++;
             Log.Info("Start menu lost the focus right after opening, without user input; taking it back");
@@ -275,6 +276,10 @@ internal sealed class StartMenuWindow : Window
         }
         HideMenu();
     }
+
+    /// <summary>Text was typed since opening, and no mouse button, Alt, Ctrl or Win key that could have moved the focus is down.</summary>
+    private bool OnlyTyped() => _built && _search.Text.Length > 0
+        && !new[] { 0x01, 0x02, 0x04, 0x05, 0x06, VK_MENU, VK_CONTROL, VK_LWIN, VK_RWIN }.Any(IsKeyDown);
 
     private static uint LastInputTime()
     {

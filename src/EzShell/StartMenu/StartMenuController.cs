@@ -179,7 +179,7 @@ public sealed class StartMenuController : IDisposable
             switch (request)
             {
                 case HookRequest.ToggleFromKeyboard:
-                    ToggleCore(null, fromHook: true);
+                    ToggleCore(null, fromHook: true, everyTime: true);
                     break;
                 case HookRequest.ToggleFromMouse:
                     ToggleCore(pt, fromHook: true);
@@ -199,10 +199,14 @@ public sealed class StartMenuController : IDisposable
         }
     }
 
-    private void ToggleCore(Native.POINT? clickPoint, bool fromHook)
+    /// <param name="everyTime">
+    /// Keyboard: each request is one press of the Win key, so none may be dropped, also not one right after the menu
+    /// closed. A double click on Start counts once.
+    /// </param>
+    private void ToggleCore(Native.POINT? clickPoint, bool fromHook, bool everyTime = false)
     {
         long now = Environment.TickCount64;
-        if (now - _lastToggleTick < 150) return;
+        if (!everyTime && now - _lastToggleTick < 150) return;
         _lastToggleTick = now;
 
         try
