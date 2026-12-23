@@ -100,6 +100,8 @@ internal sealed class AppEntry
     public string Initials { get; }
     /// <summary>What a shortcut starts (null = not a shortcut, or unreadable).</summary>
     public LinkTarget? Link { get; }
+    /// <summary>Id under which Windows keeps the files last opened with this program (null = unknown).</summary>
+    public string? AppId { get; set; }
     /// <summary>File name of the program without extension, folded, for search (null = none worth matching).</summary>
     public string? ExeName { get; }
     public bool IsUninstaller { get; }
@@ -363,7 +365,9 @@ internal sealed class AppIndex : IDisposable
     /// </summary>
     public static List<AppEntry> AddMissingFrom(IEnumerable<AppEntry> appsFolder, List<AppEntry> apps, string windowsDir)
     {
+        appsFolder = appsFolder.ToList();
         var byName = apps.ToLookup(a => a.Name, StringComparer.OrdinalIgnoreCase);
+        var sameName = appsFolder.ToLookup(a => a.Name, StringComparer.OrdinalIgnoreCase);
         var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var added = new List<AppEntry>();
         foreach (var app in appsFolder)
@@ -371,6 +375,9 @@ internal sealed class AppIndex : IDisposable
             bool newName = taken.Add(app.Name) && !byName.Contains(app.Name);
             if (newName || (IsStorePackage(app.Path) && byName[app.Name].All(e => IsOtherProgram(e.Link, windowsDir))))
                 added.Add(app);
+            // With several of one name ("Uninstall") nothing says which shortcut has which id.
+            else if (byName[app.Name].Count() == 1 && sameName[app.Name].Count() == 1)
+                byName[app.Name].First().AppId = app.AppId;
         }
         apps.AddRange(added);
         return added;
@@ -552,7 +559,7 @@ internal sealed class AppIndex : IDisposable
                     string? path = ComGet(item, "Path") as string;
                     if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(path)) continue;
                     if (path.StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
-                    result.Add(new AppEntry(name, AppsFolderPrefix + path, AppKind.StoreApp));
+                    result.Add(new AppEntry(name, AppsFolderPrefix + path, AppKind.StoreApp) { AppId = path });
                 }
                 catch
                 {

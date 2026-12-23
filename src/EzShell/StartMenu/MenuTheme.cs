@@ -53,6 +53,8 @@ internal sealed class MenuTheme
     public Brush? HoverForeground { get; private init; }
     /// <summary>Text of rows that can't be used.</summary>
     public Brush DisabledForeground { get; private init; } = Brushes.Gray;
+    /// <summary>Behind newly installed programs; null = no colour (contrast themes), bold text instead.</summary>
+    public Brush? NewBackground { get; private init; }
     public Brush Separator { get; private init; } = Brushes.LightGray;
     public Brush SearchBackground { get; private init; } = Brushes.White;
     public Brush SearchBorder { get; private init; } = Brushes.Gray;
@@ -186,6 +188,7 @@ internal sealed class MenuTheme
             HoverOutline = Freeze(new SolidColorBrush(VisibleOn(accent, dark,
                 Color.FromRgb(left.R, left.G, left.B), Color.FromRgb(right.R, right.G, right.B)))),
             DisabledForeground = Freeze(new SolidColorBrush(fg2)),
+            NewBackground = Freeze(new SolidColorBrush(Color.FromArgb(dark ? (byte)0x38 : (byte)0x48, 0xFF, 0xB9, 0x00))),
             Separator = Freeze(new SolidColorBrush(dark ? Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x24, 0, 0, 0))),
             SearchBackground = Freeze(new SolidColorBrush(dark ? Color.FromRgb(0x1C, 0x1C, 0x1C) : Colors.White)),
             SearchBorder = Freeze(new SolidColorBrush(dark ? Color.FromRgb(0x45, 0x45, 0x45) : Color.FromRgb(0xC8, 0xC8, 0xC8))),

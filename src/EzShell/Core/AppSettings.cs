@@ -40,6 +40,10 @@ public sealed class StartMenuSettings
     public bool LargeIcons { get; set; } = true;
     public bool ShowRecentPrograms { get; set; } = true;
     public int RecentProgramsCount { get; set; } = 10;
+    /// <summary>Pinned and recent programs list the files last opened with them.</summary>
+    public bool ShowRecentFiles { get; set; } = true;
+    /// <summary>Newly installed programs are marked in All Programs until they are started once.</summary>
+    public bool HighlightNewPrograms { get; set; } = true;
     public bool OpenSubmenusOnHover { get; set; } = true;
     public bool UseAccentColor { get; set; } = true;
     public PowerAction PowerButtonAction { get; set; } = PowerAction.ShutDown;

@@ -772,9 +772,13 @@ internal sealed class StartButtonLocator : IDisposable
     private static bool Covers(RECT r, RECT m) =>
         r.Left <= m.Left && r.Top <= m.Top && r.Right >= m.Right && r.Bottom >= m.Bottom;
 
-    /// <summary>The desktop (Progman/WorkerW) covers the monitor too but is behind the taskbar.</summary>
+    /// <summary>
+    /// Windows' own surfaces that cover the monitor without being full screen: the desktop (Progman/WorkerW, behind
+    /// the taskbar), and Search, Start and the like. Those are bare CoreWindows, have the size of the monitor and stay
+    /// above the taskbar, also after they closed; a Store app has an ApplicationFrameWindow around its own.
+    /// </summary>
     private static bool IsShellSurface(string cls) =>
-        cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd";
+        cls is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd" or "Windows.UI.Core.CoreWindow";
 
     private static readonly uint s_ownPid = (uint)Environment.ProcessId;
 

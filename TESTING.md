@@ -46,6 +46,10 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] **All Programs** lists your apps with proper names ("Windows Tools", not raw file names); folders expand and collapse.
 - [ ] Right-click an app: **Open**, **Run as administrator**, **Open file location**, **Pin**/**Unpin**. Reorder pins with **Move up**/**Move down**.
 - [ ] Recent programs fill up as you launch apps; **Remove from this list** works.
+- [ ] A pinned or recent program you open files with (Notepad, Word, Paint) shows an arrow. Pointing at it, clicking the arrow or pressing **Right** lists the files, and one opens in that program. Clicking the program itself while the list is open starts it.
+- [ ] Drag a program from All Programs or a search result to the top of the menu: a line shows where it goes, and it's pinned there. Drag pins to reorder them. **Esc** while dragging changes nothing. A click with a shaky hand still starts the program.
+- [ ] Drag a program to the desktop: a copy of its shortcut appears there, and it's still in the Start menu.
+- [ ] Install a program: it, its folder and **All Programs** are highlighted until you start it. Right after installing EzShell nothing is highlighted.
 - [ ] Right column links open the right places (Documents, Pictures, This PC, Control Panel, Settings, Run…).
 - [ ] An item set to **Menu** shows a submenu on hover; hovering another item closes it.
 - [ ] Keyboard: arrow keys move through the left column; **Tab** or **Right** moves to the right column; **Esc** closes a submenu, then the menu. **Home**, **End**, **Page Up** and **Page Down** work, and **Up** from the first item on the right reaches the account picture.
@@ -64,7 +68,7 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 ## 3. Start menu options (each on and off)
 - [ ] Pinned items, search box, All Programs, account picture and name, power button and the **EzShell settings** link can each be hidden and shown.
 - [ ] With the search box hidden, typing after Win still searches.
-- [ ] Settings pages, files and commands can each be left out of the search.
+- [ ] Settings pages, files and commands can each be left out of the search. Recent files and the highlight for new programs can be turned off.
 - [ ] Size **Compact**, **Normal** and **Large** all look right.
 - [ ] Animations can be turned off. With **Animation effects** off in Windows Settings, the menu opens without fading too.
 - [ ] Large and small icons, number of recent programs, submenus on hover and accent colour all work.

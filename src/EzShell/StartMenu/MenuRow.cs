@@ -253,6 +253,36 @@ internal sealed class MenuRow : Border
         if (_chevron != null) _chevron.Text = glyph;
     }
 
+    /// <summary>Runs when the arrow itself is clicked; the rest of the row keeps its own action (null = one target).</summary>
+    public Action? ChevronInvoked { get; set; }
+    /// <summary>Width at the end of the row that counts as the arrow: more than the glyph, so it is easy to hit.</summary>
+    private const double ChevronHitWidth = 30;
+
+    /// <summary>Shows or hides an arrow that only some rows of a kind have.</summary>
+    public bool ChevronVisible
+    {
+        set { if (_chevron != null) _chevron.Visibility = value ? Visibility.Visible : Visibility.Collapsed; }
+    }
+
+    /// <summary>The user started dragging this row. No click follows.</summary>
+    public Action? DragStarted { get; set; }
+
+    private bool _isNew;
+    /// <summary>Marks a newly installed program, or a folder that holds one.</summary>
+    public bool IsNew
+    {
+        get => _isNew;
+        set
+        {
+            if (_isNew == value) return;
+            _isNew = value;
+            if (_theme.NewBackground == null) Label.FontWeight = value ? FontWeights.Bold : FontWeights.Normal;
+            if (!_selected) Background = RestingBackground;
+        }
+    }
+
+    private Brush RestingBackground => _isNew && _theme.NewBackground is { } b ? b : Brushes.Transparent;
+
     /// <summary>Highlights the row, as the mouse or the arrow keys do.</summary>
     public void Select() => _select(this);
 
@@ -261,10 +291,11 @@ internal sealed class MenuRow : Border
 
     /// <summary>The row as a sentence for screen readers: "Games, collapsed, 3 of 12".</summary>
     public string Describe(int position, int count) =>
-        Describe(SpokenName, Expanded, OpenSubmenuFromKeyboard != null, IsUnavailable, position, count);
+        Describe(SpokenName, Expanded, OpenSubmenuFromKeyboard != null, IsUnavailable, position, count, IsNew);
 
-    public static string Describe(string name, bool? expanded, bool submenu, bool unavailable, int position, int count) =>
+    public static string Describe(string name, bool? expanded, bool submenu, bool unavailable, int position, int count, bool isNew = false) =>
         name
+        + (isNew ? ", new" : "")
         + (unavailable ? ", no longer available" : "")
         + (expanded switch { true => ", expanded", false => ", collapsed", null => submenu ? ", submenu" : "" })
         + (position > 0 ? $", {position} of {count}" : "");
@@ -333,7 +364,7 @@ internal sealed class MenuRow : Border
         set
         {
             _selected = value;
-            Background = value ? _theme.Hover : Brushes.Transparent;
+            Background = value ? _theme.Hover : RestingBackground;
             BorderBrush = value ? _theme.HoverOutline : Brushes.Transparent;
             var text = value ? _theme.HoverForeground : null;
             Label.Foreground = text ?? (IsUnavailable ? _theme.DisabledForeground : _theme.Foreground);
@@ -352,6 +383,7 @@ internal sealed class MenuRow : Border
     protected override void OnMouseLeave(MouseEventArgs e)
     {
         base.OnMouseLeave(e);
+        StartDragIfMoved(e); // a quick one is out of the row before the first move inside it
         _pressed = false;
         HoverEnded?.Invoke();
         if (HoverSuppressed) return;
@@ -362,7 +394,27 @@ internal sealed class MenuRow : Border
     {
         base.OnMouseLeftButtonDown(e);
         _pressed = true;
+        _pressedAt = e.GetPosition(this);
+        HoverEnded?.Invoke(); // or the submenu could open between pressing and releasing, and take the click
         e.Handled = true;
+    }
+
+    private Point _pressedAt;
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        StartDragIfMoved(e);
+    }
+
+    private void StartDragIfMoved(MouseEventArgs e)
+    {
+        if (!_pressed || DragStarted == null || e.LeftButton != MouseButtonState.Pressed) return;
+        var moved = e.GetPosition(this) - _pressedAt;
+        if (Math.Abs(moved.X) < SystemParameters.MinimumHorizontalDragDistance
+            && Math.Abs(moved.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+        _pressed = false;
+        DragStarted();
     }
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
@@ -371,7 +423,8 @@ internal sealed class MenuRow : Border
         if (!_pressed) return;
         _pressed = false;
         e.Handled = true;
-        Invoked?.Invoke();
+        if (ChevronInvoked != null && e.GetPosition(this).X >= ActualWidth - ChevronHitWidth) ChevronInvoked();
+        else Invoked?.Invoke();
     }
 
     protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)

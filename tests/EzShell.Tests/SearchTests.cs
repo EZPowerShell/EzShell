@@ -263,6 +263,30 @@ public static class SearchTests
         Check.Equal(6, apps.Count);
     }
 
+    [Test]
+    public static void A_shortcut_gets_the_id_of_its_recent_files_only_when_the_name_is_unique()
+    {
+        AppEntry Listed(string name, string id) => new(name, AppIndex.AppsFolderPrefix + id, AppKind.StoreApp) { AppId = id };
+        var word = Link("Word", @"C:\Office\WINWORD.EXE");
+        var uninstall = Link("Uninstall", @"C:\a\unins000.exe");
+        var twice = Link("Tool", @"C:\a\tool.exe");
+        var added = AppIndex.AddMissingFrom(new[]
+        {
+            Listed("Word", "Microsoft.Office.WINWORD.EXE.15"), Listed("Uninstall", "a"), Listed("Uninstall", "b"), Listed("Tool", "c"),
+        }, [word, uninstall, twice, Link("Tool", @"C:\b\tool.exe", folder: "B")], @"C:\Windows");
+        Check.Equal(0, added.Count);
+        Check.Equal("Microsoft.Office.WINWORD.EXE.15", word.AppId);
+        Check.True(uninstall.AppId == null && twice.AppId == null, "a guessed id would show another program's files");
+    }
+
+    [Test]
+    public static void Recent_files_open_in_the_program_a_shortcut_really_starts()
+    {
+        Check.Equal(@"C:\Office\WINWORD.EXE", RecentFiles.ProgramFor(Link("Word", @"C:\Office\WINWORD.EXE")));
+        Check.True(RecentFiles.ProgramFor(Link("Discord", @"C:\d\Update.exe", "--processStart Discord.exe")) == null, "a launcher");
+        Check.True(RecentFiles.ProgramFor(Store("Notepad", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App")) == null, "a Store app");
+    }
+
     // ---- Commands and files ----
 
     [Test]

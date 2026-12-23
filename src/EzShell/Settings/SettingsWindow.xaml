@@ -605,11 +605,17 @@
                                                Text="{Binding Value, ElementName=RecentSlider, StringFormat={}{0:0}}"/>
                                 </StackPanel>
                             </local:SettingRow>
+                            <local:SettingRow Title="Show recent files of programs" Description="Pinned and recent programs get an arrow that lists the files you last opened with them. Windows keeps these lists, and they're empty if you turned them off there.">
+                                <CheckBox IsChecked="{Binding StartMenu.ShowRecentFiles}"/>
+                            </local:SettingRow>
                             <local:SettingRow Title="Show All Programs" Description="Shows the All Programs list of every installed app.">
                                 <CheckBox IsChecked="{Binding StartMenu.ShowAllPrograms}"/>
                             </local:SettingRow>
                             <local:SettingRow x:Name="RowFoldersFirst" Title="List folders first in All Programs" Description="Shows folders above programs instead of mixing them into one alphabetical list.">
                                 <CheckBox IsChecked="{Binding StartMenu.AllProgramsFoldersFirst}"/>
+                            </local:SettingRow>
+                            <local:SettingRow x:Name="RowNewPrograms" Title="Highlight new programs" Description="Newly installed programs stand out in All Programs until you start them, for up to two weeks.">
+                                <CheckBox IsChecked="{Binding StartMenu.HighlightNewPrograms}"/>
                             </local:SettingRow>
                             <local:SettingRow Title="Show search box" Description="Shows a search box at the bottom of the menu. When it's hidden, you can still search by typing.">
                                 <CheckBox IsChecked="{Binding StartMenu.ShowSearchBox}"/>

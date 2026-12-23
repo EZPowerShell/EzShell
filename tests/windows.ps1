@@ -45,6 +45,8 @@ public static class Input {
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
     public static void Move(int x, int y) { mouse_event(0x8001, (int)((x * 65536L + 32768) / GetSystemMetrics(0)), (int)((y * 65536L + 32768) / GetSystemMetrics(1)), 0, UIntPtr.Zero); }
+    public static void MouseDown() { mouse_event(2, 0, 0, 0, UIntPtr.Zero); }
+    public static void MouseUp() { mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
     public static void Click() { mouse_event(2, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
     static uint Ext(byte vk) { return vk == 0x5B || vk == 0x5C || (vk >= 0x21 && vk <= 0x28) ? 1u : 0u; }
     public static void Down(byte vk) { keybd_event(vk, 0, Ext(vk), UIntPtr.Zero); }
@@ -263,6 +265,105 @@ Check 'A resting mouse pointer does not choose what the keyboard opens' {
     } finally { [Input]::Move(5, 5); CloseMenu }
 }
 
+function Search-Menu([string] $Text) {
+    # Opens the menu and puts the text in the search box, as if it had been pasted.
+    $m = Open-Menu
+    $box = $m.FindFirst('Descendants', [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit))
+    $box.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Text)
+    Start-Sleep 1
+    $m
+}
+
+Check 'A command typed in the search box runs' {
+    $file = "$env:TEMP\ezshell command.txt"
+    $m = Search-Menu 'cmd /c echo hello>"%temp%\ezshell command.txt"'
+    Shot '02-search-command'
+    Write-Host "      $((Rows $m | Select-Object -First 3 | ForEach-Object { "$($_.Name)$(if ($_.Selected) { ' (selected)' })" }) -join '; ')"
+    [Input]::Tap($VK.Enter)
+    WaitFor { Test-Path $file } 10 'the command to write its file' | Out-Null
+}
+
+Check 'A file is found by its name' {
+    # The index is off on servers. Without it, search must still work and say nothing about files.
+    $doc = "$([Environment]::GetFolderPath('MyDocuments'))\Quarterly zebra report.txt"
+    'stripes' | Set-Content $doc
+    $indexed = try {
+        Set-Service WSearch -StartupType Manual; Start-Service WSearch
+        WaitFor {
+            try {
+                $c = New-Object -ComObject ADODB.Connection
+                $c.Open("Provider=Search.CollatorDSO;Extended Properties='Application=Windows';")
+                -not $c.Execute("SELECT System.ItemUrl FROM SystemIndex WHERE scope='file:' AND CONTAINS(System.FileName, '""zebra*""')").EOF
+            } catch { Start-Sleep 2; $false }
+        } 60 'the index'
+    } catch { Write-Host "      no Windows index here ($_): only checking that search goes on without it"; $false }
+    $m = Search-Menu 'zebra report'
+    Start-Sleep 3
+    Shot '02-search-file'
+    $rows = @(Rows $m)
+    Write-Host "      $(($rows | Select-Object -First 4 | ForEach-Object { "$($_.Name)$(if ($_.Selected) { ' (selected)' })" }) -join '; ')"
+    Assert $rows.Count 'no rows'
+    if ($indexed) { Assert ($rows[0].Name -like 'Quarterly zebra report*' -and $rows[0].Selected) 'the file is not the first result' }
+    CloseMenu
+}
+
+function Saved-Pins { @((Get-Content "$Data\settings.json" -Raw | ConvertFrom-Json).StartMenu.PinnedItems) }
+
+Check 'Dragging a program from All Programs pins it' {
+    $pins = @(Saved-Pins)
+    $m = Open-Menu
+    $all = Rows $m | Where-Object Name -like 'All Programs*'
+    Assert $all 'no All Programs row'
+    [Input]::Move($all.X, $all.Y); Start-Sleep -Milliseconds 300; [Input]::Click(); Start-Sleep 1
+    $top = $m.Current.BoundingRectangle.Y
+    # A program, not a folder: those say whether they are expanded. The right column is further right.
+    $row = Rows $m | Where-Object { $_.X -eq $all.X -and $_.Name -notmatch 'collapsed|expanded|^Back' } | Select-Object -First 1
+    Assert $row 'no program in All Programs'
+    Write-Host "      dragging '$($row.Name)' from $($row.X),$($row.Y); $($pins.Count) pinned before"
+    [Input]::Move($row.X, $row.Y); Start-Sleep -Milliseconds 300
+    [Input]::MouseDown()
+    try {
+        foreach ($i in 1..12) { [Input]::Move($row.X + 4 * $i, $row.Y + 4 * $i); Start-Sleep -Milliseconds 40 }
+        [Input]::Move($row.X, $top + 30); Start-Sleep -Milliseconds 300
+        [Input]::Move($row.X + 3, $top + 31); Start-Sleep -Milliseconds 300
+        Shot '02-drag'
+    } finally { [Input]::MouseUp() }
+    Start-Sleep 2
+    Shot '02-dragged'
+    $now = @(Saved-Pins)
+    Write-Host "      pinned now: $(($now | ForEach-Object { Split-Path $_ -Leaf }) -join ', ')"
+    [Input]::Move(5, 5)
+    CloseMenu
+    Assert ($now.Count -eq $pins.Count + 1) 'it was not pinned'
+    Assert ($now[0] -notin $pins) 'it is not the first one'
+}
+
+Check 'A program lists the files opened with it, and still starts when clicked' {
+    $doc = "$([Environment]::GetFolderPath('MyDocuments'))\Recent giraffe.txt"
+    'spots' | Set-Content $doc
+    $notepad = { @(Get-Process notepad -ErrorAction SilentlyContinue) }
+    Start-Process notepad $doc; Start-Sleep 3
+    # From the menu, so that it becomes a recent program.
+    $m = Search-Menu 'notepad'; [Input]::Tap($VK.Enter)
+    WaitFor { (& $notepad).Count -ge 2 } 10 'Notepad' | Out-Null
+    & $notepad | Stop-Process; Start-Sleep 1
+    try {
+        $m = Open-Menu; Start-Sleep 1
+        $row = Rows $m | Where-Object Name -match '^Notepad' | Select-Object -First 1
+        Assert $row 'Notepad is not among the recent programs'
+        [Input]::Move($row.X, $row.Y); Start-Sleep 2
+        Shot '02-recent-files'
+        $ids = @(App-Process | ForEach-Object Id)
+        $file = [System.Windows.Automation.AutomationElement]::RootElement.FindFirst('Descendants', [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::NameProperty, 'Recent giraffe.txt'))
+        Write-Host "      row: $($row.Name); list shown: $([bool]$file)"
+        [Input]::Click(); Start-Sleep 3
+        $started = (& $notepad).Count
+        Assert ($started -eq 1) "clicking Notepad with its list open started it $started times"
+        Assert $file 'pointing at Notepad did not list the file'
+    } finally { & $notepad | Stop-Process; [Input]::Move(5, 5); CloseMenu }
+}
+
 Check 'Menu rows are readable by a screen reader' {
     [Input]::Tap($VK.Win)
     $m = WaitFor { Window 'Start*' } 8 'the menu'
@@ -348,14 +449,39 @@ function Click-StartOver([string] $Kind) {
     }
 }
 
+function Click-StartAfterSearch([switch] $StillOpen) {
+    # Opens and closes Windows Search, then clicks the Start button. Returns whether EzShell's menu opened.
+    [Input]::Down($VK.Win); [Input]::Tap(0x53); [Input]::Up($VK.Win) # Win+S
+    try { WaitFor { [Input]::Foreground() -like 'SearchHost|*' } 8 'Windows Search' | Out-Null } catch { Write-Host "      Search did not open: $([Input]::Foreground())" }
+    Start-Sleep 1
+    Shot '05-search-open'
+    if (-not $StillOpen) { [Input]::Tap($VK.Esc); Start-Sleep 1; [Input]::Tap($VK.Esc); Start-Sleep 1 }
+    $at = StartButton
+    [Input]::Move($at.X, $at.Y); Start-Sleep -Milliseconds 500
+    $before = [Input]::Foreground()
+    [Input]::Click()
+    $opened = try { [bool](WaitFor { Window 'Start*' } 3 'x') } catch { $false }
+    Write-Host "      after Search$(if ($StillOpen) { ' (still open)' }): menu $opened, foreground before: $before, after: $([Input]::Foreground())"
+    [Input]::Tap($VK.Esc); Start-Sleep -Milliseconds 500
+    [Input]::Move(300, 200)
+    CloseMenu
+    $opened
+}
+
+Check 'The Start button works after Windows Search was open' {
+    $closed = Click-StartAfterSearch
+    $open = Click-StartAfterSearch -StillOpen
+    (Log-Text) -split "`r?`n" | Where-Object { $_ -match 'TEMPORARY|above' } | ForEach-Object { Write-Host "      | $_" }
+    Assert $closed 'clicking Start did not open the menu after Search was closed'
+    Assert $open 'clicking Start did not open the menu while Search was open'
+}
+
 Check 'The Start button works with an auto-hide taskbar over a maximized window' {
     $full = Click-StartOver 'fullscreen'
     [Taskbar]::AutoHide($true); Start-Sleep 3
     try {
         $ordinary = Click-StartOver 'ordinary'
         $ownTitle = Click-StartOver 'own-title'
-        foreach ($k in 'ordinary', 'own-title', 'ordinary', 'own-title') { Click-StartOver $k | Out-Null } # TEMPORARY
-        (Log-Text) -split "`r?`n" | Where-Object { $_ -match 'TEMPORARY|above' } | ForEach-Object { Write-Host "      | $_" }
         $fullHidden = Click-StartOver 'fullscreen'
     } finally { [Taskbar]::AutoHide($false); Start-Sleep 2 }
     Assert $ordinary 'clicking Start did not open the menu over an ordinary maximized window'
@@ -529,9 +655,7 @@ if ($Previous) {
         $old = WaitFor { App-Process } 20 'the published version to start'
         $oldVersion = (Get-Item "$dir\EzShell.exe").VersionInfo.ProductVersion
         Start-Sleep 6 # published versions up to 0.1.20 miss --exit while they start
-        Click-StartOver 'fullscreen' | Out-Null # TEMPORARY: compare with the published version, from here
-        [Taskbar]::AutoHide($true); Start-Sleep 3
-        try { foreach ($k in 'ordinary', 'own-title', 'ordinary', 'own-title', 'ordinary', 'own-title') { Write-Host "      PUBLISHED, ${k}: menu $(Click-StartOver $k)" } } finally { [Taskbar]::AutoHide($false); Start-Sleep 2 }
+        Write-Host "      PUBLISHED: $(Click-StartAfterSearch) $(Click-StartAfterSearch -StillOpen)" # TEMPORARY
         # As the updater runs it: no folder given.
         Assert ((Run-Setup $Setup 'previous-update.log') -eq 0) 'setup reported an error'
         $new = WaitFor { App-Process | Where-Object Id -ne $old.Id } 20 'the new version to start'
