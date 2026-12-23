@@ -248,12 +248,18 @@ Check 'Update over a running copy keeps settings and restarts' {
 Check 'An update that finds a file in use leaves the old version working' {
     Start-Sleep 2
     $old = (App-Process).Id
-    $before = (Get-FileHash "$App\coreclr.dll").Hash, (Get-Item "$App\coreclr.dll").LastWriteTimeUtc -join ' '
+    # A date of its own shows whether Setup replaced the file. EzShell doesn't load this one.
+    $mark = [DateTime]::new(2001, 2, 3, 4, 5, 6, 'Utc')
+    (Get-Item "$App\clrgc.dll").LastWriteTimeUtc = $mark
     $file = [IO.File]::Open("$App\createdump.exe", 'Open', 'Read', 'None')
     try { $code = Run-Setup $Setup 'update-locked.log' } finally { $file.Dispose() }
     Assert ($code -ne 0) 'setup reported success'
-    Assert ($before -eq ((Get-FileHash "$App\coreclr.dll").Hash, (Get-Item "$App\coreclr.dll").LastWriteTimeUtc -join ' ')) 'setup replaced some of the files'
+    Assert ((Get-Item "$App\clrgc.dll").LastWriteTimeUtc -eq $mark) 'setup replaced some of the files'
     WaitFor { $p = App-Process; $p -and $p.Id -ne $old } 20 'the old version to start again' | Out-Null
+    # And once the file is free, the same update works.
+    Assert ((Run-Setup $Setup 'update-after-locked.log') -eq 0) 'the next update reported an error'
+    Assert ((Get-Item "$App\clrgc.dll").LastWriteTimeUtc -ne $mark) 'the next update did not replace the files'
+    WaitFor { App-Process } 20 'EzShell to start' | Out-Null
 }
 
 Check 'Setup refuses the folder of another .NET program' {
