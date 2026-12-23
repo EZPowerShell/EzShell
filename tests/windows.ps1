@@ -485,19 +485,23 @@ function Click-StartOver([string] $Kind) {
     }
 }
 
-function Open-MenuAfter([string] $Flyout, $At, [switch] $StillOpen, [switch] $WinKey) {
+function Open-MenuAfter([string] $Flyout, $At, [switch] $StillOpen, [string] $Key) {
     # Opens Windows' Search or its own Start menu, closes it again or not, then clicks the Start button (at $At) or
-    # presses Win. Returns whether EzShell's menu opened and can be typed in.
+    # presses Win or Ctrl+Esc. Returns whether EzShell's menu opened and can be typed in.
     if ($Flyout -eq 'SearchHost') { [Input]::Down($VK.Win); [Input]::Tap(0x53); [Input]::Up($VK.Win) } # Win+S
     else { [Input]::Down(0x10); [Input]::Tap($VK.Win); [Input]::Up(0x10) } # Shift+Win
     try { WaitFor { [Input]::Foreground() -like "$Flyout|*" } 8 $Flyout | Out-Null } catch { Write-Host "      $Flyout did not open: $([Input]::Foreground())" }
     Start-Sleep 1
     if (-not $StillOpen) { [Input]::Tap($VK.Esc); Start-Sleep 1; [Input]::Tap($VK.Esc); Start-Sleep 1 }
-    $name = "$Flyout $(if ($StillOpen) { 'still open' } else { 'closed' }), $(if ($WinKey) { 'Win key' } else { 'click' })"
+    $name = "$Flyout $(if ($StillOpen) { 'still open' } else { 'closed' }), $(if ($Key) { $Key } else { 'click' })"
     Shot "05-$name-before"
     [Input]::Move($At.X, $At.Y); Start-Sleep -Milliseconds 500
     $before = [Input]::Foreground()
-    if ($WinKey) { [Input]::Tap($VK.Win) } else { [Input]::Click() }
+    switch ($Key) {
+        'Win' { [Input]::Tap($VK.Win) }
+        'Ctrl+Esc' { [Input]::Down(0x11); [Input]::Tap($VK.Esc); Start-Sleep -Milliseconds 100; [Input]::Up(0x11) }
+        default { [Input]::Click() }
+    }
     $opened = try { [bool](WaitFor { (Window 'Start*') -and [Input]::Foreground() -like 'EzShell|*' } 5 'x') } catch { $false }
     Start-Sleep 1
     $stays = [Input]::Foreground() -like 'EzShell|*'
@@ -514,9 +518,10 @@ Check 'The menu opens after and over Windows Search and Start' {
     $wrong = @(
         if (-not (Open-MenuAfter 'SearchHost' $at)) { 'a click after Search was closed' }
         if (-not (Open-MenuAfter 'SearchHost' $at -StillOpen)) { 'a click while Search is open' }
-        if (-not (Open-MenuAfter 'SearchHost' $at -StillOpen -WinKey)) { 'the Win key while Search is open' }
+        if (-not (Open-MenuAfter 'SearchHost' $at -StillOpen -Key 'Win')) { 'the Win key while Search is open' }
+        if (-not (Open-MenuAfter 'SearchHost' $at -StillOpen -Key 'Ctrl+Esc')) { 'Ctrl+Esc while Search is open' }
         if (-not (Open-MenuAfter 'StartMenuExperienceHost' $at -StillOpen)) { "a click while Windows' Start is open" }
-        if (-not (Open-MenuAfter 'StartMenuExperienceHost' $at -StillOpen -WinKey)) { "the Win key while Windows' Start is open" }
+        if (-not (Open-MenuAfter 'StartMenuExperienceHost' $at -StillOpen -Key 'Win')) { "the Win key while Windows' Start is open" }
     )
     Assert (-not $wrong) "no menu that can be typed in after: $($wrong -join '; ')"
 }

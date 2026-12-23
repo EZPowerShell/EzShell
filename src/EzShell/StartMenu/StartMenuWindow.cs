@@ -751,13 +751,17 @@ internal sealed class StartMenuWindow : Window
 
     /// <summary>
     /// Windows' Search and its own Start menu keep the focus: while one of them is open, no program can take it, and what
-    /// is typed goes there. Both close with Esc, Search perhaps only at the second one when it holds text. Waits less
-    /// than a second. True if one was open and is closed.
+    /// is typed goes there. Both close with Esc, Search perhaps only at the second one when it holds text. Waits about
+    /// a second at most. True if one was open and is closed.
     /// </summary>
     private static bool CloseWindowsFlyout()
     {
         IntPtr flyout = GetForegroundWindow();
         if (flyout == IntPtr.Zero || GetClassName(flyout) != "Windows.UI.Core.CoreWindow") return false;
+        // Not with one of these still held, say from opening the menu with Ctrl+Esc: that would be another shortcut.
+        bool Held() => IsKeyDown(VK_CONTROL) || IsKeyDown(VK_SHIFT) || IsKeyDown(VK_MENU) || IsKeyDown(VK_LWIN) || IsKeyDown(VK_RWIN);
+        for (int i = 0; i < 25 && Held(); i++) Thread.Sleep(15);
+        if (Held()) return false;
         for (int press = 0; press < 2; press++)
         {
             InputHooks.SendEscape();
