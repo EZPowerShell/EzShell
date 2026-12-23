@@ -8,7 +8,7 @@ namespace EzShell.StartMenu;
 /// <summary>Starts programs, documents, shell locations and URIs.</summary>
 internal static class Launcher
 {
-    private const int ErrorCancelled = 1223;
+    private const int ErrorCancelled = 1223, ErrorNoAssociation = 1155;
 
     /// <summary>Full path: a bare "explorer.exe" is searched in the current directory first.</summary>
     private static string ExplorerExe => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
@@ -51,12 +51,43 @@ internal static class Launcher
         {
             return false; // the user declined UAC
         }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == ErrorNoAssociation && !runAsAdmin)
+        {
+            LetUserPickProgram(target, name);
+            return false;
+        }
         catch (Exception ex)
         {
             Log.Error($"Launching '{LogName(target)}' failed: {Reason(ex)}");
             TellUser(L.F("{0} couldn't be opened.\n\n{1}", name ?? LogName(target), Reason(ex)));
             return false;
         }
+    }
+
+    /// <summary>
+    /// No program is set for files like this one: Windows asks which to use, as in File Explorer. On its own thread,
+    /// because the call can last as long as the question is open.
+    /// </summary>
+    private static void LetUserPickProgram(string file, string? name) => OnOwnThread(() =>
+    {
+        try
+        {
+            using var _ = Process.Start(new ProcessStartInfo(file) { UseShellExecute = true, ErrorDialog = true });
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode is ErrorCancelled or ErrorNoAssociation) { } // no program picked
+        catch (Exception ex)
+        {
+            Log.Error($"Asking for a program for '{LogName(file)}' failed: {Reason(ex)}");
+            TellUser(L.F("{0} couldn't be opened.\n\n{1}", name ?? LogName(file), Reason(ex)));
+        }
+    });
+
+    /// <summary>Shell calls need a single-threaded apartment.</summary>
+    internal static void OnOwnThread(Action action)
+    {
+        var thread = new Thread(() => action()) { IsBackground = true, Name = "EzShell open" };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
     }
 
     /// <summary>

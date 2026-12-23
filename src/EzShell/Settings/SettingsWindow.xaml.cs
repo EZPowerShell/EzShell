@@ -1549,7 +1549,7 @@ public partial class SettingsWindow : Window
             string id = (string)((FrameworkElement)sender).Tag;
             string name = id == "classic" ? L.T("Classic") : L.T("Plain Windows 11");
             var ok = MessageBox.Show(this,
-                L.F("Apply the \"{0}\" preset?\n\nThis only changes EzShell's own features (the classic Start menu, taskbar volume and taskbar style), "
+                L.F("Apply the \"{0}\" preset?\n\nThis only changes EzShell's own features (the classic Start menu, and the options on the Taskbar page), "
                     + "not your Windows settings. You can reverse it with Undo.", name),
                 "EzShell", MessageBoxButton.YesNo, MessageBoxImage.Question);
             if (ok != MessageBoxResult.Yes) return;
@@ -1680,7 +1680,7 @@ public partial class SettingsWindow : Window
         {
             var dlg = new SaveFileDialog
             {
-                Title = L.T("Export EzShell settings"), Filter = "JSON files (*.json)|*.json",
+                Title = L.T("Export EzShell settings"), Filter = L.T("JSON files") + " (*.json)|*.json",
                 FileName = "ezshell-settings.json", DefaultExt = ".json",
             };
             if (dlg.ShowDialog(this) != true) return;
@@ -1698,7 +1698,7 @@ public partial class SettingsWindow : Window
     {
         try
         {
-            var dlg = new OpenFileDialog { Title = L.T("Import EzShell settings"), Filter = "JSON files (*.json)|*.json" };
+            var dlg = new OpenFileDialog { Title = L.T("Import EzShell settings"), Filter = L.T("JSON files") + " (*.json)|*.json" };
             if (dlg.ShowDialog(this) != true) return;
             if (!_busy) Import(File.ReadAllText(dlg.FileName));
         }

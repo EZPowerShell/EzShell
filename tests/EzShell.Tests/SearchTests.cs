@@ -202,6 +202,8 @@ public static class SearchTests
         var tool = new AppEntry("services", "services.msc", AppKind.Setting);
         Check.Equal(false, AppIndex.IsListedAsProgram(page, programs));
         Check.Equal(true, AppIndex.IsListedAsProgram(tool, programs));
+        var translated = new AppEntry("Dienste", "services.msc", AppKind.Setting) { EnglishName = "Services" };
+        Check.Equal(true, AppIndex.IsListedAsProgram(translated, programs), "EzShell in German on an English Windows");
     }
 
     [Test]

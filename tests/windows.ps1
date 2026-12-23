@@ -8,6 +8,7 @@
 #>
 param(
     [Parameter(Mandatory)] [string] $Setup,
+    [Parameter(Mandatory)] [string] $Portable,
     # Installer of the version people have now, to test updating from it.
     [string] $Previous,
     [string] $Out = 'test-results',
@@ -19,6 +20,7 @@ Set-StrictMode -Version Latest
 if (-not $env:CI -and -not $IUnderstand) { throw 'This changes your Windows settings and installs EzShell. Pass -IUnderstand to run it anyway.' }
 
 $Setup = (Resolve-Path $Setup).Path
+$Portable = (Resolve-Path $Portable).Path
 if ($Previous) { $Previous = (Resolve-Path $Previous).Path }
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
@@ -69,6 +71,8 @@ public static class Taskbar {
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint c);
     [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
     [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int how);
+    public static void Maximize(IntPtr h) { ShowWindow(h, 3); }
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
     public static IntPtr Bar { get { return FindWindow("Shell_TrayWnd", null); } }
@@ -297,6 +301,12 @@ Check 'A file is found by its name' {
             } catch { Start-Sleep 2; $false }
         } 60 'the index'
     } catch { Write-Host "      no Windows index here ($_): only checking that search goes on without it"; $false }
+    # Search for something strange first: that must not end file search. And a new copy, because one that found no index
+    # waits a minute before it tries again.
+    Assert ((Run-App '--exit') -eq 0) 'EzShell did not exit'
+    Start-Process $Exe; WaitFor { App-Process } 20 'EzShell to start' | Out-Null
+    Start-Sleep 4
+    Search-Menu "it's 100% [a_b] `"c" | Out-Null; Start-Sleep 1; CloseMenu
     $m = Search-Menu 'zebra report'
     Start-Sleep 3
     Shot '02-search-file'
@@ -307,7 +317,23 @@ Check 'A file is found by its name' {
     CloseMenu
 }
 
-function Saved-Pins { @((Get-Content "$Data\settings.json" -Raw | ConvertFrom-Json).StartMenu.PinnedItems) }
+Check 'A file of an unknown type asks which program to use' {
+    'x' | Set-Content "$env:TEMP\ezshell test.zzqq"
+    Search-Menu '%temp%\ezshell test.zzqq' | Out-Null
+    [Input]::Tap($VK.Enter)
+    try {
+        WaitFor { Get-Process OpenWith -ErrorAction SilentlyContinue } 10 "Windows' question" | Out-Null
+        Start-Sleep 2
+        Shot '02-open-with'
+        Write-Host "      foreground: $([Input]::Foreground())"
+    } finally { Get-Process OpenWith -ErrorAction SilentlyContinue | Stop-Process }
+}
+
+function Saved-Pins {
+    # Nothing is saved before the first change.
+    $s = Get-Content "$Data\settings.json" -Raw | ConvertFrom-Json -AsHashtable
+    if ($s.ContainsKey('StartMenu')) { $s.StartMenu.PinnedItems }
+}
 
 Check 'Dragging a program from All Programs pins it' {
     $pins = @(Saved-Pins)
@@ -341,11 +367,11 @@ Check 'Dragging a program from All Programs pins it' {
 Check 'A program lists the files opened with it, and still starts when clicked' {
     $doc = "$([Environment]::GetFolderPath('MyDocuments'))\Recent giraffe.txt"
     'spots' | Set-Content $doc
-    $notepad = { @(Get-Process notepad -ErrorAction SilentlyContinue) }
+    $notepad = { Get-Process notepad -ErrorAction SilentlyContinue }
     Start-Process notepad $doc; Start-Sleep 3
     # From the menu, so that it becomes a recent program.
     $m = Search-Menu 'notepad'; [Input]::Tap($VK.Enter)
-    WaitFor { (& $notepad).Count -ge 2 } 10 'Notepad' | Out-Null
+    WaitFor { @(& $notepad).Count -ge 2 } 10 'Notepad' | Out-Null
     & $notepad | Stop-Process; Start-Sleep 1
     try {
         $m = Open-Menu; Start-Sleep 1
@@ -358,7 +384,7 @@ Check 'A program lists the files opened with it, and still starts when clicked' 
             [System.Windows.Automation.AutomationElement]::NameProperty, 'Recent giraffe.txt'))
         Write-Host "      row: $($row.Name); list shown: $([bool]$file)"
         [Input]::Click(); Start-Sleep 3
-        $started = (& $notepad).Count
+        $started = @(& $notepad).Count
         Assert ($started -eq 1) "clicking Notepad with its list open started it $started times"
         Assert $file 'pointing at Notepad did not list the file'
     } finally { & $notepad | Stop-Process; [Input]::Move(5, 5); CloseMenu }
@@ -457,12 +483,12 @@ function Click-StartOver([string] $Kind) {
 
 function Click-StartAfterSearch([switch] $StillOpen) {
     # Opens and closes Windows Search, then clicks the Start button. Returns whether EzShell's menu opened.
+    $at = StartButton # now: while Search is open, Windows hides the button from us
     [Input]::Down($VK.Win); [Input]::Tap(0x53); [Input]::Up($VK.Win) # Win+S
     try { WaitFor { [Input]::Foreground() -like 'SearchHost|*' } 8 'Windows Search' | Out-Null } catch { Write-Host "      Search did not open: $([Input]::Foreground())" }
     Start-Sleep 1
     Shot '05-search-open'
     if (-not $StillOpen) { [Input]::Tap($VK.Esc); Start-Sleep 1; [Input]::Tap($VK.Esc); Start-Sleep 1 }
-    $at = StartButton
     [Input]::Move($at.X, $at.Y); Start-Sleep -Milliseconds 500
     $before = [Input]::Foreground()
     [Input]::Click()
@@ -477,7 +503,6 @@ function Click-StartAfterSearch([switch] $StillOpen) {
 Check 'The Start button works after Windows Search was open' {
     $closed = Click-StartAfterSearch
     $open = Click-StartAfterSearch -StillOpen
-    (Log-Text) -split "`r?`n" | Where-Object { $_ -match 'TEMPORARY|above' } | ForEach-Object { Write-Host "      | $_" }
     Assert $closed 'clicking Start did not open the menu after Search was closed'
     Assert $open 'clicking Start did not open the menu while Search was open'
 }
@@ -529,7 +554,7 @@ Check 'The taskbar hides only while a window is maximized' {
     try {
         [Taskbar]::Focus((Wait-TestWindow 'ordinary')); Start-Sleep 2
         Assert (& $shown) 'it hid without being asked to'
-        Start-Process $Exe -ArgumentList '--settings'; Start-Sleep 2
+        [Taskbar]::Focus([IntPtr]$win.Current.NativeWindowHandle); Start-Sleep 1
         [Input]::Down(0x11); [Input]::Tap(0x33); [Input]::Up(0x11) # Ctrl+3: Taskbar
         Start-Sleep 1
         Assert ((Flip $title) -eq 'On') 'the switch did not turn on'
@@ -540,6 +565,16 @@ Check 'The taskbar hides only while a window is maximized' {
         Shot '05-taskbar-hidden'
         [Input]::Tap($VK.Win); WaitFor { Window 'Start*' } 8 'the menu' | Out-Null; Start-Sleep 1
         CloseMenu
+        # Windows' own switch for this must show what the user chose, not what EzShell did.
+        Start-Process 'ms-settings:about'
+        WaitFor { [Input]::Foreground() -like 'ApplicationFrameHost|*' } 20 "Windows' Settings" | Out-Null
+        [Taskbar]::Maximize([Input]::GetForegroundWindow()); Start-Sleep 3
+        Shot '05-taskbar-windows-settings'
+        Write-Host "      foreground: $([Input]::Foreground()); taskbar shows $([Taskbar]::Shown) px"
+        Assert (& $shown) "it stayed hidden with Windows' Settings maximized"
+        Get-Process SystemSettings -ErrorAction SilentlyContinue | Stop-Process
+        [Taskbar]::Focus((Wait-TestWindow 'ordinary'))
+        WaitFor $hidden 6 'the taskbar to hide once more' | Out-Null
     } finally { $p.Kill(); $p.WaitForExit() }
     WaitFor $shown 6 'the taskbar to come back' | Out-Null
     # A crash while it is hidden: the next start puts Windows' option back.
@@ -564,6 +599,7 @@ function Set-Language([string] $From, [string] $To) {
     $json.Replace("`"Language`": `"$From`"", "`"Language`": `"$To`"") | Set-Content "$Data\settings.json"
     Start-Process $Exe -ArgumentList '--settings'
     $script:win = WaitFor { Window 'EzShell*' } 30 'the settings window'
+    WaitFor { (Log-Text) -match 'App index:' } 20 'the app index' | Out-Null
     Start-Sleep 1
 }
 Check 'Every settings page and the menu are shown in German' {
@@ -571,11 +607,14 @@ Check 'Every settings page and the menu are shown in German' {
     $german = Get-Content "$PSScriptRoot\..\src\EzShell\Languages\de.json" -Raw | ConvertFrom-Json -AsHashtable
     Set-Language '' 'de'
     try {
+        # Windows names the buttons in the title bar, in its own language.
+        $bar = $win.FindFirst('Children', [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::TitleBar))
+        $windows = @(if ($bar) { Tree $bar | ForEach-Object Name })
         $left = foreach ($n in 1..6) {
             [Input]::Down(0x11); [Input]::Tap(0x30 + $n); [Input]::Up(0x11)
             Start-Sleep -Milliseconds 700
             Shot "06-german-$n"
-            Tree $win | ForEach-Object Name | Where-Object { $_ -and $german.ContainsKey($_) -and $german[$_] -cne $_ } | ForEach-Object { "page ${n}: $_" }
+            Tree $win | ForEach-Object Name | Where-Object { $_ -and $_ -notin $windows -and $german.ContainsKey($_) -and $german[$_] -cne $_ } | ForEach-Object { "page ${n}: $_" }
         }
         Assert (-not $left) "still in English: $(($left | Select-Object -Unique) -join '; ')"
         $names = @(Tree (Open-Menu) | ForEach-Object Name)
@@ -583,6 +622,9 @@ Check 'Every settings page and the menu are shown in German' {
         CloseMenu
         Assert ($names -contains $german['All Programs']) 'the menu does not show All Programs in German'
         Assert ($names -contains $german['Control Panel']) 'the menu does not show Control Panel in German'
+        $found = @(Rows (Search-Menu 'helligkeit') | ForEach-Object Name)
+        CloseMenu
+        Assert ($found -contains $german['Display settings']) "searching for brightness in German found: $($found -join ', ')"
     } finally { Set-Language 'de' '' }
 }
 
@@ -717,6 +759,27 @@ Check 'A folder with other files survives uninstalling' {
     Assert $gone "left behind: $((Get-ChildItem $dir).Name -join ', ')"
 }
 
+Check 'Installing replaces a portable copy that is running' {
+    $dir = "$env:TEMP\Portable EzShell"
+    Expand-Archive $Portable $dir -Force
+    Start-Process "$dir\EzShell.exe"
+    WaitFor { App-Process } 20 'the portable copy to start' | Out-Null
+    Start-Sleep 4
+    Assert ((RegValue $RunKey 'EzShell') -eq "`"$dir\EzShell.exe`"") "before installing, the Run entry is '$(RegValue $RunKey 'EzShell')'"
+    Assert ((Run-Setup $Setup 'portable-install.log') -eq 0) 'setup reported an error'
+    WaitFor { App-Process | Where-Object Path -eq $Exe } 20 'the installed copy' | Out-Null
+    Assert (@(App-Process).Count -eq 1) 'the portable copy still runs too'
+    WaitFor { (RegValue $RunKey 'EzShell') -eq "`"$Exe`"" } 10 'the Run entry to name the installed copy' | Out-Null
+    # The portable copy leaves the entry of an installed one alone.
+    Assert ((Run-App '--exit') -eq 0) 'EzShell did not exit'
+    $p = Start-Process "$dir\EzShell.exe" -PassThru; Start-Sleep 5
+    $entry = RegValue $RunKey 'EzShell'
+    Assert ((Run-App '--exit') -eq 0) 'the portable copy did not exit'
+    Start-Process "$App\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+    WaitFor { -not (Test-Path $App) } 60 'the program folder to be removed' | Out-Null
+    Assert ($entry -eq "`"$Exe`"") "the portable copy changed the Run entry to '$entry'"
+}
+
 if ($Previous) {
     Check 'Updates the published version in its own folder, next to other files' {
         $dir = "$env:TEMP\Old Tools"
@@ -726,7 +789,6 @@ if ($Previous) {
         $old = WaitFor { App-Process } 20 'the published version to start'
         $oldVersion = (Get-Item "$dir\EzShell.exe").VersionInfo.ProductVersion
         Start-Sleep 6 # published versions up to 0.1.20 miss --exit while they start
-        Write-Host "      PUBLISHED: $(Click-StartAfterSearch) $(Click-StartAfterSearch -StillOpen)" # TEMPORARY
         # As the updater runs it: no folder given.
         Assert ((Run-Setup $Setup 'previous-update.log') -eq 0) 'setup reported an error'
         $new = WaitFor { App-Process | Where-Object Id -ne $old.Id } 20 'the new version to start'

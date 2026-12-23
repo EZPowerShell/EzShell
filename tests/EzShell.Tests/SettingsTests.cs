@@ -199,6 +199,10 @@ public static class SettingsTests
     }
 
     [Test]
+    public static void Names_typed_by_hand_may_have_other_capitals() =>
+        Check.Equal(false, AppSettings.Parse("{ \"startMenu\": { \"enabled\": false } }", [])!.StartMenu.Enabled);
+
+    [Test]
     public static void A_first_start_uses_the_defaults_and_writes_nothing()
     {
         TestData.Fresh();
@@ -274,6 +278,7 @@ public static class SettingsTests
         using (new FileStream(AppSettings.FilePath, FileMode.Open, FileAccess.Read, FileShare.None))
             loaded = AppSettings.Load();
         Check.Equal(true, loaded.FileWasLocked);
+        Check.Equal(false, loaded.General.CheckForUpdates, "update checks, which the user may have switched off");
         // The lock is gone by now, and the defaults still must not replace the user's file.
         Check.Throws<IOException>(loaded.Save, "Save after a locked load");
         Check.Equal(before, File.ReadAllText(AppSettings.FilePath));

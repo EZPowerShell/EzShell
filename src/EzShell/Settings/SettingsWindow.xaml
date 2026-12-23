@@ -533,7 +533,7 @@
                                 <StackPanel>
                                     <TextBlock Text="&#xE713;" FontFamily="{DynamicResource IconFont}" FontSize="28" Foreground="{DynamicResource AccentTextBrush}" Margin="0,0,0,8"/>
                                     <TextBlock Text="Plain Windows 11" FontSize="16" FontWeight="SemiBold"/>
-                                    <TextBlock x:Name="PlainPresetText" Text="Turns off the classic Start menu, volume scrolling and the taskbar style. EzShell keeps running in the background." Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,6,0,0"/>
+                                    <TextBlock x:Name="PlainPresetText" Text="Turns off the classic Start menu, volume scrolling, hiding the taskbar and its style. EzShell keeps running in the background." Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,6,0,0"/>
                                 </StackPanel>
                             </Button>
                         </UniformGrid>
@@ -727,7 +727,7 @@
                     <StackPanel Margin="24,20,28,20">
                         <DockPanel>
                             <Button DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Reset page" Tag="taskbar" Click="ResetPage_Click"
-                                    VerticalAlignment="Top" ToolTip="Reset the volume and style options on this page to EzShell's defaults."/>
+                                    VerticalAlignment="Top" ToolTip="Reset the volume, hiding and style options on this page to EzShell's defaults."/>
                             <TextBlock Text="Taskbar" Style="{StaticResource PageTitle}"/>
                         </DockPanel>
                         <TextBlock Text="Mouse" Style="{StaticResource SectionHeader}" Margin="0,0,0,8"/>

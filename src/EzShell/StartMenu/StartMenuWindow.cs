@@ -1869,9 +1869,9 @@ internal sealed class StartMenuWindow : Window
     /// <summary>
     /// Closes the menu, then opens something. In that order because starting a program can take seconds (a security
     /// prompt, a scan, a sleeping disk) and the menu, which stays on top of everything, would sit there frozen.
-    /// When one of <paramref name="paths"/> is on a server the start runs on its own thread, so that a server that
-    /// doesn't answer can't keep the menu from opening again.
     /// </summary>
+    /// <param name="paths">What it opens, when it starts something and touches no window of ours. Then it runs on its
+    /// own thread, so that a slow start can't keep the menu from opening again.</param>
     private void HideAndOpen(Action open, params string?[] paths)
     {
         // Hiding hands the foreground to another window. Without this, Windows could then refuse to bring what we
@@ -1883,14 +1883,8 @@ internal sealed class StartMenuWindow : Window
             try { open(); }
             catch (Exception ex) { Log.Error("Opening an item from the Start menu failed", ex); }
         }
-        if (!paths.Any(PathCheck.MayBlock))
-        {
-            Run();
-            return;
-        }
-        var thread = new Thread(Run) { IsBackground = true, Name = "EzShell open" };
-        thread.SetApartmentState(ApartmentState.STA); // shell calls need one
-        thread.Start();
+        if (paths.Length > 0) Launcher.OnOwnThread(Run);
+        else Run();
     }
 
     // ---- Newly installed programs ----------------------------------------------------------
@@ -2636,6 +2630,8 @@ internal sealed class StartMenuWindow : Window
                 e.Handled = true;
                 return;
             }
+            // While searching, keys belong to the results: with the pointer resting on "Shut down", Enter would do that.
+            if (InRightColumn && !_selectedByKeyboard && _search.Text.Length > 0) Select(null);
             if (InRightColumn && (mods & (ModifierKeys.Control | ModifierKeys.Alt)) == 0 && HandleRightColumnKey(key, shift))
             {
                 e.Handled = true;

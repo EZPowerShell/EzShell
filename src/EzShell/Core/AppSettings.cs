@@ -183,6 +183,7 @@ public sealed class AppSettings
     public static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
+        PropertyNameCaseInsensitive = true, // for files edited by hand
         Converters = { new JsonStringEnumConverter() },
     };
 
@@ -217,7 +218,8 @@ public sealed class AppSettings
         catch (Exception ex)
         {
             Log.Error("settings.json couldn't be opened; using defaults until EzShell is started again", ex);
-            return new AppSettings { FileWasLocked = true };
+            // The user may have switched update checks off: with this unknown, none.
+            return new AppSettings { FileWasLocked = true, General = { CheckForUpdates = false } };
         }
         if (loaded != null && dropped.Count == 0) return loaded;
         Log.Error(loaded == null ? "settings.json is damaged; using defaults"

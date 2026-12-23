@@ -117,8 +117,8 @@ public partial class App : Application
             bool restored = false;
             try
             {
-                TaskbarAutoHide.RestoreIfNeeded(); // first: RestoreAll may restart Explorer, which reads this option
-                restored = TweakEngine.RestoreAll().Complete;
+                bool taskbar = TaskbarAutoHide.RestoreIfNeeded(); // first: RestoreAll may restart Explorer, which reads this option
+                restored = TweakEngine.RestoreAll().Complete && taskbar;
                 StartupRegistration.Set(false);
             }
             catch (Exception ex)

@@ -248,7 +248,8 @@ jobs:
         shell: pwsh
         run: |
           $previous = Get-Item previous/EzShell-Setup-*.exe -ErrorAction SilentlyContinue
-          ./tests/windows.ps1 -Setup (Get-Item dist/EzShell-Setup-*.exe).FullName -Previous "$previous" -Out test-results
+          ./tests/windows.ps1 -Setup (Get-Item dist/EzShell-Setup-*.exe).FullName -Portable (Get-Item dist/EzShell-portable-*.zip).FullName `
+            -Previous "$previous" -Out test-results
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

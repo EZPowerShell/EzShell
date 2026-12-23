@@ -78,6 +78,13 @@ var
   SetAside: TStringList;     // its files that are in OldVersionDir now
   Installed, RestoreFailed: Boolean;
 
+function OpenEvent(Access: LongWord; Inherit: BOOL; Name: String): THandle;
+  external 'OpenEventW@kernel32.dll stdcall setuponly';
+function SetEvent(Event: THandle): BOOL;
+  external 'SetEvent@kernel32.dll stdcall setuponly';
+function CloseHandle(Handle: THandle): BOOL;
+  external 'CloseHandle@kernel32.dll stdcall setuponly';
+
 function OldNameDir: String;
 begin
   Result := ExpandConstant('{localappdata}\Programs\ShellRevive');
@@ -306,6 +313,28 @@ begin
   Result := False;
 end;
 
+// Closes a copy that runs from another folder, such as the portable one. The new copy would find it running, show its
+// settings and leave. This does what EzShell.exe --exit does, for the first time there is no such file yet.
+procedure CloseCopyElsewhere;
+var
+  ExitEvent: THandle;
+  Attempt: Integer;
+begin
+  for Attempt := 1 to 150 do
+  begin
+    if not CheckForMutexes('Local\EzShell.SingleInstance') then Exit;
+    // Each time: a copy that has only just started may not listen yet. $0002 is EVENT_MODIFY_STATE.
+    ExitEvent := OpenEvent($0002, False, 'Local\EzShell.Exit');
+    if ExitEvent <> 0 then
+    begin
+      SetEvent(ExitEvent);
+      CloseHandle(ExitEvent);
+    end;
+    Sleep(200);
+  end;
+  Log('A copy of EzShell in another folder is still running');
+end;
+
 // Ask a running copy to quit before files are replaced. Returning a text stops Setup.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
@@ -328,7 +357,10 @@ begin
   if FileExists(ExistingExe) then
     Exec(ExistingExe, '--exit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
   else
+  begin
     ExistingExe := '';
+    CloseCopyElsewhere;
+  end;
   OldFiles := FilesInDepsJson(ExpandConstant('{app}'));
   // Same for a copy installed under the old name.
   OldNameExe := AddBackslash(OldNameDir) + 'ShellRevive.exe';
@@ -390,8 +422,8 @@ begin
   // Not in [UninstallRun], because that can't tell whether it worked.
   if CurUninstallStep = usUninstall then
   begin
-    RestoreFailed := not Exec(ExpandConstant('{app}\{#MyAppExe}'), '--restore', '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
-      or (ResultCode <> 0);
+    RestoreFailed := not Exec(ExpandConstant('{app}\{#MyAppExe}'), '--restore', '', SW_HIDE,
+      ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0);
     if RestoreFailed then Log('EzShell --restore failed: some Windows settings may still be changed');
   end;
 

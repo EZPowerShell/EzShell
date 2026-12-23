@@ -95,6 +95,8 @@ internal sealed class AppEntry
     public string? IconPath { get; init; }
     /// <summary>Extra lowercase keywords matched by search (settings only).</summary>
     public string[] Keywords { get; init; } = Array.Empty<string>();
+    /// <summary>English name of an entry that is shown translated: Windows itself may be in English (settings only).</summary>
+    public string? EnglishName { get; init; }
     public string SearchName { get; }
     public string[] Words { get; }
     public string Initials { get; }
@@ -647,7 +649,8 @@ internal sealed class AppIndex : IDisposable
         // A page of the Settings app is never a program, even when some program is called "Storage" too.
         const string page = "ms-settings:";
         if (setting.Path.StartsWith(page, StringComparison.Ordinal) && setting.Path.Length > page.Length) return false;
-        return programs.Any(p => string.Equals(p.Name, setting.Name, StringComparison.OrdinalIgnoreCase));
+        return programs.Any(p => string.Equals(p.Name, setting.Name, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(p.Name, setting.EnglishName, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>The text to show for each program in a list: same-named ones get their Start Menu folder added.</summary>
@@ -766,15 +769,22 @@ internal static class SettingsCatalog
     private static readonly string Sys = Environment.SystemDirectory;
     private const string SettingsIcon = @"shell:AppsFolder\windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
 
-    private static AppEntry S(string name, string uri, params string[] kw) =>
-        new(L.T(name), uri, AppKind.Setting, iconPath: SettingsIcon) { Keywords = WithEnglish(name, kw) };
+    private static AppEntry S(string name, string uri, string keywords) =>
+        new(L.T(name), uri, AppKind.Setting, iconPath: SettingsIcon) { EnglishName = name, Keywords = Words(name, keywords) };
 
-    private static AppEntry C(string name, string exe, string? args, params string[] kw) =>
-        new(L.T(name), exe, AppKind.Setting, args, ResolveIcon(exe)) { Keywords = WithEnglish(name, kw) };
+    private static AppEntry C(string name, string exe, string? args, string keywords) =>
+        new(L.T(name), exe, AppKind.Setting, args, ResolveIcon(exe)) { EnglishName = name, Keywords = Words(name, keywords) };
 
-    /// <summary>A translated entry is still found by its English name: guides on the web use those.</summary>
-    private static string[] WithEnglish(string name, string[] keywords) =>
-        L.T(name) == name ? keywords : keywords.Append(AppEntry.Fold(name)).ToArray();
+    /// <summary>
+    /// What else finds an entry: the keywords, comma-separated in one text so that a translation can have as many as it
+    /// needs. In another language the English ones and the English name count too: guides on the web use those.
+    /// </summary>
+    private static string[] Words(string name, string keywords)
+    {
+        string translated = L.T(keywords);
+        if (translated != keywords) translated += "," + keywords + "," + name;
+        return translated.Split(',', StringSplitOptions.TrimEntries).Select(AppEntry.Fold).Distinct().ToArray();
+    }
 
     /// <summary>regedit.exe lives in %windir%, not System32; fall back to it so the icon is found.</summary>
     private static string ResolveIcon(string exe)
@@ -787,44 +797,44 @@ internal static class SettingsCatalog
 
     public static readonly List<AppEntry> Entries = new()
     {
-        S("Settings", "ms-settings:", "preferences", "options"),
+        S("Settings", "ms-settings:", "preferences, options"),
         C("Control Panel", System.IO.Path.Combine(Environment.SystemDirectory, "control.exe"), null, "settings"),
-        S("Display settings", "ms-settings:display", "screen", "resolution", "monitor", "brightness", "scale"),
-        S("Sound settings", "ms-settings:sound", "audio", "volume", "speaker", "microphone"),
-        S("Bluetooth & devices", "ms-settings:bluetooth", "bluetooth", "devices", "pair"),
-        S("Network & internet", "ms-settings:network", "wifi", "wi-fi", "ethernet", "internet", "vpn"),
-        S("Wi-Fi settings", "ms-settings:network-wifi", "wifi", "wireless"),
-        S("Personalization", "ms-settings:personalization", "theme", "colors", "dark", "light"),
-        S("Background", "ms-settings:personalization-background", "wallpaper", "desktop"),
-        S("Installed apps", "ms-settings:appsfeatures", "uninstall", "programs", "apps", "remove"),
-        S("Default apps", "ms-settings:defaultapps", "default", "browser", "associations"),
-        S("Startup apps", "ms-settings:startupapps", "startup", "autostart"),
-        S("Windows Update", "ms-settings:windowsupdate", "update", "upgrade", "patch"),
-        S("Date & time", "ms-settings:dateandtime", "clock", "timezone", "time zone"),
-        S("Language & region", "ms-settings:regionlanguage", "language", "keyboard", "locale"),
-        S("Mouse settings", "ms-settings:mousetouchpad", "mouse", "pointer", "cursor"),
-        S("Touchpad settings", "ms-settings:devices-touchpad", "touchpad", "trackpad"),
-        S("Printers & scanners", "ms-settings:printers", "printer", "scanner"),
-        S("Power & battery", "ms-settings:powersleep", "power", "sleep", "battery", "energy"),
-        S("Storage", "ms-settings:storagesense", "disk", "space", "cleanup"),
-        S("Notifications", "ms-settings:notifications", "notification", "alerts", "focus"),
-        S("Accounts", "ms-settings:yourinfo", "account", "user", "profile", "picture"),
-        S("Sign-in options", "ms-settings:signinoptions", "password", "pin", "hello", "login"),
-        S("Privacy & security", "ms-settings:privacy", "privacy", "permissions"),
-        S("Windows Security", "windowsdefender:", "antivirus", "defender", "firewall", "virus"),
-        S("About this PC", "ms-settings:about", "about", "system", "specs", "rename", "pc name"),
+        S("Display settings", "ms-settings:display", "screen, resolution, monitor, brightness, scale"),
+        S("Sound settings", "ms-settings:sound", "audio, volume, speaker, microphone"),
+        S("Bluetooth & devices", "ms-settings:bluetooth", "bluetooth, devices, pair"),
+        S("Network & internet", "ms-settings:network", "wifi, wi-fi, ethernet, internet, vpn"),
+        S("Wi-Fi settings", "ms-settings:network-wifi", "wifi, wireless"),
+        S("Personalization", "ms-settings:personalization", "theme, colors, dark, light"),
+        S("Background", "ms-settings:personalization-background", "wallpaper, desktop"),
+        S("Installed apps", "ms-settings:appsfeatures", "uninstall, programs, apps, remove"),
+        S("Default apps", "ms-settings:defaultapps", "default, browser, associations"),
+        S("Startup apps", "ms-settings:startupapps", "startup, autostart"),
+        S("Windows Update", "ms-settings:windowsupdate", "update, upgrade, patch"),
+        S("Date & time", "ms-settings:dateandtime", "clock, timezone, time zone"),
+        S("Language & region", "ms-settings:regionlanguage", "language, keyboard, locale"),
+        S("Mouse settings", "ms-settings:mousetouchpad", "mouse, pointer, cursor"),
+        S("Touchpad settings", "ms-settings:devices-touchpad", "touchpad, trackpad"),
+        S("Printers & scanners", "ms-settings:printers", "printer, scanner"),
+        S("Power & battery", "ms-settings:powersleep", "power, sleep, battery, energy"),
+        S("Storage", "ms-settings:storagesense", "disk, space, cleanup"),
+        S("Notifications", "ms-settings:notifications", "notification, alerts, focus"),
+        S("Accounts", "ms-settings:yourinfo", "account, user, profile, picture"),
+        S("Sign-in options", "ms-settings:signinoptions", "password, pin, hello, login"),
+        S("Privacy & security", "ms-settings:privacy", "privacy, permissions"),
+        S("Windows Security", "windowsdefender:", "antivirus, defender, firewall, virus"),
+        S("About this PC", "ms-settings:about", "about, system, specs, rename, pc name"),
         S("Taskbar settings", "ms-settings:taskbar", "taskbar"),
-        S("Multitasking", "ms-settings:multitasking", "snap", "virtual desktops", "alt tab"),
-        S("Optional features", "ms-settings:optionalfeatures", "features", "optional"),
-        C("Device Manager", "devmgmt.msc", null, "drivers", "hardware", "devices"),
-        C("Disk Management", "diskmgmt.msc", null, "partition", "format", "volume"),
-        C("Task Manager", "taskmgr.exe", null, "processes", "performance", "kill"),
-        C("Environment variables", "rundll32.exe", "sysdm.cpl,EditEnvironmentVariables", "path", "env", "variables"),
-        C("System properties", "SystemPropertiesAdvanced.exe", null, "advanced", "performance", "virtual memory"),
-        C("Programs and Features", "appwiz.cpl", null, "uninstall", "programs", "add remove"),
-        C("Network Connections", "ncpa.cpl", null, "adapter", "network adapters", "ip"),
+        S("Multitasking", "ms-settings:multitasking", "snap, virtual desktops, alt tab"),
+        S("Optional features", "ms-settings:optionalfeatures", "features, optional"),
+        C("Device Manager", "devmgmt.msc", null, "drivers, hardware, devices"),
+        C("Disk Management", "diskmgmt.msc", null, "partition, format, volume"),
+        C("Task Manager", "taskmgr.exe", null, "processes, performance, kill"),
+        C("Environment variables", "rundll32.exe", "sysdm.cpl,EditEnvironmentVariables", "path, env, variables"),
+        C("System properties", "SystemPropertiesAdvanced.exe", null, "advanced, performance, virtual memory"),
+        C("Programs and Features", "appwiz.cpl", null, "uninstall, programs, add remove"),
+        C("Network Connections", "ncpa.cpl", null, "adapter, network adapters, ip"),
         C("Services", "services.msc", null, "service"),
-        C("Event Viewer", "eventvwr.msc", null, "logs", "events"),
-        C("Registry Editor", "regedit.exe", null, "registry", "regedit"),
+        C("Event Viewer", "eventvwr.msc", null, "logs, events"),
+        C("Registry Editor", "regedit.exe", null, "registry, regedit"),
     };
 }

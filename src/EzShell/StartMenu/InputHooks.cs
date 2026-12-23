@@ -282,8 +282,11 @@ internal sealed class InputHooks : IDisposable
                 {
                     if (_heldTimer != UIntPtr.Zero && (UIntPtr)(ulong)(long)msg.wParam == _heldTimer)
                     {
-                        if (_held) LogLater("Checking a click next to the Start button took too long; passing it to Windows");
-                        ResolveHeldClick(start: false);
+                        bool start = _held && _locator.IsInLastKnownStart(_heldPt);
+                        if (_held)
+                            LogLater("Checking a click next to the Start button took too long; "
+                                     + (start ? "it is where the button was last seen, so opening the menu" : "passing it to Windows"));
+                        ResolveHeldClick(start);
                         continue;
                     }
                     if (_typeAheadTimer != UIntPtr.Zero && (UIntPtr)(ulong)(long)msg.wParam == _typeAheadTimer)
@@ -550,12 +553,22 @@ internal sealed class InputHooks : IDisposable
         bool up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
         uint vk = k.vkCode;
         bool isWin = vk == VK_LWIN || vk == VK_RWIN;
+        long now = Environment.TickCount64;
         // Other software's input: leave alone unless opted in, except that it may not overtake the held keys (part of a
         // Win shortcut it sends isn't typing). While those are being sent it passes, opted in or not: it is one of
         // them, or what a remapping tool makes of one, and holding that again would never end.
         if ((k.flags & LLKHF_INJECTED) != 0 && (_sendingAhead || !_acceptInjected))
-            return !_sendingAhead && !isWin && !IsKeyDown(VK_LWIN) && !IsKeyDown(VK_RWIN) && HoldTypedAhead(k, down);
-        long now = Environment.TickCount64;
+        {
+            if (_sendingAhead || isWin) return false;
+            // A key a remapping tool makes of the one pressed with Win. Windows hasn't seen the Win we hold back, so
+            // the shortcut would be lost and a plain letter typed. (VK_PACKET is text, not a key.)
+            if (down && _winPending && !_comboInjected && vk != VK_PACKET)
+            {
+                DropLostWin(now);
+                if (_winPending) return OnComboKey(k);
+            }
+            return !IsKeyDown(VK_LWIN) && !IsKeyDown(VK_RWIN) && HoldTypedAhead(k, down);
+        }
 
         if (down && _winPending) DropLostWin(now);
 
@@ -825,14 +838,18 @@ internal sealed class InputHooks : IDisposable
         var inputs = new INPUT[2];
         inputs[0] = MakeKey((ushort)_pendingVk, (ushort)(_pendingVk == VK_LWIN ? 0x5B : 0x5C), KEYEVENTF_EXTENDEDKEY);
         inputs[1] = MakeKey((ushort)k.vkCode, (ushort)k.scanCode, (k.flags & LLKHF_EXTENDED) != 0 ? KEYEVENTF_EXTENDEDKEY : 0);
+        // Another program's key keeps its own mark, or the remapping tool that sent it would remap it once more. Our hook
+        // then sees the copy unmarked, before SendInput returns: the combination must count as replayed by then.
+        if ((k.flags & LLKHF_INJECTED) != 0) inputs[1].U.ki.dwExtraInfo = k.dwExtraInfo;
+        _comboInjected = true;
         uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
         if (sent == 0)
         {
             // Injection blocked (e.g. UIPI). Let the key through on its own; Win up will be swallowed silently.
+            _comboInjected = false;
             _comboConsumed = true;
             return false;
         }
-        _comboInjected = true;
         return sent >= 2;
     }
 
@@ -968,7 +985,6 @@ internal sealed class InputHooks : IDisposable
                 && !UiLooksHung(now))
             {
                 var hit = _locator.Classify(m.pt);
-                LogLater($"TEMPORARY click {m.pt.X},{m.pt.Y}: {hit}; {_locator.Describe(m.pt)}");
                 if (hit == StartHit.Yes)
                 {
                     _swallowLUp = true;
@@ -1027,7 +1043,6 @@ internal sealed class InputHooks : IDisposable
     {
         if (_heldTimer != UIntPtr.Zero) { KillTimer(IntPtr.Zero, _heldTimer); _heldTimer = UIntPtr.Zero; }
         if (!_held) return;
-        LogLater($"TEMPORARY held click is Start: {start}");
         _held = false;
         long now = Environment.TickCount64;
         if (start)

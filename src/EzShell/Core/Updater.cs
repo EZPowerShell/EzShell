@@ -454,11 +454,11 @@ public static class Updater
 
     private static string FriendlyError(Exception ex, string what) => ex switch
     {
-        UpdateHttpException { Status: 404 } => what + ": " + L.T("the files weren't found on GitHub. Try again later."),
-        UpdateHttpException { Status: 403 or 429 } => what + ": " + L.T("GitHub is limiting requests. Try again in an hour."),
-        TimeoutException => what + ": " + L.T("the download stopped. Check your internet connection and try again."),
-        HttpRequestException or TaskCanceledException => what + ": " + L.T("no connection to GitHub."),
-        InvalidDataException => $"{what}: {ex.Message}",
+        UpdateHttpException { Status: 404 } => L.F("{0}: {1}", what, L.T("the files weren't found on GitHub. Try again later.")),
+        UpdateHttpException { Status: 403 or 429 } => L.F("{0}: {1}", what, L.T("GitHub is limiting requests. Try again in an hour.")),
+        TimeoutException => L.F("{0}: {1}", what, L.T("the download stopped. Check your internet connection and try again.")),
+        HttpRequestException or TaskCanceledException => L.F("{0}: {1}", what, L.T("no connection to GitHub.")),
+        InvalidDataException => L.F("{0}: {1}", what, ex.Message),
         _ => what + ". " + L.T("Details are in the log."),
     };
 

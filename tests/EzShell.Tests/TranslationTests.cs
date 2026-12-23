@@ -57,7 +57,8 @@ public static partial class TranslationTests
     }
 
     /// <summary>
-    /// Every text the app can show: L.T and L.F in code, the names of Settings pages in the search, and the settings window.
+    /// Every text the app can show: L.T and L.F in code, the names and keywords of Settings pages in the search, and the
+    /// settings window.
     /// </summary>
     private static HashSet<string> TextsInSource([CallerFilePath] string here = "")
     {
@@ -71,7 +72,7 @@ public static partial class TranslationTests
             foreach (Match m in LookedUp().Matches(code))
                 texts.Add(string.Concat(m.Groups["t"].Captures.Select(c => Regex.Unescape(c.Value))));
             if (Path.GetFileName(file) == "AppIndex.cs")
-                foreach (Match m in SettingsPage().Matches(code)) texts.Add(m.Groups[1].Value);
+                foreach (Match m in SettingsPage().Matches(code)) texts.UnionWith([m.Groups[1].Value, m.Groups[2].Value]);
         }
         foreach (Match m in ShownInXaml().Matches(File.ReadAllText(Path.Combine(src, "Settings", "SettingsWindow.xaml"))))
         {
@@ -90,7 +91,7 @@ public static partial class TranslationTests
     /// <summary>L.T("text") or L.F("text", ...), also when the text is written as "one part " + "and another".</summary>
     [GeneratedRegex("""\bL\.[TF]\("(?<t>(?:[^"\\]|\\.)*)"(?:\s*\+\s*"(?<t>(?:[^"\\]|\\.)*)")*""")]
     private static partial Regex LookedUp();
-    [GeneratedRegex("""^\s+[SC]\("([^"]+)",""", RegexOptions.Multiline)]
+    [GeneratedRegex("""^\s+[SC]\("([^"]+)",.*"([^"]+)"\),\r?$""", RegexOptions.Multiline)]
     private static partial Regex SettingsPage();
     [GeneratedRegex("""[\s.](?:Text|Title|Description|Content|Header|ToolTip|MayNotWorkNote|AutomationProperties\.Name|AutomationProperties\.HelpText)="([^"]*)\x22""")]
     private static partial Regex ShownInXaml();

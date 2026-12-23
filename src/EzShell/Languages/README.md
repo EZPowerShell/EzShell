@@ -11,6 +11,7 @@ Edit the text on the right and open a pull request. Say which language you speak
 - Use the words Windows itself uses in your language (for example for *Pin to Start* or *This PC*).
 - Keep `{0}`, `{1}` and `\n`. You can move them to where they fit in the sentence.
 - Keep buttons and menu entries short.
+- Texts such as `screen, resolution, monitor` are words that find a Windows settings page in the search. Write those people would type in your language, separated by commas, as many as you like.
 
 ## Change an English text
 

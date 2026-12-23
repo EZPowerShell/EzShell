@@ -24,6 +24,7 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] On a build of `main`, choose **Releases only** once a release exists: an older version is offered only with a text that says it's older.
 - [ ] Start EzShell without internet, then connect: it checks again after about 15 minutes.
 - [ ] Disconnect the network in the middle of an update download: after about a minute it fails with a message, and **Check now** works again.
+- [ ] Run the installer while a portable copy runs: the installed copy takes over, and it is the one that starts at the next sign-in.
 - [ ] Start a portable copy on a PC with an installed one: the installed copy still starts at the next sign-in.
 - [ ] Turning off **Check for updates automatically** stops the startup and daily checks; **Check now** still works.
 - [ ] The portable zip doesn't install updates itself: **Download** opens the release page.
@@ -40,10 +41,14 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] Press Win, type "no", **Enter** and Win very quickly on the first open: nothing lands in the program in front.
 - [ ] With a letter and Caps Lock → Ctrl remapped in PowerToys, press Win and type at once, including the remapped **Ctrl+V**: it all reaches the search box in order.
 - [ ] Filter Keys on, **Win+E** pressed slowly: File Explorer opens. Hold **Win+L**: after unlocking, no "l" was typed.
+- [ ] Remap a letter in PowerToys or AutoHotkey, then press **Win** and that key: the shortcut of the new letter runs. Try it with the tool started before and after EzShell.
 - [ ] Leave EzShell idle for 10 minutes or more, then press Win: the classic menu opens.
 - [ ] Search `cmd`, `winword`, `7zip`, `vscode` (whatever you have installed): the right program appears. `uninstall` lists up to 12 uninstallers; the ones with the same name show their folder.
 - [ ] Search for the name of a file in Documents, then for a word inside it: it appears under **Files**, and opens. While files come in, the highlight stays where it is.
 - [ ] Type `ping 1.1.1.1`, `C:\`, `%temp%`, `\\server\share` and `ms-settings:display` and press **Enter**: each runs or opens. Typing `help` highlights **Get Help**, not **Run help**.
+- [ ] With a mapped drive whose server is switched off, type its letter and a path: the menu doesn't freeze.
+- [ ] Type a search, move the pointer over **Shut down** and press **Enter**: the first result opens.
+- [ ] Open a file of an unknown type from the search: Windows asks which program to use.
 - [ ] Open a program from the menu while another window is maximized: it comes to the front.
 - [ ] **All Programs** lists your apps with proper names ("Windows Tools", not raw file names); folders expand and collapse.
 - [ ] Right-click an app: **Open**, **Run as administrator**, **Open file location**, **Pin**/**Unpin**. Reorder pins with **Move up**/**Move down**.
@@ -90,6 +95,7 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] **Hide the taskbar while a window is maximized:** maximize, restore, minimize, switch with Alt+Tab and open Start. The taskbar hides and comes back without flickering. Also with two monitors.
 - [ ] With it hidden: turn the option off, exit EzShell, sign out and in, restart Explorer, and end EzShell in Task Manager and start it again. Each time, auto-hide in Windows Settings ends up off as before.
 - [ ] With Windows' own auto-hide already on, that option changes nothing.
+- [ ] With the option on, open Windows' taskbar settings and maximize that window: the taskbar stays, and Windows' auto-hide switch shows what you chose. Turn it on there: it stays on.
 - [ ] **Open Windows taskbar settings** opens the Windows taskbar page.
 
 ## 5. Explorer and right-click menus

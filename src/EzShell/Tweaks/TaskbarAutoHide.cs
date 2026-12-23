@@ -58,6 +58,8 @@ public sealed class TaskbarAutoHide : IDisposable
     private IntPtr _window;          // the app window in front, as far as this feature is concerned
     private Fit _fit;                // how it was placed at the last look
     private int _explorerRounds;
+    private int _failures;           // in a row, to put the taskbar back
+    private int _looks;              // at a Windows app that is still starting
     private volatile bool _sessionEnding;
     private bool _disposed;
     private volatile bool _hide;     // what the taskbar should do now; read by the worker
@@ -245,8 +247,15 @@ public sealed class TaskbarAutoHide : IDisposable
 
         WatchLocationOf(_window); // before looking, so a change right after the look is not missed
         _fit = FitOf(_window);
+        bool? settings = _fit == Fit.Maximized ? IsWindowsSettings(_window) : false;
+        if (settings == null && !force && ++_looks <= 5)
+        {
+            Schedule(SettleMs);
+            return;
+        }
+        _looks = 0;
         // A full-screen window covers the taskbar anyway; changing it underneath would only resize other windows.
-        bool hide = _fit == Fit.Maximized || (_fit == Fit.FullScreen && _hide);
+        bool hide = (_fit == Fit.Maximized && settings != true) || (_fit == Fit.FullScreen && _hide);
         if (hide == _hide && !force) return;
         _hide = hide;
         QueueApply(force);
@@ -268,6 +277,25 @@ public sealed class TaskbarAutoHide : IDisposable
         if (tray == IntPtr.Zero) return false;
         Native.GetWindowThreadProcessId(tray, out uint shellPid);
         return pid == shellPid && cls is not ("CabinetWClass" or "ExploreWClass" or "Progman" or "WorkerW");
+    }
+
+    /// <summary>
+    /// Windows' Settings app has a switch for the option this class changes. With that window in front the option must
+    /// be what the user chose: EzShell's "on" would look like theirs, and turning it on themselves would not last.
+    /// Null while an app is still starting, when its frame is empty.
+    /// </summary>
+    private static bool? IsWindowsSettings(IntPtr hwnd)
+    {
+        if (Native.GetClassName(hwnd) != "ApplicationFrameWindow") return false;
+        IntPtr content = NativeMethods.FindWindowEx(hwnd, IntPtr.Zero, "Windows.UI.Core.CoreWindow", null);
+        if (content == IntPtr.Zero) return null;
+        Native.GetWindowThreadProcessId(content, out uint pid);
+        try
+        {
+            using var p = System.Diagnostics.Process.GetProcessById((int)pid);
+            return p.ProcessName.Equals("SystemSettings", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { return false; } // it just ended
     }
 
     private static Fit FitOf(IntPtr hwnd)
@@ -296,20 +324,28 @@ public sealed class TaskbarAutoHide : IDisposable
     {
         ThreadPool.QueueUserWorkItem(_ =>
         {
+            bool done = true;
             try
             {
                 lock (StateGate)
                 {
                     // Read here, not when queued: of several queued changes only the last one counts.
                     if (_hide) Hide(force);
-                    else Restore(keepMarker: _sessionEnding);
+                    else done = Restore(keepMarker: _sessionEnding);
                 }
             }
             catch (Exception ex) { Log.Error("Changing the taskbar's auto-hide state failed", ex); }
             _dispatcher.BeginInvoke(new Action(() =>
             {
+                if (_disposed) return;
+                if (done) _failures = 0;
+                else if (!_sessionEnding && ++_failures <= 5)
+                {
+                    _explorerRounds = Math.Max(_explorerRounds, 1); // makes the next look apply the state again
+                    Schedule(ExplorerSettleMs);
+                }
                 // The option is off and all is put back: nothing left to listen for.
-                if (!_disposed && !Wanted && !File.Exists(MarkerPath)) DestroyMessageWindow();
+                if (!Wanted && !File.Exists(MarkerPath)) DestroyMessageWindow();
             }));
         });
     }
@@ -335,33 +371,38 @@ public sealed class TaskbarAutoHide : IDisposable
 
     /// <summary>
     /// Under <see cref="StateGate"/>: switches auto-hide off again if EzShell had switched it on (it never does when the
-    /// user has it on). The marker is only removed once Windows confirms.
+    /// user has it on). The marker is only removed once Windows confirms. False: it didn't, and nothing will report when
+    /// it would.
     /// </summary>
-    private static void Restore(bool keepMarker)
+    private static bool Restore(bool keepMarker)
     {
-        if (!File.Exists(MarkerPath)) return;
+        if (!File.Exists(MarkerPath)) return true;
         IntPtr tray = NativeMethods.FindWindow("Shell_TrayWnd", null);
-        if (tray == IntPtr.Zero) return; // no taskbar to ask; the marker stays for the next occasion
+        if (tray == IntPtr.Zero) return true; // no taskbar to ask; the marker stays until TaskbarCreated or the next start
         if ((GetState() & NativeMethods.ABS_AUTOHIDE) != 0 && !SetAutoHide(tray, false))
         {
             Log.Warn("Windows did not switch the taskbar's auto-hide option back off; trying again later");
-            return;
+            return false;
         }
         if (!keepMarker) File.Delete(MarkerPath);
+        return true;
     }
 
     /// <summary>
     /// Puts the taskbar's auto-hide option back if EzShell changed it and could not undo that itself (crash).
-    /// For --restore; does nothing otherwise. Never throws.
+    /// For --restore; does nothing otherwise. Never throws. False when it is still changed.
     /// </summary>
-    internal static void RestoreIfNeeded() => RestoreAndWait(keepMarker: false);
+    internal static bool RestoreIfNeeded()
+    {
+        RestoreAndWait(keepMarker: false);
+        return !File.Exists(MarkerPath);
+    }
 
     /// <summary>Waits for the result, but not forever for an Explorer that hangs.</summary>
     private static void RestoreAndWait(bool keepMarker)
     {
         try
         {
-            if (!File.Exists(MarkerPath)) return;
             var work = Task.Run(() => { lock (StateGate) Restore(keepMarker); });
             if (!work.Wait(RestoreTimeoutMs)) Log.Warn("Putting the taskbar's auto-hide option back took too long");
         }
