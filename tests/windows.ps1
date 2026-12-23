@@ -55,7 +55,11 @@ function Check([string] $Name, [scriptblock] $Body) {
     catch { $ok = $false; $why = "$_" }
     $results.Add([pscustomobject]@{ Result = $(if ($ok) { 'PASS' } else { 'FAIL' }); Check = $Name; Detail = $why })
     Write-Host ("{0}  {1}  ({2:n1}s) {3}" -f $results[-1].Result, $Name, $sw.Elapsed.TotalSeconds, $why)
-    if (-not $ok) { Shot ("fail-" + ($Name -replace '[^\w]+', '-')) }
+    if (-not $ok) {
+        Shot ("fail-" + ($Name -replace '[^\w]+', '-'))
+        Write-Host "      foreground: $([Input]::Foreground()); EzShell processes: $(@(App-Process).Count); last log lines:"
+        (Log-Text) -split "`r?`n" | Where-Object { $_ } | Select-Object -Last 12 | ForEach-Object { Write-Host "      | $_" }
+    }
 }
 function Assert($Condition, [string] $Message) { if (-not $Condition) { throw $Message } }
 function WaitFor([scriptblock] $Test, [double] $Seconds, [string] $What) {
@@ -105,6 +109,10 @@ function Tree($Element) {
         } catch {}
     }
 }
+function CloseMenu {
+    foreach ($i in 1..3) { if (-not (Window 'Start*')) { return }; [Input]::Tap(0x1B); Start-Sleep -Milliseconds 400 }
+    WaitFor { -not (Window 'Start*') } 3 'the menu to close' | Out-Null
+}
 $VK = @{ Win = 0x5B; Esc = 0x1B; Down = 0x28; Enter = 0x0D; E = 0x45 }
 
 # ---------- a value some other tool set, which EzShell must never touch unasked ----------
@@ -141,15 +149,18 @@ Check 'Win key opens and closes the menu' {
 }
 
 Check 'Typing after Win searches' {
+    # No pause after Win: the first letters must not end up in the window that had the focus before.
     [Input]::Tap($VK.Win)
     foreach ($c in 'NOTEPAD'.ToCharArray()) { [Input]::Tap([byte]$c) }
-    WaitFor { Window 'Start*' } 8 'the menu' | Out-Null
+    $m = WaitFor { Window 'Start*' } 8 'the menu'
     Start-Sleep 1
     Shot '02-search'
-    $names = @(Tree (Window 'Start*') | ForEach-Object Name)
-    Assert ($names -match 'Notepad') "no Notepad among: $($names -join '; ')"
-    [Input]::Tap($VK.Esc); Start-Sleep -Milliseconds 300; [Input]::Tap($VK.Esc)
-    WaitFor { -not (Window 'Start*') } 5 'the menu to close' | Out-Null
+    $tree = @(Tree $m)
+    $box = $m.FindFirst('Descendants', [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit))
+    $typed = $box.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+    CloseMenu
+    Assert ($typed -eq 'notepad') "the search box holds '$typed', not 'notepad'"
+    Assert (@($tree | Where-Object Name -match 'Notepad').Count) "no Notepad among: $(@($tree | ForEach-Object Name) -join '; ')"
 }
 
 Check 'Menu rows are readable by a screen reader' {
@@ -157,8 +168,10 @@ Check 'Menu rows are readable by a screen reader' {
     $m = WaitFor { Window 'Start*' } 8 'the menu'
     Start-Sleep 1
     $tree = @(Tree $m)
-    $tree | Format-Table -AutoSize | Out-String -Width 200 | Set-Content "$Out\menu-tree.txt"
-    [Input]::Tap($VK.Win)
+    $text = $tree | Format-Table -AutoSize | Out-String -Width 200
+    $text | Set-Content "$Out\menu-tree.txt"
+    Write-Host $text
+    CloseMenu
     $rows = @($tree | Where-Object { $_.Type -in 'ListItem', 'TreeItem', 'MenuItem', 'Button' -and $_.Name })
     Assert ($rows.Count -ge 5) "only $($rows.Count) named rows"
     Assert (-not ($tree | Where-Object { $_.Type -eq 'Edit' -and -not $_.Name })) 'the search box has no name'
@@ -173,6 +186,7 @@ Check 'Win+E still opens File Explorer' {
 }
 
 Check 'Every settings page opens' {
+    CloseMenu
     Assert ((Run-App '--settings') -eq 0) 'second copy reported an error'
     $script:win = WaitFor { Window 'EzShell*' } 15 'the settings window'
     Start-Sleep 1
@@ -193,9 +207,19 @@ Check 'Update over a running copy keeps settings and restarts' {
 }
 
 Check 'Exits on request' {
-    WaitFor { ((Log-Text) -split 'starting on')[-1] -match 'Input hooks installed' } 20 'the new copy to finish starting' | Out-Null
-    Run-App '--exit' | Out-Null
+    Start-Sleep 5
+    Assert ((Run-App '--exit') -eq 0) 'the request reported a failure'
     Assert (-not (App-Process)) 'still running'
+}
+
+Check 'Exits on request while it is still starting' {
+    foreach ($ms in 100, 400, 800, 1500) {
+        Start-Process $Exe; Start-Sleep -Milliseconds $ms
+        Run-App '--exit' | Out-Null
+        $left = @(App-Process).Count
+        App-Process | Stop-Process -Force
+        Assert ($left -eq 0) "still running when asked $ms ms after the start"
+    }
 }
 
 Check 'Uninstall removes everything and leaves other values alone' {
@@ -215,8 +239,10 @@ Check 'A folder with other files survives uninstalling' {
     Assert ((Run-Setup $Setup 'custom-install.log' @("/DIR=`"$dir`"")) -eq 0) 'setup reported an error'
     WaitFor { App-Process } 20 'EzShell to start' | Out-Null
     Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
-    WaitFor { -not (Test-Path "$dir\EzShell.exe") -and -not (Test-Path "$dir\unins000.exe") } 60 'the uninstaller' | Out-Null
+    # Uninstalling seconds after the start is on purpose: the copy that is still starting has to notice.
+    $gone = try { WaitFor { -not (Test-Path "$dir\EzShell.exe") -and -not (Test-Path "$dir\unins000.exe") } 60 'x' } catch { $false }
     Assert ((Test-Path "$dir\notes.txt") -and (Test-Path "$dir\Photos\holiday.txt")) "the user's own files were deleted"
+    Assert $gone "left behind: $((Get-ChildItem $dir).Name -join ', ')"
 }
 
 Check 'No errors in the EzShell log' {
