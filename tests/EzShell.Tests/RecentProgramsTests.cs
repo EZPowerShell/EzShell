@@ -22,17 +22,17 @@ public static class RecentProgramsTests
 
     private static AppEntry App(string path, string name, AppKind kind = AppKind.Program) => new(name, path, kind);
 
-    /// <summary>Saving happens on another thread.</summary>
+    /// <summary>Saving happens on another thread, which can have to wait for this one to close the file.</summary>
     private static RecentPrograms Reloaded(Func<RecentPrograms, bool> arrived)
     {
-        var until = DateTime.UtcNow.AddSeconds(2);
+        var until = DateTime.UtcNow.AddSeconds(5);
         while (true)
         {
             var r = new RecentPrograms();
             if (File.Exists(FilePath)) r.Load();
             if (arrived(r)) return r;
             if (DateTime.UtcNow > until) throw new Exception("the change never reached recent.json");
-            Thread.Sleep(10);
+            Thread.Sleep(50);
         }
     }
 
@@ -65,6 +65,17 @@ public static class RecentProgramsTests
         Check.Equal(0, r.CountFor(@"C:\other.exe"));
         var again = Reloaded(x => x.CountFor(@"C:\Tool.exe") == 2);
         Check.List(new[] { "Tool 2" }, again.Top(5, Nothing).Select(i => i.Name));
+    }
+
+    [Test]
+    public static void A_launch_is_saved_although_another_program_has_the_file_open()
+    {
+        var r = Loaded(Item(@"C:\a.exe", 5, 1));
+        var open = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var close = new Timer(_ => open.Dispose(), null, 300, Timeout.Infinite);
+        r.Record(App(@"C:\b.exe", "b"));
+        Check.Equal(1, r.CountFor(@"C:\b.exe"), "the menu doesn't wait for the file");
+        Reloaded(x => x.CountFor(@"C:\b.exe") == 1 && x.CountFor(@"C:\a.exe") == 5);
     }
 
     [Test]
