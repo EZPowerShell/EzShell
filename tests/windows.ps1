@@ -249,7 +249,7 @@ Check 'An update that finds a file in use leaves the old version working' {
     Start-Sleep 2
     $old = (App-Process).Id
     # A date of its own shows whether Setup replaced the file. EzShell doesn't load this one.
-    $mark = [DateTime]::new(2001, 2, 3, 4, 5, 6, 'Utc')
+    $mark = [DateTime]::new(2001, 2, 3, 4, 5, 6, [DateTimeKind]::Utc)
     (Get-Item "$App\clrgc.dll").LastWriteTimeUtc = $mark
     $file = [IO.File]::Open("$App\createdump.exe", 'Open', 'Read', 'None')
     try { $code = Run-Setup $Setup 'update-locked.log' } finally { $file.Dispose() }
