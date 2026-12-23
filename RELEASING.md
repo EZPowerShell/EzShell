@@ -35,7 +35,7 @@ Release notes are generated from merged pull request titles, grouped by label as
 
 Don't delete or replace a published release: people may already have verified its checksums. Mark it as a pre-release so it's no longer **Latest**, add a warning at the top of its notes, and publish a fixed patch release.
 
-Tags are protected and can't be moved or deleted. A wrong tag that never produced a published release can be removed by an admin after deleting its draft.
+Version tags (`v*`) are protected and can't be moved or deleted. The `latest` tag isn't: the build replaces it. A wrong tag that never produced a published release can be removed by an admin after deleting its draft.
 
 ## Security fixes
 

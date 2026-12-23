@@ -7,13 +7,13 @@ By taking part you agree to the [Code of Conduct](CODE_OF_CONDUCT.md). Contribut
 ## Ways to help
 
 - **Test it.** Work through [TESTING.md](TESTING.md) on your PC and report what fails. This is the most useful thing right now.
-- **Report a bug.** Use the [bug report form](https://github.com/EZPowerShell/EzShell/issues/new/choose). Include your Windows build and attach `%AppData%\EzShell\ezshell.log`.
+- **Report a bug.** Use the [bug report form](https://github.com/EZPowerShell/EzShell/issues/new/choose). Paste the text from **About → Copy diagnostic info**, and attach `%AppData%\EzShell\ezshell.log` if you can.
 - **Suggest a feature.** Use the feature request form. Read [What EzShell won't do](#what-ezshell-wont-do) first.
 - **Report a security problem.** Privately, as described in [SECURITY.md](SECURITY.md). Never in a public issue.
 
 ## Building
 
-You need Windows 10 or 11, the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), and [Inno Setup 6](https://jrsoftware.org/isinfo.php) if you want to build the installer.
+You need 64-bit Windows 11, the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), and [Inno Setup 6](https://jrsoftware.org/isinfo.php) if you want to build the installer.
 
 ```powershell
 # Build and run
@@ -45,7 +45,7 @@ These keep EzShell safe to install and easy to remove. A pull request that break
 - **Everything is undoable.** Record the original value through `RegistryBackup` before changing it, so **Restore all Windows defaults** and uninstalling put it back.
 - **Every feature has an off switch**, and off means EzShell leaves that part of Windows alone.
 - **Don't duplicate Windows.** If Windows Settings already has a switch for it, link to that page instead of adding a setting.
-- **Never write to Windows at startup or in the background;** only when the user changes that switch.
+- **Never change a Windows setting at startup or in the background;** only when the user changes that switch. EzShell's own start-at-sign-in entry is the one exception.
 - **No network access** apart from the updater (`Core/Updater.cs`), which only talks to GitHub releases. No telemetry.
 - **Stay lightweight.** No timers or polling while idle unless the feature is on and needs it.
 - **No new dependencies without discussion.** EzShell uses only the .NET runtime. Open an issue before adding a NuGet package.

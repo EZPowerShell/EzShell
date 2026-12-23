@@ -13,10 +13,15 @@ A classic Start menu and a few extras for Windows 11. EzShell adds what Windows 
 
 ## Install
 
+You need 64-bit Windows 11.
+
 1. Open the [Releases](https://github.com/EZPowerShell/EzShell/releases) page and download `EzShell-Setup-<version>.exe` from the newest release. The **latest** pre-release is rebuilt on every change and may be less stable.
 2. Run it. No admin rights are needed: it installs per-user to `%LocalAppData%\Programs\EzShell`.
-3. The settings window opens on first launch. Later versions install from inside EzShell (**About → Updates**), so you only download the installer once. Pick a preset on **Welcome** (for example *Classic*) or set options page by page. Presets only set up EzShell's own Start menu and features; they don't change other Windows settings. Changes apply as you make them.
-4. To test it, work through [TESTING.md](TESTING.md).
+3. The settings window opens. Pick a preset on **Welcome** (for example *Classic*) or set options page by page. Presets only set up EzShell's own Start menu and features; they don't change other Windows settings. Changes apply as you make them.
+
+Later versions install from inside EzShell (**About → Updates**), so you only download the installer once.
+
+A portable zip is attached to each release too. It doesn't update itself. Before you delete it, turn off **Advanced → Run at startup** and use **Restore all Windows defaults**.
 
 Windows SmartScreen will warn because the installer is unsigned: choose **More info → Run anyway**. Download EzShell only from this repository; to check a download, see [SECURITY.md](SECURITY.md#checking-a-download).
 
@@ -25,12 +30,12 @@ Windows SmartScreen will warn because the installer is unsigned: choose **More i
 | Area | What you get |
 |---|---|
 | Start menu | Windows 7-style two-column menu: pinned and recent programs, All Programs tree, instant search, right-column folders and system links (as link, cascading menu or hidden), plus your own folders as links or cascading menus, power button with Sleep, Restart, Sign out, Lock and others. Opens from the Win key and the taskbar Start button. **Shift+Win** or **Shift+click** opens the normal Windows Start. |
-| Taskbar | Scroll the mouse wheel over the taskbar (or just the clock and tray area) to change the volume; middle-click the clock area to mute; transparent, acrylic or blur appearance (experimental). |
+| Taskbar | Scroll the mouse wheel over the taskbar (or just the clock and tray area) to change the volume; middle-click the clock area to mute; transparent, acrylic or blur appearance (experimental). All of these are off until you turn them on; muting needs volume scrolling on. |
 | Explorer | Classic (full) right-click menus, hide Home or Gallery in the left pane, no web results in search. |
 | Alt+Tab | Classic icon-grid Alt+Tab. |
-| Settings | Each feature has its own switch. Changes apply as you make them, with Undo, Revert all, Reset page, search (Ctrl+F) and a live Start menu preview. Links open the matching Windows Settings page for everything Windows already controls. Open it from the tray icon, the Start menu's **EzShell settings** link or the **EzShell Settings** shortcut. |
-| Lightweight | No timers or polling when idle unless a feature needs them. Nothing is written to Windows at startup. The Start menu is built on first use and frees its memory after a few idle minutes (**Advanced → Trim memory when idle**). |
-| Safety | EzShell records the original value before changing it. **Advanced → Restore all Windows defaults** or uninstalling puts everything back. |
+| Settings | Each feature has its own switch. Changes apply as you make them, with Undo, Revert all, Reset page, search (Ctrl+F) and a live Start menu preview. Links open the matching Windows Settings page for related options Windows controls. Open it from the tray icon, the Start menu's **EzShell settings** link or the **EzShell Settings** shortcut. |
+| Lightweight | No timers or polling when idle unless a feature needs them. No Windows setting is changed at startup; EzShell only renews its own start-at-sign-in entry. The Start menu is built on first use and frees its memory after a few idle minutes (**Advanced → Trim memory when idle**). |
+| Safety | EzShell records the original value before changing it. **Advanced → Restore all Windows defaults** or uninstalling puts it back. |
 
 ## Works alongside Windows
 
@@ -42,7 +47,7 @@ Taskbar labels and icon sizes, Windows 7 tray, restyled Explorer command bar and
 
 ## Troubleshooting
 
-- The log is at `%AppData%\EzShell\ezshell.log` (**Advanced → Open log folder**).
+- The log is at `%AppData%\EzShell\ezshell.log` (**About → Open log folder**).
 - If the Win key or Start button stops opening the menu, right-click the tray icon and choose **Exit EzShell**: Windows' own Start comes back at once.
 - To uninstall, go to **Settings → Apps → Installed apps → EzShell → Uninstall**.
 
@@ -61,7 +66,7 @@ Testing on real PCs is the most useful help right now: work through [TESTING.md]
 
 ## Building
 
-GitHub Actions builds the installer on every push and pull request ([RELEASING.md](RELEASING.md) describes the release channels). To build locally on Windows (needs the .NET 10 SDK and Inno Setup 6):
+GitHub Actions builds the installer for every pull request, push to `main` and version tag ([RELEASING.md](RELEASING.md) describes the release channels). To build locally on Windows (needs the .NET 10 SDK and Inno Setup 6):
 
 ```powershell
 dotnet publish src/EzShell/EzShell.csproj -c Release -r win-x64 --self-contained -p:PublishReadyToRun=true -o out/publish

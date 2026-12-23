@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Before you start:
-        - EzShell doesn't inject code into Explorer, so some things can't be done: taskbar on the top or sides, taskbar labels and icon sizes, the Windows 7 tray, and a restyled Explorer command bar. See "Not included" in the README.
+        - EzShell doesn't inject code into Explorer, so some things can't be done: taskbar labels and icon sizes, the Windows 7 tray, and a restyled Explorer command bar. See "Not included" in the README.
         - EzShell doesn't add switches that Windows Settings already has. It links to the Windows page instead.
 
         Describe what you'd see and do, not how to code it. One feature per issue. Fields marked optional can be left empty.

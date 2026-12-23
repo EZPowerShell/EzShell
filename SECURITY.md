@@ -12,7 +12,7 @@ Report it privately: go to the repository's **Security** tab and choose **Report
 
 Include:
 
-- the EzShell version (**Settings → About**) and your Windows version and build,
+- the EzShell version (EzShell settings → **About**) and your Windows version and build,
 - what an attacker can do, and what they need first (for example: "any program running as the same user"),
 - steps to reproduce, and a proof of concept if you have one.
 
