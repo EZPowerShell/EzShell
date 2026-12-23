@@ -501,7 +501,17 @@ public partial class SettingsWindow : Window
         {
             _hwnd = new WindowInteropHelper(this).Handle;
             // Restore the last size/position (skipped if that spot is no longer on any monitor).
-            if (_placement?.TryApply(_hwnd) == true && _placement.Maximized) WindowState = WindowState.Maximized;
+            bool placed = _placement?.TryApply(_hwnd) == true;
+            if (placed && _placement!.Maximized) WindowState = WindowState.Maximized;
+            // On a small or strongly scaled screen the window can be taller than the room there is. Centred, that
+            // put its title bar above the top edge the first time.
+            if (SettingsWindowState.WorkArea(_hwnd) is { } work)
+            {
+                var dpi = VisualTreeHelper.GetDpi(this);
+                MinWidth = Math.Min(MinWidth, (work.Right - work.Left) / dpi.DpiScaleX);
+                MinHeight = Math.Min(MinHeight, (work.Bottom - work.Top) / dpi.DpiScaleY);
+            }
+            if (!placed) SettingsWindowState.FitToScreen(_hwnd);
         }
         catch (Exception ex) { Log.Warn("Restoring window placement failed: " + ex.Message); }
         try
