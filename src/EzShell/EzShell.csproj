@@ -16,7 +16,8 @@
     <AssemblyName>EzShell</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\EzShell.ico</ApplicationIcon>
-    <Version>0.1.0</Version>
+    <!-- CI sets the real version (see RELEASING.md), so this marks copies people build themselves. -->
+    <Version>0.0.0-local</Version>
     <Product>EzShell</Product>
     <Company>EzShell</Company>
     <Description>Classic Start menu, taskbar and Explorer tweaks for Windows 11</Description>

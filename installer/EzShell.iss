@@ -1,8 +1,8 @@
 ; Inno Setup script for EzShell.
-; Build: iscc /DMyAppVersion=0.1.0 /DPublishDir=..\out\publish installer\EzShell.iss
+; Build: iscc /DMyAppVersion=0.2.0 /DPublishDir=..\out\publish installer\EzShell.iss
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.0"
+  #define MyAppVersion "0.0.0-local"
 #endif
 #ifndef PublishDir
   #define PublishDir "..\out\publish"

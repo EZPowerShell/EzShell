@@ -6,11 +6,18 @@ For maintainers. Everything is built by [`.github/workflows/build.yml`](.github/
 
 | Channel | How it's made | Version | Where it appears |
 |---|---|---|---|
-| Latest build | Every push to `main` | `0.1.<run number>` | The **latest** pre-release, replaced each time |
+| Latest build | Every push to `main` | `<next>-dev.<run number>` | The **latest** pre-release, replaced each time |
 | Preview | Tag `vX.Y.Z-beta.N` (or `-rc.N`) | `X.Y.Z-beta.N` | A pre-release |
 | Stable | Tag `vX.Y.Z` | `X.Y.Z` | A normal release, shown as **Latest** |
 
-Each build records its channel (`-p:EzShellChannel=latest|preview|stable`). The in-app updater offers releases from the same channel unless the user picks another in **About → Which versions to get**. It needs the release's `EzShell-Setup-<version>.exe` and `SHA256SUMS.txt`, so don't rename or remove either. While the repository is private, the updater only works for people who add a read-only GitHub token in **About → GitHub token**.
+`<next>` is the highest `vX.Y.Z` tag with its last part raised by one, or `0.2.0` before the first one, so there is no version number to edit. Builds of pull requests are `<next>-ci.pr<number>.<run number>` and are only attached to the workflow run. In the version order they come below the builds of `main`, and those come below the release itself. Copies people build themselves say `0.0.0-local`.
+
+Each build records its channel (`-p:EzShellChannel=latest|preview|stable`). The in-app updater offers releases from the same channel unless the user picks another in **About → Which versions to get**:
+
+- On **Automatic**, a build of `main` moves to the next stable release as soon as there is one, and gets newer builds of `main` until then. To stay on builds of `main`, choose **Every new build**.
+- An older version is only offered to someone who picked a channel their copy isn't from, for example **Releases only** on a build of `main`. The text says it's older.
+
+The updater needs the release's `EzShell-Setup-<version>.exe` and `SHA256SUMS.txt`, so don't rename or remove either. It reads releases without signing in, so it only works while the repository is public.
 
 Versions follow [Semantic Versioning](https://semver.org). While EzShell is `0.x`: raise the minor number for new features or changed behaviour, and the patch number for fixes only.
 
@@ -35,7 +42,9 @@ Release notes are generated from merged pull request titles, grouped by label as
 
 Don't delete or replace a published release: people may already have verified its checksums. Mark it as a pre-release so it's no longer **Latest**, add a warning at the top of its notes, and publish a fixed patch release.
 
-Version tags (`v*`) are protected and can't be moved or deleted. The `latest` tag isn't: the build replaces it. A wrong tag that never produced a published release can be removed by an admin after deleting its draft.
+Protect the version tags with a tag ruleset for `v*` that blocks moving and deleting them (**Settings → Rules → Rulesets**; needs a public repository or a paid plan). Don't include the `latest` tag: every push to `main` replaces it. For the same reason, don't turn on immutable releases for this repository: GitHub never lets the tag of an immutable release be used again.
+
+A wrong tag that never produced a published release can be removed by an admin after deleting its draft. Until it's gone, builds of `main` are named after it.
 
 ## Security fixes
 
