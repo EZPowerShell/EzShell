@@ -36,7 +36,7 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] Close the menu with Win, press Win again at once and type: it opens again. Press Win twice quickly: it ends up closed.
 - [ ] Filter Keys on, **Win+E** pressed slowly: File Explorer opens. Hold **Win+L**: after unlocking, no "l" was typed.
 - [ ] Leave EzShell idle for 10 minutes or more, then press Win: the classic menu opens.
-- [ ] Search `cmd`, `winword`, `7zip`, `vscode` (whatever you have installed): the right program appears. `uninstall` lists every uninstaller with its folder name.
+- [ ] Search `cmd`, `winword`, `7zip`, `vscode` (whatever you have installed): the right program appears. `uninstall` lists up to 12 uninstallers; the ones with the same name show their folder.
 - [ ] Open a program from the menu while another window is maximized: it comes to the front.
 - [ ] **All Programs** lists your apps with proper names ("Windows Tools", not raw file names); folders expand and collapse.
 - [ ] Right-click an app: **Open**, **Run as administrator**, **Open file location**, **Pin**/**Unpin**. Reorder pins with **Move up**/**Move down**.

@@ -1607,12 +1607,13 @@ internal sealed class StartMenuWindow : Window
         var s = _settings.StartMenu;
         var items = MainItems();
         _mainShown = items.Select(i => i.item).ToList();
+        var labels = AppIndex.Labels(items.Select(i => i.entry).ToList());
 
         for (int i = 0; i < items.Count; i++)
         {
             var (item, entry) = items[i];
             if (i > 0 && item.Context != items[i - 1].item.Context) _mainPanel.Children.Add(MakeSeparator());
-            var row = CreateAppRow(entry, LargeIcon, item.Context, unavailable: item.Unavailable);
+            var row = CreateAppRow(entry, LargeIcon, item.Context, unavailable: item.Unavailable, label: labels[i]);
             if (item.Context == RowContext.Pinned) row.Label.FontWeight = FontWeights.SemiBold;
             _mainPanel.Children.Add(row);
         }
@@ -1898,13 +1899,14 @@ internal sealed class StartMenuWindow : Window
 
     private void AddFolderChildren(Panel panel, FolderNode node, int depth)
     {
+        var labels = AppIndex.Labels(node.Items);
         var folders = node.Folders.Select(f => (name: f.Name, folder: (FolderNode?)f, item: (AppEntry?)null));
-        var items = node.Items.Select(i => (name: i.Name, folder: (FolderNode?)null, item: (AppEntry?)i));
+        var items = node.Items.Select((item, i) => (name: labels[i], folder: (FolderNode?)null, item: (AppEntry?)item));
         var all = _settings.StartMenu.AllProgramsFoldersFirst
             ? folders.Concat(items).ToList()
             : folders.Concat(items).OrderBy(x => x.name, StringComparer.CurrentCultureIgnoreCase).ToList();
 
-        foreach (var (_, folder, item) in all)
+        foreach (var (name, folder, item) in all)
         {
             if (folder != null)
             {
@@ -1943,7 +1945,7 @@ internal sealed class StartMenuWindow : Window
             }
             else if (item != null)
             {
-                panel.Children.Add(CreateAppRow(item, SmallIcon, RowContext.Other, depth));
+                panel.Children.Add(CreateAppRow(item, SmallIcon, RowContext.Other, depth, label: name));
             }
         }
     }

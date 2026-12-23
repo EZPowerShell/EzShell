@@ -594,9 +594,10 @@ internal sealed class AppIndex : IDisposable
     // Search
 
     /// <summary>
-    /// Ranked search over apps or a few settings pages. Matches in the shown name come first (exact, prefix, word
-    /// prefix, initials, anywhere), then names that match without their spaces and punctuation ("7zip", "vscode"),
-    /// then the program's file name ("cmd", "winword").
+    /// Ranked search over apps or a few settings pages: the whole name or its beginning, then the program's whole
+    /// file name ("cmd", "wt": whoever types that means that program), then other matches in the shown name (word
+    /// prefix, initials, anywhere), names that match without their spaces and punctuation ("7zip", "vscode"), and
+    /// the beginning of the file name.
     /// </summary>
     public static List<AppEntry> Search(IndexSnapshot snap, string query, RecentPrograms recents, int max, bool settings)
     {
@@ -638,7 +639,7 @@ internal sealed class AppIndex : IDisposable
         return programs.Any(p => string.Equals(p.Name, setting.Name, StringComparison.OrdinalIgnoreCase));
     }
 
-    /// <summary>The text to show for each result: same-named ones get their Start Menu folder added.</summary>
+    /// <summary>The text to show for each program in a list: same-named ones get their Start Menu folder added.</summary>
     public static List<string> Labels(IReadOnlyList<AppEntry> results)
     {
         var names = results.ToLookup(e => e.Name, StringComparer.OrdinalIgnoreCase);
@@ -653,6 +654,7 @@ internal sealed class AppIndex : IDisposable
         string n = e.SearchName;
         if (n == q) return 1000;
         if (n.StartsWith(q, StringComparison.Ordinal)) return 900;
+        if (e.ExeName != null && e.ExeName == AppEntry.WithoutProgramExtension(q)) return 750;
         if (e.Words.Any(w => w.StartsWith(q, StringComparison.Ordinal))) return 700;
         if (tokens.Length > 1 && tokens.All(t => e.Words.Any(w => w.StartsWith(t, StringComparison.Ordinal)))) return 650;
         if (q.Length >= 2 && !q.Contains(' ') && e.Initials.StartsWith(q, StringComparison.Ordinal)) return 600;
@@ -660,12 +662,9 @@ internal sealed class AppIndex : IDisposable
         if (n.Contains(q, StringComparison.Ordinal)) return 400;
         string compact = AppEntry.Compact(q);
         if (MatchesAcrossWords(e.Words, compact)) return 380;
-        if (e.ExeName is { } exe)
-        {
-            if (exe == AppEntry.WithoutProgramExtension(q)) return 350;
-            // From three letters on: one or two would add every program whose file starts with them.
-            if (compact.Length >= 3 && AppEntry.Compact(exe).StartsWith(compact, StringComparison.Ordinal)) return 320;
-        }
+        // From three letters on: one or two would add every program whose file starts with them.
+        if (e.ExeName != null && compact.Length >= 3
+            && AppEntry.Compact(e.ExeName).StartsWith(compact, StringComparison.Ordinal)) return 320;
         if (e.Keywords.Any(k => k.Contains(q, StringComparison.Ordinal))) return 300;
         return 0;
     }

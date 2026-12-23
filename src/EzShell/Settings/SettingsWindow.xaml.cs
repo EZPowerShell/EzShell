@@ -535,7 +535,8 @@ public partial class SettingsWindow : Window
                 MinWidth = Math.Min(MinWidth, (work.Right - work.Left) / dpi.DpiScaleX);
                 MinHeight = Math.Min(MinHeight, (work.Bottom - work.Top) / dpi.DpiScaleY);
             }
-            if (!placed) SettingsWindowState.FitToScreen(_hwnd);
+            // Also after restoring: the resolution or scaling may have changed since.
+            if (WindowState != WindowState.Maximized) SettingsWindowState.FitToScreen(_hwnd);
         }
         catch (Exception ex) { Log.Warn("Restoring window placement failed: " + ex.Message); }
         try

@@ -29,7 +29,7 @@ Windows SmartScreen will warn because the installer is unsigned: choose **More i
 
 | Area | What you get |
 |---|---|
-| Start menu | Windows 7-style two-column menu: pinned and recent programs, All Programs tree, instant search (by name or file name, such as `cmd` or `winword`), right-column folders and system links (as link, cascading menu or hidden), plus your own folders as links or cascading menus, power button with Sleep, Restart, Sign out, Lock and others. Opens from the Win key and the taskbar Start button. **Shift+Win** or **Shift+click** opens the normal Windows Start. Works with Narrator and contrast themes. |
+| Start menu | Windows 7-style two-column menu: pinned and recent programs, All Programs tree, instant search (by name or file name, such as `cmd` or `winword`), right-column folders and system links (shown or hidden; folders and This PC also as a cascading menu), plus your own folders as links or cascading menus, power button with Sleep, Restart, Sign out, Lock and others. Opens from the Win key and the taskbar Start button. **Shift+Win** or **Shift+click** opens the normal Windows Start. Works with Narrator and contrast themes. |
 | Taskbar | Scroll the mouse wheel over the taskbar (or just the clock and tray area) to change the volume; middle-click the clock area to mute; transparent, acrylic or blur appearance (experimental). All of these are off until you turn them on; muting needs volume scrolling on. |
 | Explorer | Classic (full) right-click menus (some Windows versions ignore this), hide Home or Gallery in the left pane, no web results in search. |
 | Alt+Tab | Classic icon-grid Alt+Tab (some Windows versions ignore this). |

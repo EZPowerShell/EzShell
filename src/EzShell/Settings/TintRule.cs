@@ -1,6 +1,6 @@
-using EzShell.Core;
 using System.Globalization;
 using System.Windows.Controls;
+using EzShell.Core;
 
 namespace EzShell.Settings;
 
