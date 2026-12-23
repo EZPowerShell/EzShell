@@ -39,7 +39,7 @@ internal static class Native
     public const int VK_ESCAPE = 0x1B;
     public const int VK_LWIN = 0x5B;
     public const int VK_RWIN = 0x5C;
-    public const int VK_PACKET = 0xE7;
+    public const int VK_PACKET = 0xE7; // an injected character (KEYEVENTF_UNICODE)
     public const int VK_UNASSIGNED = 0xE8; // documented as "Unassigned"; used as a no-op key
     public const int VK_VOLUME_MUTE = 0xAD;
     public const int VK_VOLUME_DOWN = 0xAE;
@@ -56,6 +56,7 @@ internal static class Native
     public const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
     public const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     public const uint KEYEVENTF_KEYUP = 0x0002;
+    public const uint KEYEVENTF_UNICODE = 0x0004;
 
     public const uint PM_NOREMOVE = 0x0000;
 

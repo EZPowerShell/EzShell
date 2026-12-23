@@ -20,15 +20,17 @@ internal enum HookRequest
 /// </summary>
 internal sealed class InputHooks : IDisposable
 {
-    /// <summary>dwExtraInfo stamped on every event we inject so our own hook lets it through.</summary>
-    public static readonly IntPtr Marker = new(0x53525631); // "SRV1"
+    /// <summary>
+    /// dwExtraInfo stamped on every event we inject so our own hook lets it through. Even on purpose: PowerToys takes
+    /// odd values for its own keys, and would not remap a key we held back and send on.
+    /// </summary>
+    public static readonly IntPtr Marker = new(0x53525632);
 
     private const long StaleWinMs = 1500;     // no Win event for this long while "pending" => assume we lost the key-up
     private const long StaleWinNoRepeatMs = 8000; // same, when keys don't auto-repeat (Filter Keys, Sticky Keys)
     private const long RepeatSlackMs = 400;   // an auto-repeat may come this much later than the keyboard settings say
     private const long LockRepeatMs = 1500;   // after Win+L: L key downs closer together than this are its auto-repeat
     private const uint TypeAheadMs = 1500;    // keys typed while the menu opens are held back this long at most
-    private const int MaxTypedAhead = 64;     // key events
     private const long UiHungMs = 2000;       // UI did not handle a request in this time => let Windows handle Win
     private const long StaleMouseUpMs = 5000;
     private const uint WatchdogMs = 5000;     // how often the hook thread checks that its hooks are still alive
@@ -104,6 +106,8 @@ internal sealed class InputHooks : IDisposable
     private long _winSilenceMs = StaleWinMs; // how long a held Win may stay silent before its key-up counts as lost
     private readonly List<KBDLLHOOKSTRUCT> _typedAhead = new(); // keys held back until the menu has the focus
     private UIntPtr _typeAheadTimer;
+    private bool _sendingAhead;    // the held keys are being sent on right now
+    private bool _opening;         // the last toggle request opens the menu (false: it closes it)
     private int _togglesPending;   // open/close requests the UI has not handled yet (Interlocked)
     private bool _winRepeats;      // this keyboard auto-repeats a held Win key (seen at least once)
     private uint _elevatedPid;     // cache for ForegroundIsElevated
@@ -176,7 +180,7 @@ internal sealed class InputHooks : IDisposable
         catch { }
     }
 
-    /// <summary>The UI thread calls this after it handled a request: it is alive, and the menu has the focus by now.</summary>
+    /// <summary>The UI thread calls this after it handled a request: it is alive, and the menu is open or closed by now.</summary>
     public void AckRequest()
     {
         Interlocked.Exchange(ref _requestPostedTick, 0);
@@ -280,7 +284,7 @@ internal sealed class InputHooks : IDisposable
                     }
                     if (_typeAheadTimer != UIntPtr.Zero && (UIntPtr)(ulong)(long)msg.wParam == _typeAheadTimer)
                     {
-                        // The UI is busy or stuck: the keys go where they would have gone without us.
+                        // The UI is busy or stuck. Stop holding keys, so the keyboard works again.
                         Interlocked.Exchange(ref _togglesPending, 0);
                         ReleaseTypedAhead();
                         continue;
@@ -291,7 +295,8 @@ internal sealed class InputHooks : IDisposable
                 }
                 if (msg.hwnd == IntPtr.Zero && msg.message == WM_APP_MENUREADY)
                 {
-                    if (Volatile.Read(ref _togglesPending) == 0) ReleaseTypedAhead();
+                    // Not in the middle of Ctrl+V or Shift+A: the modifier's key-up asks again.
+                    if (Volatile.Read(ref _togglesPending) == 0 && !StillDown(_typedAhead).Exists(IsModifier)) ReleaseTypedAhead();
                     continue;
                 }
                 if (msg.hwnd == IntPtr.Zero && msg.message == WM_APP_VERIFIED)
@@ -537,12 +542,13 @@ internal sealed class InputHooks : IDisposable
     private bool HandleKey(int msg, in KBDLLHOOKSTRUCT k)
     {
         if (k.dwExtraInfo == Marker) return false;              // our own injection
-        if ((k.flags & LLKHF_INJECTED) != 0 && !_acceptInjected) return false; // other software's input: leave alone unless opted in
-
         bool down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
         bool up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
         uint vk = k.vkCode;
         bool isWin = vk == VK_LWIN || vk == VK_RWIN;
+        // Other software's input: leave alone unless opted in, except that it may not overtake the held keys. While
+        // those are being sent it passes: it is one of them, or what a remapping tool makes of one.
+        if ((k.flags & LLKHF_INJECTED) != 0 && !_acceptInjected) return !_sendingAhead && !isWin && HoldTypedAhead(k, down);
         long now = Environment.TickCount64;
 
         if (down && _winPending) DropLostWin(now);
@@ -643,38 +649,105 @@ internal sealed class InputHooks : IDisposable
 
     /// <summary>
     /// People press Win and type at once, faster than any window can open. Those letters would go to the app in front:
-    /// into a document, a chat, a terminal. So while the UI handles a request to open (or close) the menu, keys are
-    /// held back, then sent on in order to whatever has the focus by then: the search box.
+    /// into a document, a chat, a terminal. So while the UI opens the menu, keys are held back, then sent to it in
+    /// order. Also keys from other software: a remapping tool (PowerToys, AutoHotkey) swallows the real key and
+    /// injects another, and a word must not end up in two windows because one of its letters is remapped.
     /// </summary>
     private bool HoldTypedAhead(in KBDLLHOOKSTRUCT k, bool down)
     {
-        // Once one is held, those after it have to queue behind it.
-        if (_typedAhead.Count == 0 && (!down || Volatile.Read(ref _togglesPending) == 0)) return false;
-        if (k.vkCode == VK_PACKET) return false; // carries a character instead of a key: can't be repeated
-        // The key-up of a key that went down before: the app that got the down needs it.
-        uint vk = k.vkCode;
-        if (!down && !_typedAhead.Exists(h => h.vkCode == vk)) return false;
-        if (_typedAhead.Count >= MaxTypedAhead) { ReleaseTypedAhead(); return false; }
-        if (_typedAhead.Count == 0) _typeAheadTimer = SetTimer(IntPtr.Zero, UIntPtr.Zero, TypeAheadMs, IntPtr.Zero);
+        if (!_sendingAhead) // while sending, everything queues up behind
+        {
+            bool waiting = Volatile.Read(ref _togglesPending) != 0;
+            if (_typedAhead.Count == 0)
+            {
+                if (!down || !_opening || !waiting) return false;
+                // The limit for holding keys: without it, a stuck UI would take the keyboard with it.
+                _typeAheadTimer = SetTimer(IntPtr.Zero, UIntPtr.Zero, TypeAheadMs, IntPtr.Zero);
+                if (_typeAheadTimer == UIntPtr.Zero) return false;
+            }
+            // The key-up of a key that went down before: the app that got the down needs it.
+            uint vk = k.vkCode;
+            if (!down && !_typedAhead.Exists(h => h.vkCode == vk)) return false;
+            if (!down && !waiting) PostToHookThread(WM_APP_MENUREADY, IntPtr.Zero);
+        }
         _typedAhead.Add(k);
         return true;
     }
 
-    /// <summary>Hook thread: sends the held keys on (marked, so this hook lets them through).</summary>
+    /// <summary>
+    /// Hook thread: sends the held keys to the menu. When it doesn't have the focus (closed again, failed to open, not
+    /// there after TypeAheadMs) they are dropped: retyping a word is a nuisance, "notepad" and Enter in a chat is harm.
+    /// </summary>
     private void ReleaseTypedAhead()
     {
-        if (_typeAheadTimer != UIntPtr.Zero) { KillTimer(IntPtr.Zero, _typeAheadTimer); _typeAheadTimer = UIntPtr.Zero; }
-        if (_typedAhead.Count == 0) return;
-        var inputs = _typedAhead.ConvertAll(k => MakeKey((ushort)k.vkCode, (ushort)k.scanCode,
-            ((k.flags & LLKHF_EXTENDED) != 0 ? KEYEVENTF_EXTENDEDKEY : 0) | ((k.flags & LLKHF_UP) != 0 ? KEYEVENTF_KEYUP : 0))).ToArray();
-        _typedAhead.Clear();
+        if (_typedAhead.Count == 0 || _sendingAhead) return;
+        if (!MenuHasFocus()) { DropTypedAhead(); return; }
+        _sendingAhead = true;
         try
         {
-            uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
-            if (sent != inputs.Length && _injectErrors++ < 10)
-                LogLater($"SendInput(typed ahead) sent {sent} of {inputs.Length} events: {Marshal.GetLastWin32Error()}");
+            // More than one round when keys come in while SendInput waits for another program's keyboard hook.
+            while (_typedAhead.Count > 0)
+            {
+                var keys = new List<KBDLLHOOKSTRUCT>(_typedAhead);
+                foreach (var k in StillDown(_typedAhead)) keys.Add(k with { flags = k.flags | LLKHF_UP });
+                _typedAhead.Clear();
+                var inputs = keys.ConvertAll(Resend).ToArray();
+                uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+                if (sent != inputs.Length && _injectErrors++ < 10)
+                    LogLater($"SendInput(typed ahead) sent {sent} of {inputs.Length} events: {Marshal.GetLastWin32Error()}");
+            }
         }
         catch (Exception ex) { if (_injectErrors++ < 10) LogLater("Sending keys to the menu failed", ex); }
+        finally
+        {
+            DropTypedAhead(); // the timer, and after an error what is left
+            _sendingAhead = false;
+        }
+    }
+
+    private void DropTypedAhead()
+    {
+        if (_typeAheadTimer != UIntPtr.Zero) { KillTimer(IntPtr.Zero, _typeAheadTimer); _typeAheadTimer = UIntPtr.Zero; }
+        _typedAhead.Clear();
+    }
+
+    private bool MenuHasFocus()
+    {
+        if (!_menuVisible) return false;
+        GetWindowThreadProcessId(GetForegroundWindow(), out uint pid);
+        return pid == (uint)Environment.ProcessId;
+    }
+
+    /// <summary>
+    /// The held keys whose key-up didn't come, last one first. It may never come (released while an elevated window had
+    /// the focus), so each is sent with one: a Shift or Ctrl that stays down would garble everything typed afterwards.
+    /// If the real key-up does come, it changes nothing.
+    /// </summary>
+    internal static List<KBDLLHOOKSTRUCT> StillDown(List<KBDLLHOOKSTRUCT> keys)
+    {
+        var down = new List<KBDLLHOOKSTRUCT>();
+        foreach (var k in keys)
+        {
+            down.RemoveAll(d => d.vkCode == k.vkCode);
+            if ((k.flags & LLKHF_UP) == 0) down.Insert(0, k);
+        }
+        return down;
+    }
+
+    /// <summary>Shift, Ctrl or Alt: the general codes and the left and right ones.</summary>
+    internal static bool IsModifier(KBDLLHOOKSTRUCT k) => k.vkCode is >= 0x10 and <= 0x12 or >= 0xA0 and <= 0xA5;
+
+    /// <summary>
+    /// A held key as input to send. Another program's key keeps its own mark, or the remapping tool that sent it would
+    /// remap it once more; with automated input accepted, it is treated like a real one.
+    /// </summary>
+    private INPUT Resend(KBDLLHOOKSTRUCT k)
+    {
+        uint flags = ((k.flags & LLKHF_EXTENDED) != 0 ? KEYEVENTF_EXTENDEDKEY : 0) | ((k.flags & LLKHF_UP) != 0 ? KEYEVENTF_KEYUP : 0);
+        // VK_PACKET carries a character, in place of the scan code.
+        var i = k.vkCode == VK_PACKET ? MakeKey(0, (ushort)k.scanCode, flags | KEYEVENTF_UNICODE) : MakeKey((ushort)k.vkCode, (ushort)k.scanCode, flags);
+        if ((k.flags & LLKHF_INJECTED) != 0 && !_acceptInjected) i.U.ki.dwExtraInfo = k.dwExtraInfo;
+        return i;
     }
 
     /// <summary>
@@ -727,7 +800,7 @@ internal sealed class InputHooks : IDisposable
     /// </summary>
     private bool OnComboKey(in KBDLLHOOKSTRUCT k)
     {
-        ReleaseTypedAhead(); // typed before this Win press: must not arrive as Win+key
+        ReleaseTypedAhead(); // typed before this Win press: must not arrive later, as Win+key
         if (k.vkCode == 'L')
         {
             // Win+L cannot be synthesized; lock directly. The real Win up usually happens on the secure
@@ -1204,7 +1277,9 @@ internal sealed class InputHooks : IDisposable
         if (track)
         {
             Interlocked.CompareExchange(ref _requestPostedTick, Environment.TickCount64, 0);
-            Interlocked.Increment(ref _togglesPending);
+            bool first = Interlocked.Increment(ref _togglesPending) == 1;
+            _opening = first ? !_menuVisible : !_opening;
+            if (!_opening) DropTypedAhead(); // typed for the menu that this request closes, so not for the app behind it
         }
         try { _post(request, pt); }
         catch (Exception ex) { if (_errorCount++ < 20) LogLater("Posting hook request failed", ex); }
