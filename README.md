@@ -37,7 +37,7 @@ Windows SmartScreen will warn because the installer is unsigned: choose **More i
 | Switching windows | Click a program's taskbar button to open its last used window; classic icon-grid Alt+Tab. |
 | Settings | Each feature has its own switch. Changes apply as you make them, with Undo, Revert all, Reset page, search (Ctrl+F) and a live Start menu preview. Links open the matching Windows Settings page for related options Windows controls. Open it from the tray icon, the Start menu's **EzShell settings** link or the **EzShell Settings** shortcut. |
 | Languages | English, German, Spanish and French: the language Windows is shown in, or the one you pick under **Advanced**. The three translations were written by an AI model and need [a native speaker's check](src/EzShell/Languages/README.md). |
-| Lightweight | No timers or polling when idle unless a feature needs them. No Windows setting is changed at startup; EzShell only renews its own start-at-sign-in entry. The Start menu is built on first use and frees its memory after a few idle minutes (**Advanced → Trim memory when idle**). |
+| Lightweight | No timers or polling when idle unless a feature needs them. No Windows setting is changed at startup; EzShell only repairs its own start-at-sign-in entry if it's missing or starts a copy that is gone. The Start menu is built on first use and frees its memory after a few idle minutes (**Advanced → Trim memory when idle**). |
 | Safety | EzShell records the original value before changing it. **Advanced → Restore all Windows defaults** or uninstalling puts it back. |
 
 ## Depends on your Windows version

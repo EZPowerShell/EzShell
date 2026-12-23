@@ -179,6 +179,40 @@ public static class UpdaterTests
     }
 
     [Test]
+    public static void A_download_that_stalls_ends()
+    {
+        var dst = new MemoryStream();
+        try { Updater.CopyAsync(new StalledStream(), dst, TimeSpan.FromMilliseconds(200)).GetAwaiter().GetResult(); }
+        catch (TimeoutException) { Check.Equal(3L, dst.Length); return; }
+        Check.True(false, "it ended without an error");
+    }
+
+    /// <summary>Gives three bytes and then nothing, like a connection that died.</summary>
+    private sealed class StalledStream : MemoryStream
+    {
+        private int _reads;
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            if (_reads++ == 0) return 3;
+            await Task.Delay(Timeout.Infinite, ct);
+            return 0;
+        }
+    }
+
+    [Test]
+    public static void Only_a_wrong_start_at_sign_in_entry_is_repaired()
+    {
+        const string mine = @"C:\Users\a\EzShell\EzShell.exe", other = @"D:\Portable\EzShell.exe", quotedOther = "\"" + other + "\"";
+        static bool Wrong(string? entry, bool installed, bool otherExists) =>
+            StartupRegistration.NeedsRepair(entry, mine, installed, f => otherExists && f == other);
+        Check.Equal(true, Wrong(null, installed: false, otherExists: false), "missing");
+        Check.Equal(false, Wrong("\"" + mine.ToLowerInvariant() + "\"", installed: true, otherExists: false), "already right");
+        Check.Equal(false, Wrong(quotedOther, installed: false, otherExists: true), "a portable copy leaves the installed one alone");
+        Check.Equal(true, Wrong(quotedOther, installed: false, otherExists: false), "that copy is gone");
+        Check.Equal(true, Wrong(quotedOther, installed: true, otherExists: true), "the installed copy takes over");
+    }
+
+    [Test]
     public static void The_checksum_is_the_one_of_exactly_this_installer()
     {
         const string name = "EzShell-Setup-0.2.0.exe";

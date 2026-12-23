@@ -615,7 +615,7 @@ internal sealed class StartMenuWindow : Window
         }
     }
 
-    /// <summary>Places the window above the Start button (or bottom-left of the work area), in physical pixels.</summary>
+    /// <summary>Places the window at the Start button (see <see cref="MenuPlacement"/>), in physical pixels.</summary>
     private void Position()
     {
         if (_hwnd == IntPtr.Zero) return;
@@ -632,42 +632,14 @@ internal sealed class StartMenuWindow : Window
 
             RECT? bar = null;
             if (tb is TaskbarInfo info && GetWindowRect(info.Hwnd, out var br)) bar = br;
-            var (x, y, w, h) = Place(mi.rcWork, mi.rcMonitor, bar, tb?.StartRect.Left,
-                                     (int)Math.Round(MenuW * scale), (int)Math.Round(MenuH * scale));
+            var (x, y, w, h) = MenuPlacement.Place(mi.rcWork, mi.rcMonitor, bar, tb?.StartRect,
+                                                   (int)Math.Round(MenuW * scale), (int)Math.Round(MenuH * scale));
             SetWindowPos(_hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
         }
         catch (Exception ex)
         {
             Log.Error("Positioning the Start menu failed", ex);
         }
-    }
-
-    /// <summary>
-    /// Where the menu goes, in physical pixels: at the Start button, against the taskbar, never over it and never
-    /// larger than the room there is (the columns scroll then).
-    /// </summary>
-    /// <param name="bar">The taskbar as it is on screen now, null if this monitor has none. It matters beside the
-    /// work area because an auto-hide taskbar takes nothing off that: a tall menu used to cover the Start button.</param>
-    public static (int x, int y, int w, int h) Place(RECT work, RECT full, RECT? bar, int? startLeft, int w, int h)
-    {
-        int left = work.Left, top = work.Top, right = work.Right, bottom = work.Bottom;
-        bool barOnTop = false;
-        if (bar is RECT b)
-        {
-            int midX = full.Left + full.Width / 2, midY = full.Top + full.Height / 2;
-            if (b.Width > b.Height)
-            {
-                barOnTop = b.Bottom <= midY;
-                if (barOnTop) top = Math.Max(top, b.Bottom);
-                else if (b.Top > midY) bottom = Math.Min(bottom, b.Top);
-            }
-            else if (b.Right <= midX) left = Math.Max(left, b.Right);
-            else if (b.Left > midX) right = Math.Min(right, b.Left);
-        }
-        w = Math.Min(w, right - left);
-        h = Math.Min(h, bottom - top);
-        int x = Math.Max(left, Math.Min(startLeft ?? left, right - w));
-        return (x, barOnTop ? top : bottom - h, w, h);
     }
 
     /// <summary>The monitor the menu opens on (the clicked taskbar's, else the primary taskbar's).</summary>

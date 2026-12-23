@@ -414,8 +414,31 @@ public static class Updater
         await EnsureOk(res).ConfigureAwait(false);
         await using var src = await res.Content.ReadAsStreamAsync().ConfigureAwait(false);
         await using var dst = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
-        await src.CopyToAsync(dst).ConfigureAwait(false);
+        await CopyAsync(src, dst, IdleTimeout).ConfigureAwait(false);
         return dst.Length;
+    }
+
+    /// <summary>HttpClient.Timeout ends with the response headers, so a stalled download needs its own limit.</summary>
+    private static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(60);
+
+    /// <summary>Copies until the end; throws TimeoutException when no data arrives for <paramref name="idle"/>.</summary>
+    internal static async Task CopyAsync(Stream src, Stream dst, TimeSpan idle)
+    {
+        var buffer = new byte[81920];
+        using var cts = new CancellationTokenSource();
+        while (true)
+        {
+            cts.CancelAfter(idle);
+            int n;
+            try { n = await src.ReadAsync(buffer, cts.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (cts.IsCancellationRequested)
+            {
+                throw new TimeoutException($"No data for {idle.TotalSeconds:0} seconds");
+            }
+            if (n == 0) return;
+            cts.CancelAfter(Timeout.InfiniteTimeSpan); // a slow disk isn't a stalled connection
+            await dst.WriteAsync(buffer.AsMemory(0, n)).ConfigureAwait(false);
+        }
     }
 
     private static Task EnsureOk(HttpResponseMessage res)
@@ -433,6 +456,7 @@ public static class Updater
     {
         UpdateHttpException { Status: 404 } => what + ": " + L.T("the files weren't found on GitHub. Try again later."),
         UpdateHttpException { Status: 403 or 429 } => what + ": " + L.T("GitHub is limiting requests. Try again in an hour."),
+        TimeoutException => what + ": " + L.T("the download stopped. Check your internet connection and try again."),
         HttpRequestException or TaskCanceledException => what + ": " + L.T("no connection to GitHub."),
         InvalidDataException => $"{what}: {ex.Message}",
         _ => what + ". " + L.T("Details are in the log."),

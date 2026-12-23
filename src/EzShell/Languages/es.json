@@ -41,6 +41,7 @@
   "Couldn't install EzShell {0}. Details are in {1}.": "No se pudo instalar EzShell {0}. Los detalles están en {1}.",
   "the files weren't found on GitHub. Try again later.": "no se encontraron los archivos en GitHub. Inténtalo de nuevo más tarde.",
   "GitHub is limiting requests. Try again in an hour.": "GitHub está limitando las solicitudes. Inténtalo de nuevo en una hora.",
+  "the download stopped. Check your internet connection and try again.": "la descarga se interrumpió. Comprueba tu conexión a Internet e inténtalo de nuevo.",
   "no connection to GitHub.": "no hay conexión con GitHub.",
   "Details are in the log.": "Los detalles están en el registro.",
   "Might not work on every version of Windows.": "Puede que no funcione en todas las versiones de Windows.",

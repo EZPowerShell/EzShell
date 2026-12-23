@@ -190,7 +190,7 @@ public partial class App : Application
         }
 
         _lastRunAtStartup = _settings.General.RunAtStartup;
-        if (!locked) StartupRegistration.Set(_lastRunAtStartup);
+        if (_lastRunAtStartup && !locked) StartupRegistration.Repair();
         _trimmer = new MemoryTrimmer(() => _settings.General.TrimMemoryWhenIdle,
             () => _settingsOpen || _startMenu?.MenuOpen == true);
         _settings.Saved += (_, _) => OnSettingsSaved();

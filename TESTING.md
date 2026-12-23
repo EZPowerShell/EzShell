@@ -23,6 +23,8 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] Choose the folder of another .NET program in Setup: it asks for another folder.
 - [ ] On a build of `main`, choose **Releases only** once a release exists: an older version is offered only with a text that says it's older.
 - [ ] Start EzShell without internet, then connect: it checks again after about 15 minutes.
+- [ ] Disconnect the network in the middle of an update download: after about a minute it fails with a message, and **Check now** works again.
+- [ ] Start a portable copy on a PC with an installed one: the installed copy still starts at the next sign-in.
 - [ ] Turning off **Check for updates automatically** stops the startup and daily checks; **Check now** still works.
 - [ ] The portable zip doesn't install updates itself: **Download** opens the release page.
 
@@ -58,11 +60,14 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] Add a folder to your PATH, then open a terminal from the menu: it knows the folder.
 - [ ] Dark mode, light mode and accent colour look right. With **Translucent background** on, the menu is see-through, not black.
 - [ ] Clicking outside the menu, or switching apps, closes it.
+- [ ] Taskbar on the left, right and top of the screen, if your Windows offers it: the menu opens next to the Start button and stays on screen.
 - [ ] Two monitors (if you have them): the menu opens on the monitor you clicked, and icons are sharp on both.
 - [ ] Turn on taskbar auto-hide in Windows Settings: clicking Start still opens the classic menu, including over a maximized window, with and without a normal title bar. With the menu size **Large**, the Start button stays uncovered.
 - [ ] Swap the mouse buttons in Windows Settings: clicking Search and the first app next to Start still works, also when you move away quickly.
 - [ ] Restart the graphics driver (**Win+Ctrl+Shift+B**) and reconnect over Remote Desktop: the menu still draws.
 - [ ] Tray icon → **Restart Explorer** asks first. After **Yes**, the menu and tray icon keep working. Do it again and choose **Exit EzShell** at once: Win opens Windows' own Start straight away.
+- [ ] Release Win while a User Account Control prompt is in front, then cancel the prompt: Start clicks and volume scrolling work at once.
+- [ ] In a Hyper-V, VirtualBox, Citrix desktop or Parsec window, the Win key goes to the other PC.
 - [ ] Full-screen video or game: clicking the bottom-left corner doesn't open the menu.
 
 ## 3. Start menu options (each on and off)
@@ -112,6 +117,7 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] Each **Open Windows ... settings** link (Start menu, Taskbar, Advanced) opens the matching Windows page.
 - [ ] Export settings, change something, import: it comes back. Importing a random `.json` is refused politely. **Undo** also brings back the pins you had. Items on network paths are left out, and a message says how many. While another program has `settings.json` open, a message says nothing was imported, and your pins are still there after the next change.
 - [ ] **Restore all Windows defaults** puts everything back the way it was before EzShell.
+- [ ] Lock `settings.json` (open it in a program that blocks others), then start EzShell: a notification says the settings couldn't be read. Unlock it and start EzShell again: your settings and pins are back.
 - [ ] Put one wrong value in `settings.json` and start EzShell: only that setting resets.
 - [ ] Type `#12` as the tint, change another option and close: the option is saved and the tint is unchanged.
 - [ ] Delete `settings-window.json` and open Settings at 150 to 200% scaling: the whole window is on screen.
