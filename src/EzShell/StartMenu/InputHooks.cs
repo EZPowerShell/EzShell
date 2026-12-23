@@ -546,9 +546,11 @@ internal sealed class InputHooks : IDisposable
         bool up = msg == WM_KEYUP || msg == WM_SYSKEYUP;
         uint vk = k.vkCode;
         bool isWin = vk == VK_LWIN || vk == VK_RWIN;
-        // Other software's input: leave alone unless opted in, except that it may not overtake the held keys. While
-        // those are being sent it passes: it is one of them, or what a remapping tool makes of one.
-        if ((k.flags & LLKHF_INJECTED) != 0 && !_acceptInjected) return !_sendingAhead && !isWin && HoldTypedAhead(k, down);
+        // Other software's input: leave alone unless opted in, except that it may not overtake the held keys (part of a
+        // Win shortcut it sends isn't typing). While those are being sent it passes, opted in or not: it is one of
+        // them, or what a remapping tool makes of one, and holding that again would never end.
+        if ((k.flags & LLKHF_INJECTED) != 0 && (_sendingAhead || !_acceptInjected))
+            return !_sendingAhead && !isWin && !IsKeyDown(VK_LWIN) && !IsKeyDown(VK_RWIN) && HoldTypedAhead(k, down);
         long now = Environment.TickCount64;
 
         if (down && _winPending) DropLostWin(now);
@@ -685,8 +687,9 @@ internal sealed class InputHooks : IDisposable
         _sendingAhead = true;
         try
         {
-            // More than one round when keys come in while SendInput waits for another program's keyboard hook.
-            while (_typedAhead.Count > 0)
+            // More than one round when keys come in while SendInput waits for another program's keyboard hook. Never
+            // without end: the keyboard is blocked meanwhile.
+            for (int round = 0; _typedAhead.Count > 0 && round < 10; round++)
             {
                 var keys = new List<KBDLLHOOKSTRUCT>(_typedAhead);
                 foreach (var k in StillDown(_typedAhead)) keys.Add(k with { flags = k.flags | LLKHF_UP });
@@ -739,14 +742,14 @@ internal sealed class InputHooks : IDisposable
 
     /// <summary>
     /// A held key as input to send. Another program's key keeps its own mark, or the remapping tool that sent it would
-    /// remap it once more; with automated input accepted, it is treated like a real one.
+    /// remap it once more.
     /// </summary>
     private INPUT Resend(KBDLLHOOKSTRUCT k)
     {
         uint flags = ((k.flags & LLKHF_EXTENDED) != 0 ? KEYEVENTF_EXTENDEDKEY : 0) | ((k.flags & LLKHF_UP) != 0 ? KEYEVENTF_KEYUP : 0);
         // VK_PACKET carries a character, in place of the scan code.
         var i = k.vkCode == VK_PACKET ? MakeKey(0, (ushort)k.scanCode, flags | KEYEVENTF_UNICODE) : MakeKey((ushort)k.vkCode, (ushort)k.scanCode, flags);
-        if ((k.flags & LLKHF_INJECTED) != 0 && !_acceptInjected) i.U.ki.dwExtraInfo = k.dwExtraInfo;
+        if ((k.flags & LLKHF_INJECTED) != 0) i.U.ki.dwExtraInfo = k.dwExtraInfo;
         return i;
     }
 
@@ -1278,7 +1281,9 @@ internal sealed class InputHooks : IDisposable
         {
             Interlocked.CompareExchange(ref _requestPostedTick, Environment.TickCount64, 0);
             bool first = Interlocked.Increment(ref _togglesPending) == 1;
-            _opening = first ? !_menuVisible : !_opening;
+            // The second click of a double click on Start does nothing (StartMenuController ignores it).
+            if (first) _opening = !_menuVisible;
+            else if (request != HookRequest.ToggleFromMouse) _opening = !_opening;
             if (!_opening) DropTypedAhead(); // typed for the menu that this request closes, so not for the app behind it
         }
         try { _post(request, pt); }
