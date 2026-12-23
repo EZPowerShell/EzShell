@@ -246,27 +246,32 @@ Check 'Win+E still opens File Explorer' {
     foreach ($w in @((New-Object -ComObject Shell.Application).Windows())) { try { $w.Quit() } catch {} }
 }
 
-# Windows without a title bar that cover the screen. "maximized" has a border to resize it, like apps that draw their
-# own title bar: an auto-hide taskbar slides in over it. "fullscreen" is like a game or a video: the taskbar stays under it.
-$BareWindow = @'
+# Windows that cover the screen when the taskbar hides itself. "ordinary" is a normal maximized window and "own-title"
+# one that draws its own title bar: the taskbar slides in over both. (Without NonRudeHWND, which such apps set, Windows
+# takes the second one for full screen.) "fullscreen" is like a game or a video: the taskbar stays under it.
+$TestWindow = @'
 param([string] $Kind)
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -ReferencedAssemblies System.Windows.Forms, System.Windows.Forms.Primitives, System.ComponentModel.Primitives "
-public class Bare : System.Windows.Forms.Form {
-    public static bool Border;
-    protected override System.Windows.Forms.CreateParams CreateParams { get { var p = base.CreateParams; if (Border) p.Style |= 0x40000; return p; } }
+public class TestWindow : System.Windows.Forms.Form {
+    public static bool OwnTitle;
+    [System.Runtime.InteropServices.DllImport(`"user32.dll`", EntryPoint = `"SetPropW`", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern bool SetProp(System.IntPtr h, string name, System.IntPtr value);
+    protected override System.Windows.Forms.CreateParams CreateParams { get { var p = base.CreateParams; if (OwnTitle) p.Style |= 0x40000; return p; } }
+    protected override void OnHandleCreated(System.EventArgs e) { if (OwnTitle) SetProp(Handle, `"NonRudeHWND`", (System.IntPtr)1); base.OnHandleCreated(e); }
 }"
-[Bare]::Border = $Kind -eq 'maximized'
-$f = [Bare]::new()
-$f.Text = "EzShell test: $Kind"; $f.BackColor = 'DarkGreen'; $f.FormBorderStyle = 'None'
-if ($Kind -eq 'maximized') { $f.WindowState = 'Maximized' }
+[TestWindow]::OwnTitle = $Kind -eq 'own-title'
+$f = [TestWindow]::new()
+$f.Text = "EzShell test: $Kind"; $f.BackColor = 'DarkGreen'
+if ($Kind -ne 'ordinary') { $f.FormBorderStyle = 'None' }
+if ($Kind -ne 'fullscreen') { $f.WindowState = 'Maximized' }
 else { $f.StartPosition = 'Manual'; $f.Bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds }
 [System.Windows.Forms.Application]::Run($f)
 '@
 function Click-StartOver([string] $Kind) {
     # Clicks where the Start button is, with such a window in front. Returns whether EzShell's menu opened.
-    $BareWindow | Set-Content "$env:TEMP\bare-window.ps1"
-    $p = Start-Process pwsh -ArgumentList '-NoProfile', '-WindowStyle', 'Hidden', '-File', "$env:TEMP\bare-window.ps1", $Kind -PassThru
+    $TestWindow | Set-Content "$env:TEMP\test-window.ps1"
+    $p = Start-Process pwsh -ArgumentList '-NoProfile', '-WindowStyle', 'Hidden', '-File', "$env:TEMP\test-window.ps1", $Kind -PassThru
     try {
         $w = WaitFor { $h = [Taskbar]::FindWindow([NullString]::Value, "EzShell test: $Kind"); if ($h -ne [IntPtr]::Zero) { $h } } 20 'the test window'
         Start-Sleep 1
@@ -293,7 +298,7 @@ function Click-StartOver([string] $Kind) {
     }
 }
 
-Check 'The Start button works with an auto-hide taskbar over a window without a title bar' {
+Check 'The Start button works with an auto-hide taskbar over a maximized window' {
     $is = [System.Windows.Automation.AutomationElement]
     $b = $is::FromHandle([Taskbar]::Bar).FindFirst('Descendants', [System.Windows.Automation.PropertyCondition]::new($is::AutomationIdProperty, 'StartButton'))
     Assert $b 'no Start button found'
@@ -303,10 +308,12 @@ Check 'The Start button works with an auto-hide taskbar over a window without a 
     $full = Click-StartOver 'fullscreen'
     [Taskbar]::AutoHide($true); Start-Sleep 3
     try {
-        $max = Click-StartOver 'maximized'
+        $ordinary = Click-StartOver 'ordinary'
+        $ownTitle = Click-StartOver 'own-title'
         $fullHidden = Click-StartOver 'fullscreen'
     } finally { [Taskbar]::AutoHide($false); Start-Sleep 2 }
-    Assert $max 'clicking Start did not open the menu'
+    Assert $ordinary 'clicking Start did not open the menu over an ordinary maximized window'
+    Assert $ownTitle 'clicking Start did not open the menu over a window that draws its own title bar'
     Assert (-not $full -and -not $fullHidden) 'a click in a full-screen window opened the menu'
 }
 
@@ -452,6 +459,8 @@ if ($Previous) {
         $old = WaitFor { App-Process } 20 'the published version to start'
         $oldVersion = (Get-Item "$dir\EzShell.exe").VersionInfo.ProductVersion
         Start-Sleep 6 # published versions up to 0.1.20 miss --exit while they start
+        [Taskbar]::AutoHide($true); Start-Sleep 3 # TEMPORARY: compare with the published version
+        try { foreach ($k in 'ordinary', 'own-title') { Write-Host "      PUBLISHED, ${k}: menu $(Click-StartOver $k)" } } finally { [Taskbar]::AutoHide($false); Start-Sleep 2 }
         # As the updater runs it: no folder given.
         Assert ((Run-Setup $Setup 'previous-update.log') -eq 0) 'setup reported an error'
         $new = WaitFor { App-Process | Where-Object Id -ne $old.Id } 20 'the new version to start'
