@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 
 namespace EzShell.Core;
 
-public enum ThemeMode { Auto, Light, Dark }
+public enum MenuThemeMode { Auto, Light, Dark }
 public enum OpenTarget { ClassicMenu, WindowsStart }
 public enum RightItemMode { Link, Menu, Hidden }
 public enum PowerAction { ShutDown, Restart, Sleep, Hibernate, SignOut, Lock }
@@ -34,7 +34,7 @@ public sealed class StartMenuSettings
     public OpenTarget StartButtonOpens { get; set; } = OpenTarget.ClassicMenu;
     /// <summary>Shift+Win / Shift+click opens the native Windows Start instead.</summary>
     public bool ShiftOpensWindowsStart { get; set; } = true;
-    public ThemeMode Theme { get; set; } = ThemeMode.Auto;
+    public MenuThemeMode Theme { get; set; } = MenuThemeMode.Auto;
     public bool LargeIcons { get; set; } = true;
     public bool ShowRecentPrograms { get; set; } = true;
     public int RecentProgramsCount { get; set; } = 10;

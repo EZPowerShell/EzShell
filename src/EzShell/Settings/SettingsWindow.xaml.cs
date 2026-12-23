@@ -107,7 +107,7 @@ public partial class SettingsWindow : Window
         CbStartBtn.ItemsSource = OpenTargets;
         CbTheme.ItemsSource = new Choice[]
         {
-            new(ThemeMode.Auto, "Match Windows"), new(ThemeMode.Light, "Light"), new(ThemeMode.Dark, "Dark"),
+            new(MenuThemeMode.Auto, "Match Windows"), new(MenuThemeMode.Light, "Light"), new(MenuThemeMode.Dark, "Dark"),
         };
         CbSize.ItemsSource = new Choice[]
         {
@@ -895,7 +895,7 @@ public partial class SettingsWindow : Window
         {
             if (PageStart.Visibility != Visibility.Visible && PreviewHost.Child != null) return; // refreshed when shown
             var sm = _settings.StartMenu;
-            bool dark = sm.Theme == ThemeMode.Dark || (sm.Theme == ThemeMode.Auto && IsDarkTheme());
+            bool dark = sm.Theme == MenuThemeMode.Dark || (sm.Theme == MenuThemeMode.Auto && IsDarkTheme());
             double k = sm.Size switch { MenuSize.Compact => 0.85, MenuSize.Large => 1.15, _ => 1.0 };
             var accent = AccentColor();
             Color bg = dark ? Color.FromRgb(0x20, 0x20, 0x20) : Color.FromRgb(0xF7, 0xF7, 0xF7);

@@ -60,8 +60,8 @@ internal sealed class MenuTheme
     {
         bool dark = s.Theme switch
         {
-            ThemeMode.Dark => true,
-            ThemeMode.Light => false,
+            MenuThemeMode.Dark => true,
+            MenuThemeMode.Light => false,
             _ => !ReadAppsUseLightTheme(),
         };
         var accent = s.UseAccentColor ? ReadAccentColor() : (dark ? Color.FromRgb(0x60, 0x60, 0x60) : Color.FromRgb(0x90, 0x90, 0x90));
