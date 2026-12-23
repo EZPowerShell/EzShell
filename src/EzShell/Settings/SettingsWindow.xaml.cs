@@ -133,7 +133,9 @@ public partial class SettingsWindow : Window
         };
         CbChannel.ItemsSource = new Choice[]
         {
-            new(UpdateChannel.Auto, $"Automatic ({ChannelLabel(Updater.BuildChannel).ToLowerInvariant()})"),
+            new(UpdateChannel.Auto, Updater.BuildChannel == UpdateChannel.LatestBuild
+                ? "Automatic (new builds until the next release)"
+                : $"Automatic ({ChannelLabel(Updater.BuildChannel).ToLowerInvariant()})"),
             new(UpdateChannel.Stable, ChannelLabel(UpdateChannel.Stable)),
             new(UpdateChannel.Preview, ChannelLabel(UpdateChannel.Preview)),
             new(UpdateChannel.LatestBuild, ChannelLabel(UpdateChannel.LatestBuild)),
@@ -1761,8 +1763,6 @@ public partial class SettingsWindow : Window
             : "Check now";
         if (status == UpdateStatus.Available) BtnUpdate.Style = (Style)FindResource("AccentButton");
         else BtnUpdate.ClearValue(StyleProperty);
-        TokenStatus.Text = UpdateToken.IsSet ? "Token saved" : "";
-        BtnTokenRemove.IsEnabled = UpdateToken.IsSet;
     }
 
     private async void Update_Click(object sender, RoutedEventArgs e)
@@ -1780,30 +1780,6 @@ public partial class SettingsWindow : Window
         catch (Exception ex) { Log.Error("Update failed", ex); }
     }
 
-    private async void TokenSave_Click(object sender, RoutedEventArgs e)
-    {
-        var token = TokenBox.Password.Trim();
-        if (token.Length == 0) return;
-        try
-        {
-            UpdateToken.Save(token);
-            TokenBox.Clear();
-            RefreshUpdateUi();
-            if (Application.Current is App app) await app.CheckForUpdatesAsync(notify: false);
-        }
-        catch (Exception ex)
-        {
-            Log.Error("Saving the update token failed", ex);
-            TokenStatus.Text = "Couldn't save";
-        }
-    }
-
-    private void TokenRemove_Click(object sender, RoutedEventArgs e)
-    {
-        UpdateToken.Save(null);
-        TokenBox.Clear();
-        RefreshUpdateUi();
-    }
     private void OpenRepo_Click(object sender, RoutedEventArgs e) => OpenUrl(RepoUrl);
 
     private void OpenLogs_Click(object sender, RoutedEventArgs e)

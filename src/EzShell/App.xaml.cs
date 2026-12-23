@@ -117,7 +117,7 @@ public partial class App : Application
     /// <summary>Starts the background host. Returns true when the settings window should open.</summary>
     private bool StartHost(string[] args)
     {
-        Log.Info($"EzShell {typeof(App).Assembly.GetName().Version} starting on {SystemInfo.Describe()}");
+        Log.Info($"EzShell {Updater.CurrentVersion} starting on {SystemInfo.Describe()}");
         _settings = AppSettings.Load();
 
         // Locked settings are the defaults, not this user's choices: no first-run welcome, and autostart stays as it is.
@@ -168,7 +168,7 @@ public partial class App : Application
         bool tray = _settings.General.ShowTrayIcon;
         if (_tray != null && _tray.Visible != tray) _tray.Visible = tray;
         // A different channel, or checks just turned on: look now rather than at the next daily check.
-        var channel = _settings.General.EffectiveUpdateChannel;
+        var channel = _settings.General.UpdateChannel;
         bool check = _settings.General.CheckForUpdates;
         bool channelChanged = channel != _lastUpdateChannel, turnedOn = check && !_lastCheckForUpdates;
         _lastUpdateChannel = channel;
@@ -182,23 +182,40 @@ public partial class App : Application
 
     private void StartUpdateChecks()
     {
-        _lastUpdateChannel = _settings.General.EffectiveUpdateChannel;
+        _lastUpdateChannel = _settings.General.UpdateChannel;
         _lastCheckForUpdates = _settings.General.CheckForUpdates;
         Updater.StateChanged += () => Dispatcher.BeginInvoke(UpdateTrayUpdateItem);
         _updateTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = FirstUpdateCheck };
-        _updateTimer.Tick += (_, _) =>
+        int failures = 0;
+        bool first = true;
+        _updateTimer.Tick += async (_, _) =>
         {
-            _updateTimer.Interval = UpdateCheckInterval;
-            if (_settings.General.CheckForUpdates) _ = CheckForUpdatesAsync(notify: true);
+            _updateTimer.Interval = Updater.NextCheckIn(0); // before the check: it can take longer than the first interval
+            if (first && await Task.Run(Updater.FinishLastUpdate) is { } version) TellUpdateFailed(version);
+            first = false;
+            if (!_settings.General.CheckForUpdates) return;
+            await CheckForUpdatesAsync(notify: true);
+            failures = Updater.Status == UpdateStatus.Failed ? failures + 1 : 0;
+            _updateTimer.Interval = Updater.NextCheckIn(failures);
         };
         _updateTimer.Start();
     }
 
-    /// <summary>Checks for an update; with <paramref name="notify"/>, a tray balloon announces a new one (once per version).</summary>
+    /// <summary>The last update closed EzShell but didn't get installed, and the installer started this copy again.</summary>
+    private void TellUpdateFailed(string version)
+    {
+        _notifiedVersion = version; // don't announce the same one again right away
+        if (_tray is not { Visible: true }) return;
+        _balloonIsUpdate = false;
+        _tray.ShowBalloonTip(10_000, "EzShell couldn't update",
+            $"EzShell {version} wasn't installed, so you still have {Updater.CurrentVersion}. Click here to try again.", WinForms.ToolTipIcon.Warning);
+    }
+
+    /// <summary>Checks for an update; with <paramref name="notify"/>, a tray balloon announces a newer one (once per version).</summary>
     public async Task CheckForUpdatesAsync(bool notify)
     {
-        var found = await Updater.CheckAsync(_settings.General.EffectiveUpdateChannel);
-        if (!notify || found == null || found.Version == _notifiedVersion || _tray is not { Visible: true }) return;
+        var found = await Updater.CheckAsync(_settings.General.UpdateChannel);
+        if (!notify || found is null or { IsOlder: true } || found.Version == _notifiedVersion || _tray is not { Visible: true }) return;
         _notifiedVersion = found.Version;
         _balloonIsUpdate = true;
         _tray.ShowBalloonTip(10_000, $"EzShell {found.Version} is available",
@@ -212,7 +229,7 @@ public partial class App : Application
         var info = Updater.Available;
         if (info == null) return;
         if (!Updater.IsInstalled) { Updater.OpenReleasePage(info); return; }
-        bool started = await Updater.DownloadAndInstallAsync(info);
+        bool started = await Updater.DownloadAndInstallAsync(info, _settings.General.UpdateChannel);
         if (!started && _tray is { Visible: true })
         {
             _balloonIsUpdate = false;
@@ -225,7 +242,7 @@ public partial class App : Application
         if (_updateMenuItem == null) return;
         var info = Updater.Status == UpdateStatus.Available ? Updater.Available : null;
         _updateMenuItem.Visible = info != null;
-        if (info != null) _updateMenuItem.Text = $"Install EzShell {info.Version}";
+        if (info != null) _updateMenuItem.Text = $"Install EzShell {info.Version}" + (info.IsOlder ? " (older)" : "");
     }
 
     private void CreateTray()

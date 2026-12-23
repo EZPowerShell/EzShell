@@ -6,6 +6,7 @@ namespace EzShell.Core;
 /// <summary>
 /// One-time move from the app's previous name (ShellRevive): keeps settings, pinned items and — most
 /// importantly — the tweak backup that "Restore all Windows defaults" and uninstall depend on.
+/// Also deletes the GitHub token that EzShell 0.1.x could store.
 /// </summary>
 public static class LegacyMigration
 {
@@ -28,6 +29,17 @@ public static class LegacyMigration
         catch (Exception ex)
         {
             Log.Error("Migrating the old ShellRevive data folder failed", ex);
+        }
+
+        try
+        {
+            // It was for updates while the repository was private. Nothing uses it any more.
+            File.Delete(Path.Combine(AppSettings.DataDir, "update-token.bin")); // does nothing when it isn't there
+        }
+        catch (DirectoryNotFoundException) { }
+        catch (Exception ex)
+        {
+            Log.Warn($"Deleting the old update token failed: {ex.Message}");
         }
 
         try

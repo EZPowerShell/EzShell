@@ -3,7 +3,6 @@ using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -11,31 +10,36 @@ using System.Text.RegularExpressions;
 
 namespace EzShell.Core;
 
-/// <summary>Which releases the updater offers.</summary>
+/// <summary>Which releases the updater offers (see <see cref="Updater.Choose"/>).</summary>
 public enum UpdateChannel
 {
-    /// <summary>The channel this build came from (see <see cref="Updater.BuildChannel"/>).</summary>
+    /// <summary>The channel this build came from (see <see cref="Updater.BuildChannel"/>). A build of main moves on
+    /// to the next stable release when there is one.</summary>
     Auto,
     /// <summary>Numbered releases only (tags vX.Y.Z).</summary>
     Stable,
     /// <summary>Numbered releases and previews (tags vX.Y.Z-beta.N / -rc.N).</summary>
     Preview,
-    /// <summary>The rolling "latest" pre-release, rebuilt on every push to main.</summary>
+    /// <summary>Whichever is newer: the rolling "latest" pre-release, rebuilt on every push to main, or a stable release.</summary>
     LatestBuild,
 }
 
 public enum UpdateStatus { Idle, Checking, UpToDate, Available, Downloading, Installing, Failed }
 
-/// <summary>A release the updater can install.</summary>
-public sealed record UpdateInfo(string Version, string ReleasePageUrl, string SetupUrl, string SetupName, long SetupSize, string SumsUrl);
+/// <summary>A release the updater can install. Kind is the narrowest channel it belongs to (never Auto).</summary>
+public sealed record UpdateInfo(string Version, UpdateChannel Kind, string ReleasePageUrl, string SetupUrl, string SetupName, long SetupSize, string SumsUrl)
+{
+    /// <summary>Older than the running copy: only offered after the user picked a channel this copy isn't from.</summary>
+    public bool IsOlder { get; init; }
+}
 
 /// <summary>
 /// Updates EzShell from the GitHub releases of EZPowerShell/EzShell: finds a newer installer for the chosen
 /// channel, downloads it, checks it against the release's SHA256SUMS.txt and runs it silently. The installer
 /// closes this copy (EzShell.exe --exit) and starts the new one. Only installed copies update themselves; the
 /// portable zip opens the release page instead.
-/// Nothing is sent but the HTTPS requests to api.github.com (and the download redirect to GitHub's file
-/// storage), with an optional read-only token while the repository is private.
+/// Nothing is sent but the HTTPS requests themselves: to api.github.com for the list of releases, and to github.com
+/// (which redirects to GitHub's file storage) for a download.
 /// </summary>
 public static class Updater
 {
@@ -69,6 +73,9 @@ public static class Updater
 
     public static string ReleasesUrl => $"https://github.com/{Owner}/{Repo}/releases";
 
+    /// <summary>Where the installer of a silent update writes down what it did.</summary>
+    private static string SetupLog => Path.Combine(UpdatesDir, "setup.log");
+
     private static string UpdatesDir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EzShell", "Updates");
 
@@ -87,7 +94,7 @@ public static class Updater
             if (found != null)
             {
                 Log.Info($"Update available: {found.Version} (running {CurrentVersion}, channel {channel})");
-                Set(UpdateStatus.Available, $"EzShell {found.Version} is available. You have {CurrentVersion}.");
+                Set(UpdateStatus.Available, AvailableMessage(found, CurrentVersion));
             }
             else
             {
@@ -104,38 +111,64 @@ public static class Updater
         finally { Interlocked.Exchange(ref s_busy, 0); }
     }
 
+    internal static string AvailableMessage(UpdateInfo info, string current) => info.IsOlder
+        ? $"{info.Version} is the newest version of the kind you picked, but it's older than the one you have ({current}). Install it only if you want to go back."
+        : $"EzShell {info.Version} is available. You have {current}.";
+
+    /// <summary>How long to wait for the next automatic check after this many failed ones in a row. A PC that was
+    /// offline at sign-in shouldn't wait a day, but one that stays offline is soon left alone.</summary>
+    public static TimeSpan NextCheckIn(int failures) => failures switch
+    {
+        1 => TimeSpan.FromMinutes(15),
+        2 => TimeSpan.FromHours(1),
+        3 => TimeSpan.FromHours(4),
+        _ => TimeSpan.FromHours(24),
+    };
+
     private static async Task<UpdateInfo?> FindNewerAsync(UpdateChannel channel)
     {
         using var doc = await GetJsonAsync($"https://api.github.com/repos/{Owner}/{Repo}/releases?per_page=50").ConfigureAwait(false);
-        UpdateInfo? best = null;
+        var releases = new List<UpdateInfo>();
         foreach (var rel in doc.RootElement.EnumerateArray())
         {
             if (rel.GetProperty("draft").GetBoolean()) continue;
-            string tag = rel.GetProperty("tag_name").GetString() ?? "";
-            bool pre = rel.GetProperty("prerelease").GetBoolean();
-            bool isLatestBuild = tag == LatestTag;
-            bool wanted = channel switch
-            {
-                UpdateChannel.Stable => !pre && !isLatestBuild,
-                UpdateChannel.Preview => !isLatestBuild,
-                _ => isLatestBuild,
-            };
-            if (!wanted) continue;
-            var info = ToInfo(rel);
-            if (info == null) continue;
-            if (best == null || SemVer.Compare(info.Version, best.Version) > 0) best = info;
+            var kind = rel.GetProperty("tag_name").GetString() == LatestTag ? UpdateChannel.LatestBuild
+                : rel.GetProperty("prerelease").GetBoolean() ? UpdateChannel.Preview : UpdateChannel.Stable;
+            if (ToInfo(rel, kind) is { } info) releases.Add(info);
         }
-        if (best == null) return null;
-
-        // The rolling build's number (0.1.<run>) isn't comparable with numbered releases: offer it whenever it's
-        // a different build from this one. Numbered releases must be newer.
-        bool newer = channel == UpdateChannel.LatestBuild
-            ? !string.Equals(best.Version, CurrentVersion, StringComparison.OrdinalIgnoreCase)
-            : SemVer.Compare(best.Version, CurrentVersion) > 0;
-        return newer ? best : null;
+        return Choose(releases, channel, BuildChannel, CurrentVersion);
     }
 
-    private static UpdateInfo? ToInfo(JsonElement rel)
+    /// <summary>
+    /// The release to offer, or null when there's nothing to do. <paramref name="chosen"/> is the user's setting,
+    /// <paramref name="build"/> the channel the running copy (<paramref name="current"/>) came from. Never an older
+    /// version, with one exception: the user picked a channel the running copy isn't from. Then going back is the
+    /// only way to get there, and the result says so (<see cref="UpdateInfo.IsOlder"/>).
+    /// </summary>
+    internal static UpdateInfo? Choose(IReadOnlyCollection<UpdateInfo> releases, UpdateChannel chosen, UpdateChannel build, string current)
+    {
+        UpdateInfo? Newest(params UpdateChannel[] kinds) => releases.Where(r => kinds.Contains(r.Kind))
+            .OrderByDescending(r => r.Version, Comparer<string>.Create(SemVer.Compare)).FirstOrDefault();
+        UpdateInfo? Newer(UpdateInfo? r) => r != null && SemVer.Compare(r.Version, current) > 0 ? r : null;
+
+        // Early testers on builds of main move over to stable releases, even if main has newer builds.
+        if (chosen == UpdateChannel.Auto && build == UpdateChannel.LatestBuild)
+            return Newer(Newest(UpdateChannel.Stable)) ?? Newer(Newest(UpdateChannel.LatestBuild));
+
+        var channel = chosen == UpdateChannel.Auto ? build : chosen;
+        var best = channel switch
+        {
+            UpdateChannel.Stable => Newest(UpdateChannel.Stable),
+            UpdateChannel.Preview => Newest(UpdateChannel.Stable, UpdateChannel.Preview),
+            // No previews: 0.2.0-rc.1 sorts above the builds of main that follow it (0.2.0-dev.N).
+            _ => Newest(UpdateChannel.Stable, UpdateChannel.LatestBuild),
+        };
+        if (best == null || SemVer.Compare(best.Version, current) == 0) return null;
+        // The channels are ordered: Stable < Preview < LatestBuild. Each also takes everything more stable.
+        return Newer(best) ?? (build > channel ? best with { IsOlder = true } : null);
+    }
+
+    private static UpdateInfo? ToInfo(JsonElement rel, UpdateChannel kind)
     {
         string page = rel.TryGetProperty("html_url", out var h) ? h.GetString() ?? ReleasesUrl : ReleasesUrl;
         string? setupUrl = null, setupName = null, sumsUrl = null, version = null;
@@ -143,7 +176,7 @@ public static class Updater
         foreach (var a in rel.GetProperty("assets").EnumerateArray())
         {
             string name = a.GetProperty("name").GetString() ?? "";
-            string url = a.GetProperty("url").GetString() ?? ""; // API URL: works for private repositories too
+            string url = a.GetProperty("browser_download_url").GetString() ?? "";
             if (name.Equals("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase)) sumsUrl = url;
             var m = SetupName.Match(name);
             if (m.Success)
@@ -154,17 +187,19 @@ public static class Updater
         }
         // No checksum file, no update: the installer is never run unverified.
         return setupUrl != null && sumsUrl != null && version != null
-            ? new UpdateInfo(version, page, setupUrl, setupName!, size, sumsUrl)
+            ? new UpdateInfo(version, kind, page, setupUrl, setupName!, size, sumsUrl)
             : null;
     }
 
     // ---------- install ----------
 
     /// <summary>
-    /// Downloads <paramref name="info"/>, checks its SHA-256 and starts the installer silently. The installer
-    /// closes this process. Returns false (with Status Failed and a Message) if anything went wrong.
+    /// Downloads the update, checks its SHA-256 and starts the installer silently. The installer closes this
+    /// process. Looks up the newest release on <paramref name="channel"/> again first: <paramref name="info"/> may be
+    /// a day old, and the files of the rolling build are gone as soon as there's a new one.
+    /// Returns false (the reason is in Status and Message) if the installer wasn't started.
     /// </summary>
-    public static async Task<bool> DownloadAndInstallAsync(UpdateInfo info)
+    public static async Task<bool> DownloadAndInstallAsync(UpdateInfo info, UpdateChannel channel)
     {
         if (!IsInstalled)
         {
@@ -175,45 +210,126 @@ public static class Updater
         try
         {
             Set(UpdateStatus.Downloading, $"Downloading EzShell {info.Version}…");
-            Directory.CreateDirectory(UpdatesDir);
-            foreach (var old in Directory.EnumerateFiles(UpdatesDir))
-                try { File.Delete(old); } catch { }
-
-            string sums = Encoding.UTF8.GetString(await GetBytesAsync(info.SumsUrl).ConfigureAwait(false));
-            string? expected = ExpectedHash(sums, info.SetupName)
-                ?? throw new InvalidDataException($"SHA256SUMS.txt has no line for {info.SetupName}.");
-
-            string path = Path.Combine(UpdatesDir, info.SetupName);
-            long written = await DownloadToFileAsync(info.SetupUrl, path).ConfigureAwait(false);
-            if (info.SetupSize > 0 && written != info.SetupSize)
-                throw new InvalidDataException("The download is incomplete.");
-            string actual;
-            await using (var fs = File.OpenRead(path))
-                actual = Convert.ToHexString(await SHA256.HashDataAsync(fs).ConfigureAwait(false));
-            if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
+            string path;
+            for (int attempt = 1; ; attempt++)
             {
-                try { File.Delete(path); } catch { }
-                throw new InvalidDataException("The download doesn't match its published checksum.");
+                var found = await FindNewerAsync(channel).ConfigureAwait(false);
+                Available = found;
+                if (found == null)
+                {
+                    Set(UpdateStatus.UpToDate, $"EzShell {info.Version} isn't offered any more. You have the newest version ({CurrentVersion}).");
+                    return false;
+                }
+                if (found.IsOlder && !info.IsOlder)
+                {
+                    // Not what the user agreed to.
+                    Set(UpdateStatus.Available, AvailableMessage(found, CurrentVersion));
+                    return false;
+                }
+                info = found;
+                Set(UpdateStatus.Downloading, $"Downloading EzShell {info.Version}…");
+                try
+                {
+                    path = await DownloadAsync(info).ConfigureAwait(false);
+                    break;
+                }
+                catch (UpdateHttpException ex) when (ex.Status == 404 && attempt == 1)
+                {
+                    // Replaced by a newer build between the two requests.
+                    Log.Info($"The files of {info.Version} are gone; looking again");
+                }
             }
 
             Set(UpdateStatus.Installing, $"Installing EzShell {info.Version}. EzShell will restart…");
             Log.Info($"Installing update {info.Version} from {path}");
             // /VERYSILENT: no wizard. The installer runs "EzShell.exe --exit" to close this copy and, because it
-            // is silent, starts the new one when it's done (see installer\EzShell.iss).
-            Process.Start(new ProcessStartInfo(path, "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-")
+            // is silent, starts the new one when it's done, or this one again if it fails (see installer\EzShell.iss).
+            var setup = Process.Start(new ProcessStartInfo(path, $"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /LOG=\"{SetupLog}\"")
             {
                 UseShellExecute = false,
                 WorkingDirectory = UpdatesDir,
             });
+            if (setup != null) _ = WatchSetupAsync(setup, info.Version);
             return true;
         }
         catch (Exception ex)
         {
             Log.Warn($"Update to {info.Version} failed: {ex}");
+            DeleteDownloads();
             Set(UpdateStatus.Failed, FriendlyError(ex, "Couldn't install the update"));
             return false;
         }
         finally { Interlocked.Exchange(ref s_busy, 0); }
+    }
+
+    /// <summary>Downloads the installer into the Updates folder and returns its path. Throws unless it matches its checksum.</summary>
+    private static async Task<string> DownloadAsync(UpdateInfo info)
+    {
+        Directory.CreateDirectory(UpdatesDir);
+        DeleteDownloads();
+
+        string sums = Encoding.UTF8.GetString(await GetBytesAsync(info.SumsUrl).ConfigureAwait(false));
+        string expected = ExpectedHash(sums, info.SetupName)
+            ?? throw new InvalidDataException($"SHA256SUMS.txt has no line for {info.SetupName}.");
+
+        string path = Path.Combine(UpdatesDir, info.SetupName);
+        long written = await DownloadToFileAsync(info.SetupUrl, path).ConfigureAwait(false);
+        if (info.SetupSize > 0 && written != info.SetupSize)
+            throw new InvalidDataException("The download is incomplete.");
+        string actual;
+        await using (var fs = File.OpenRead(path))
+            actual = Convert.ToHexString(await SHA256.HashDataAsync(fs).ConfigureAwait(false));
+        if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("The download doesn't match its published checksum.");
+        return path;
+    }
+
+    /// <summary>The installer closes this process, so if it ends while we're still here, it didn't get that far.</summary>
+    private static async Task WatchSetupAsync(Process setup, string version)
+    {
+        try
+        {
+            using (setup)
+            {
+                await setup.WaitForExitAsync().ConfigureAwait(false);
+                await Task.Delay(TimeSpan.FromSeconds(5)).ConfigureAwait(false); // we may be closing right now
+                Log.Warn($"The installer of {version} ended with exit code {setup.ExitCode}, and EzShell is still running. See {SetupLog}");
+                if (setup.ExitCode == 0) Set(UpdateStatus.UpToDate, $"EzShell {version} is installed. Exit EzShell and start it again to use it.");
+                else Set(UpdateStatus.Failed, $"Couldn't install EzShell {version}. Details are in {SetupLog}.");
+            }
+        }
+        catch (Exception ex) { Log.Error("Watching the installer failed", ex); }
+    }
+
+    /// <summary>
+    /// Called some time after startup: deletes the installer of the last update. Returns its version if that's newer
+    /// than this copy, because then the update didn't go through (its log is kept until the next one).
+    /// </summary>
+    public static string? FinishLastUpdate()
+    {
+        if (Interlocked.CompareExchange(ref s_busy, 1, 0) != 0) return null; // a new download is already running
+        try
+        {
+            if (!Directory.Exists(UpdatesDir)) return null;
+            string? failed = Directory.EnumerateFiles(UpdatesDir).Select(f => SetupName.Match(Path.GetFileName(f)))
+                .Where(m => m.Success).Select(m => m.Groups["v"].Value)
+                .FirstOrDefault(v => SemVer.Compare(v, CurrentVersion) > 0);
+            DeleteDownloads();
+            if (failed != null) Log.Warn($"The update to {failed} didn't finish. See {SetupLog}");
+            return failed;
+        }
+        catch (Exception ex) { Log.Warn($"Cleaning up the last update failed: {ex.Message}"); return null; }
+        finally { Interlocked.Exchange(ref s_busy, 0); }
+    }
+
+    private static void DeleteDownloads()
+    {
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(UpdatesDir, "*.exe"))
+                try { File.Delete(file); } catch (Exception ex) { Log.Warn($"Couldn't delete {file}: {ex.Message}"); }
+        }
+        catch (Exception ex) { Log.Warn($"Cleaning up {UpdatesDir} failed: {ex.Message}"); }
     }
 
     public static void OpenReleasePage(UpdateInfo? info)
@@ -245,9 +361,7 @@ public static class Updater
             lock (Gate)
             {
                 if (s_http != null) return s_http;
-                // HttpClientHandler drops the Authorization header when GitHub redirects a download to its file
-                // storage, so the token is only ever sent to api.github.com.
-                var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = true }) { Timeout = TimeSpan.FromMinutes(5) };
+                var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
                 http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("EzShell-Updater", CurrentVersion.Split('-')[0]));
                 http.DefaultRequestHeaders.Add("X-GitHub-Api-Version", "2022-11-28");
                 return s_http = http;
@@ -259,9 +373,6 @@ public static class Updater
     {
         var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(accept));
-        var token = UpdateToken.Load();
-        if (!string.IsNullOrEmpty(token) && new Uri(url).Host.Equals("api.github.com", StringComparison.OrdinalIgnoreCase))
-            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return req;
     }
 
@@ -274,17 +385,17 @@ public static class Updater
         return await JsonDocument.ParseAsync(s).ConfigureAwait(false);
     }
 
-    private static async Task<byte[]> GetBytesAsync(string assetApiUrl)
+    private static async Task<byte[]> GetBytesAsync(string url)
     {
-        using var req = Request(assetApiUrl, "application/octet-stream");
+        using var req = Request(url, "application/octet-stream");
         using var res = await Http.SendAsync(req).ConfigureAwait(false);
         await EnsureOk(res).ConfigureAwait(false);
         return await res.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
     }
 
-    private static async Task<long> DownloadToFileAsync(string assetApiUrl, string path)
+    private static async Task<long> DownloadToFileAsync(string url, string path)
     {
-        using var req = Request(assetApiUrl, "application/octet-stream");
+        using var req = Request(url, "application/octet-stream");
         using var res = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
         await EnsureOk(res).ConfigureAwait(false);
         await using var src = await res.Content.ReadAsStreamAsync().ConfigureAwait(false);
@@ -306,9 +417,7 @@ public static class Updater
 
     private static string FriendlyError(Exception ex, string what) => ex switch
     {
-        UpdateHttpException { Status: 404 } when string.IsNullOrEmpty(UpdateToken.Load()) =>
-            $"{what}: the releases can't be reached. While the repository is private, add a GitHub token under About → Updates in EzShell's settings.",
-        UpdateHttpException { Status: 401 or 404 } => $"{what}: GitHub didn't accept the token. Check it hasn't expired.",
+        UpdateHttpException { Status: 404 } => $"{what}: the files weren't found on GitHub. Try again later.",
         UpdateHttpException { Status: 403 or 429 } => $"{what}: GitHub is limiting requests. Try again in an hour.",
         HttpRequestException or TaskCanceledException => $"{what}: no connection to GitHub.",
         InvalidDataException => $"{what}: {ex.Message}",
@@ -382,98 +491,5 @@ public static class SemVer
         var parts = (dash >= 0 ? v[..dash] : v).Split('.');
         core = new long[3];
         for (int i = 0; i < 3 && i < parts.Length; i++) long.TryParse(parts[i], out core[i]);
-    }
-}
-
-/// <summary>
-/// The optional GitHub token for reading releases of a private repository. Kept out of settings.json (so Export
-/// never includes it), encrypted with Windows DPAPI for the current user, in %AppData%\EzShell\update-token.bin.
-/// </summary>
-public static class UpdateToken
-{
-    private static readonly string FilePath = Path.Combine(AppSettings.DataDir, "update-token.bin");
-    private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("EzShell.UpdateToken");
-    private static string? s_cached;
-    private static bool s_loaded;
-
-    public static bool IsSet => !string.IsNullOrEmpty(Load());
-
-    public static string? Load()
-    {
-        if (s_loaded) return s_cached;
-        try
-        {
-            s_cached = File.Exists(FilePath) ? Encoding.UTF8.GetString(Unprotect(File.ReadAllBytes(FilePath))) : null;
-        }
-        catch (Exception ex)
-        {
-            Log.Warn($"Couldn't read the update token: {ex.Message}");
-            s_cached = null;
-        }
-        s_loaded = true;
-        return s_cached;
-    }
-
-    public static void Save(string? token)
-    {
-        token = token?.Trim();
-        if (string.IsNullOrEmpty(token))
-        {
-            try { File.Delete(FilePath); } catch (Exception ex) { Log.Warn($"Couldn't delete the update token: {ex.Message}"); }
-            s_cached = null;
-        }
-        else
-        {
-            Directory.CreateDirectory(AppSettings.DataDir);
-            File.WriteAllBytes(FilePath, Protect(Encoding.UTF8.GetBytes(token)));
-            s_cached = token;
-        }
-        s_loaded = true;
-    }
-
-    // DPAPI via P/Invoke (CryptProtectData), so no extra package is needed.
-    [StructLayout(LayoutKind.Sequential)]
-    private struct DataBlob { public int cbData; public IntPtr pbData; }
-
-    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern bool CryptProtectData(ref DataBlob dataIn, string? description, ref DataBlob entropy,
-        IntPtr reserved, IntPtr prompt, int flags, out DataBlob dataOut);
-
-    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern bool CryptUnprotectData(ref DataBlob dataIn, IntPtr description, ref DataBlob entropy,
-        IntPtr reserved, IntPtr prompt, int flags, out DataBlob dataOut);
-
-    [DllImport("kernel32.dll")]
-    private static extern IntPtr LocalFree(IntPtr mem);
-
-    private const int CRYPTPROTECT_UI_FORBIDDEN = 0x1;
-
-    private static byte[] Protect(byte[] data) => Run(data, protect: true);
-    private static byte[] Unprotect(byte[] data) => Run(data, protect: false);
-
-    private static byte[] Run(byte[] data, bool protect)
-    {
-        var hData = GCHandle.Alloc(data, GCHandleType.Pinned);
-        var hEnt = GCHandle.Alloc(Entropy, GCHandleType.Pinned);
-        try
-        {
-            var input = new DataBlob { cbData = data.Length, pbData = hData.AddrOfPinnedObject() };
-            var ent = new DataBlob { cbData = Entropy.Length, pbData = hEnt.AddrOfPinnedObject() };
-            DataBlob output;
-            bool ok;
-            if (protect)
-                ok = CryptProtectData(ref input, "EzShell update token", ref ent, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out output);
-            else
-                ok = CryptUnprotectData(ref input, IntPtr.Zero, ref ent, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, out output);
-            if (!ok) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
-            try
-            {
-                var result = new byte[output.cbData];
-                Marshal.Copy(output.pbData, result, 0, output.cbData);
-                return result;
-            }
-            finally { LocalFree(output.pbData); }
-        }
-        finally { hData.Free(); hEnt.Free(); }
     }
 }

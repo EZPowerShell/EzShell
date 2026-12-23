@@ -133,10 +133,8 @@ public sealed class GeneralSettings
     public bool AcceptAutomatedInput { get; set; } = false;
     /// <summary>Look for a newer release at startup and once a day, and offer to install it.</summary>
     public bool CheckForUpdates { get; set; } = true;
-    /// <summary>Which releases to offer; Auto = the channel this build came from.</summary>
+    /// <summary>Which releases to offer; Auto = whatever suits the build that is running.</summary>
     public UpdateChannel UpdateChannel { get; set; } = UpdateChannel.Auto;
-    [JsonIgnore]
-    public UpdateChannel EffectiveUpdateChannel => UpdateChannel == UpdateChannel.Auto ? Updater.BuildChannel : UpdateChannel;
     public bool FirstRunCompleted { get; set; } = false;
 }
 

@@ -793,14 +793,6 @@
                         <local:SettingRow Title="Which versions to get" Description="Previews and new builds get changes sooner but may have more bugs.">
                             <ComboBox x:Name="CbChannel" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding General.UpdateChannel}" MinWidth="220"/>
                         </local:SettingRow>
-                        <local:SettingRow Title="GitHub token" Description="Only needed while the EzShell repository is private. Create a fine-grained token with read-only access to the repository's contents. It's stored encrypted for your Windows account and is never exported with your settings.">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock x:Name="TokenStatus" Foreground="{DynamicResource SubtleBrush}" VerticalAlignment="Center" Margin="0,0,10,0" TextWrapping="NoWrap"/>
-                                <PasswordBox x:Name="TokenBox" Width="160" VerticalContentAlignment="Center" AutomationProperties.Name="GitHub token" Margin="0,0,8,0"/>
-                                <Button Content="Save" Click="TokenSave_Click" Margin="0,0,8,0"/>
-                                <Button x:Name="BtnTokenRemove" Content="Remove" Click="TokenRemove_Click" Margin="0"/>
-                            </StackPanel>
-                        </local:SettingRow>
                         <local:SettingRow Title="What's new" Description="Read the release notes for each version.">
                             <Button Content="Releases page" Click="OpenReleases_Click" Margin="0"/>
                         </local:SettingRow>
