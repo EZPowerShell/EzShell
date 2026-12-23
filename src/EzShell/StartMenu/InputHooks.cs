@@ -24,6 +24,9 @@ internal sealed class InputHooks : IDisposable
     public static readonly IntPtr Marker = new(0x53525631); // "SRV1"
 
     private const long StaleWinMs = 1500;     // no Win event for this long while "pending" => assume we lost the key-up
+    private const long StaleWinNoRepeatMs = 8000; // same, when keys don't auto-repeat (Filter Keys, Sticky Keys)
+    private const long RepeatSlackMs = 400;   // an auto-repeat may come this much later than the keyboard settings say
+    private const long LockRepeatMs = 1500;   // after Win+L: L key downs closer together than this are its auto-repeat
     private const long UiHungMs = 2000;       // UI did not handle a request in this time => let Windows handle Win
     private const long StaleMouseUpMs = 5000;
     private const uint WatchdogMs = 5000;     // how often the hook thread checks that its hooks are still alive
@@ -94,6 +97,9 @@ internal sealed class InputHooks : IDisposable
     private bool _comboConsumed;   // something else happened; swallow Win up without toggling
     private uint _swallowWinUpVk;  // after Win+L: swallow a late Win up for this key
     private long _swallowWinUpUntil;
+    private long _lockRepeatTick;  // after Win+L: last L key down (0 = L was released)
+    private long _winSilenceMs = StaleWinMs; // how long a held Win may stay silent before its key-up counts as lost
+    private bool _winRepeats;      // this keyboard auto-repeats a held Win key (seen at least once)
     private uint _elevatedPid;     // cache for ForegroundIsElevated
     private bool _elevatedResult;
     private long _elevatedTick;
@@ -105,6 +111,7 @@ internal sealed class InputHooks : IDisposable
     private int _errorCount;
     private uint _kbSeen;          // GetTickCount of the last keyboard / mouse hook callback (watchdog)
     private uint _mouseSeen;
+    private long _winSeenTick = long.MinValue / 2; // last Win key event the keyboard hook was called for, whoever sent it
     private uint _lastInputSample; // GetLastInputInfo time at the previous watchdog sample
     private int _reinstallCount;
     private IntPtr[] _bars = Array.Empty<IntPtr>(); // Shell_TrayWnd first (if any), then Shell_SecondaryTrayWnd
@@ -393,6 +400,16 @@ internal sealed class InputHooks : IDisposable
         {
             bool kb = _kbHook != IntPtr.Zero, mouse = _mouseHook != IntPtr.Zero;
             if (!kb && !mouse) return;
+            long now = Environment.TickCount64;
+            DropLostWin(now);
+            if (kb && KeyboardHookMissedWin(now))
+            {
+                if (_reinstallCount++ < 20) LogLater("The keyboard hook missed a Win key press (removed by Windows?); re-installing it");
+                ResetKeyState();
+                UnhookWindowsHookEx(_kbHook);
+                InstallKeyboardHook();
+                return;
+            }
             var lii = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf<LASTINPUTINFO>() };
             if (!GetLastInputInfo(ref lii)) return;
             // The cursor position tells mouse input from keyboard input when only one hook is installed.
@@ -410,13 +427,13 @@ internal sealed class InputHooks : IDisposable
             if (!kb && !cursorMoved) { _missStreak = 0; return; } // probably typing
             // Low-level hooks never see input aimed at an elevated window or the secure desktop (UAC prompt,
             // lock screen: no foreground window), while GetLastInputInfo still advances. That isn't a dead hook.
-            if (GetForegroundWindow() == IntPtr.Zero || ForegroundIsElevated(Environment.TickCount64)) { _missStreak = 0; return; }
+            if (GetForegroundWindow() == IntPtr.Zero || ForegroundIsElevated(now)) { _missStreak = 0; return; }
             // Require consecutive misses so one unlucky sample doesn't reset state; a keyboard-only hook can't
             // tell typing from clicks/wheel without movement, so it waits one sample longer.
             if (++_missStreak < (kb && mouse ? 2 : 3)) return;
             _missStreak = 0;
             // Win is held (auto-repeat keeps _lastWinEventTick fresh): don't pull the rug out mid-press.
-            if (_winPending && Environment.TickCount64 - _lastWinEventTick < StaleWinMs) return;
+            if (_winPending) return;
 
             if (_reinstallCount++ < 20) LogLater("Input hooks stopped receiving input (removed by Windows?); re-installing them");
             ResetKeyState();
@@ -433,6 +450,20 @@ internal sealed class InputHooks : IDisposable
         }
     }
 
+    /// <summary>
+    /// The check below calls the hooks alive as long as either one is called, so with a moving mouse it can't see
+    /// that Windows removed only the keyboard hook: Win would open the Windows Start menu until the user happened to
+    /// type for ten seconds. Windows remembers whether a key went down since it was last asked; a Win press it knows
+    /// of and our hook was never called for means the hook is gone. (Another program may have asked in between; then
+    /// the slower check still finds it.) Presses while an elevated window or a UAC prompt has the focus don't count.
+    /// </summary>
+    private bool KeyboardHookMissedWin(long now)
+    {
+        bool pressed = WentDownSinceLastAsked(VK_LWIN) | WentDownSinceLastAsked(VK_RWIN); // always ask both: it resets them
+        return pressed && now - _winSeenTick > 2 * WatchdogMs
+            && GetForegroundWindow() != IntPtr.Zero && !ForegroundIsElevated(now);
+    }
+
     // ------------------------------------------------------------------------------------------
     // Keyboard
 
@@ -446,6 +477,7 @@ internal sealed class InputHooks : IDisposable
             try
             {
                 var k = *(KBDLLHOOKSTRUCT*)lParam;
+                if (k.vkCode is VK_LWIN or VK_RWIN) _winSeenTick = Environment.TickCount64;
                 swallow = HandleKey((int)wParam, k);
             }
             catch (Exception ex)
@@ -488,26 +520,21 @@ internal sealed class InputHooks : IDisposable
         bool isWin = vk == VK_LWIN || vk == VK_RWIN;
         long now = Environment.TickCount64;
 
+        if (down && _winPending) DropLostWin(now);
+
         if (isWin && down)
         {
             if (_winPending)
             {
                 if (vk == _pendingVk)
                 {
-                    if (now - _lastWinEventTick <= StaleWinMs)
-                    {
-                        // Auto-repeat of the held key.
-                        _lastWinEventTick = now;
-                        return !_comboInjected;
-                    }
-                    // We never saw the key-up (e.g. secure desktop switch). Start over.
-                    ResetKeyState();
+                    // Auto-repeat of the held key.
+                    if (!_comboInjected && !_winRepeats) { _winRepeats = true; _winSilenceMs = ReadWinSilenceLimit(); }
+                    _lastWinEventTick = now;
+                    return !_comboInjected;
                 }
-                else
-                {
-                    // The other Win key while one is held: treat as a combination.
-                    return OnComboKey(k);
-                }
+                // The other Win key while one is held: treat as a combination.
+                return OnComboKey(k);
             }
 
             if (!_winKeyClassic || UiLooksHung(now) || ForegroundWantsWinKey() || ForegroundIsElevated(now)) return false;
@@ -519,6 +546,7 @@ internal sealed class InputHooks : IDisposable
             _comboInjected = false;
             _comboConsumed = false;
             _lastWinEventTick = now;
+            _winSilenceMs = ReadWinSilenceLimit();
             // Diagnostics only (logged from the message loop): a callback that ran past LowLevelHooksTimeout was
             // skipped by Windows, so this Win down reached the shell anyway; the Win up handles that case.
             uint late = unchecked((uint)Environment.TickCount - k.time);
@@ -554,18 +582,14 @@ internal sealed class InputHooks : IDisposable
 
         // Any other key.
         if (_winPending)
+            return down && !_comboInjected && OnComboKey(k);
+
+        // L still held after Win+L keeps repeating until the lock screen is up: don't type it into the app in front.
+        if (vk == 'L' && _lockRepeatTick != 0)
         {
-            if (down && !_comboInjected)
-            {
-                if (now - _lastWinEventTick > StaleWinMs)
-                {
-                    // Win was probably released without us seeing it; forget it.
-                    ResetKeyState();
-                    return false;
-                }
-                return OnComboKey(k);
-            }
-            return false;
+            bool repeat = down && now - _lockRepeatTick < LockRepeatMs;
+            _lockRepeatTick = repeat ? now : 0;
+            if (repeat) return true;
         }
 
         if (vk == VK_ESCAPE)
@@ -593,6 +617,50 @@ internal sealed class InputHooks : IDisposable
     }
 
     /// <summary>
+    /// The Win key-up can be missed: Windows doesn't call our hook while an elevated window has the focus (Win+3
+    /// switches to Task Manager and Win is released there) or during a UAC prompt. Forgets a Win press that must
+    /// have ended, so Start clicks, Ctrl+Esc and the taskbar wheel work again, and so a later key isn't replayed
+    /// as Win+key with no Win up to follow, which would leave Win stuck. Nothing is sent: either Windows already
+    /// saw the key-up (Win+key was replayed), or it never got the Win down.
+    /// </summary>
+    private void DropLostWin(long now)
+    {
+        if (!_winPending || !WinUpWasLost(_comboInjected, _comboInjected && IsKeyDown((int)_pendingVk),
+                                          now - _lastWinEventTick, _winSilenceMs)) return;
+        _winPending = false;
+        _comboInjected = false;
+        _comboConsumed = false;
+        SyncMouseHookForWin();
+    }
+
+    /// <summary>
+    /// Whether a Win key we think is held was released without the hook seeing it. After a replayed Win+key,
+    /// Windows itself knows whether Win is down. Before that Windows was never told, and only the key's own
+    /// auto-repeat shows that it is still held.
+    /// </summary>
+    internal static bool WinUpWasLost(bool comboInjected, bool winDownInWindows, long silentMs, long silenceLimitMs) =>
+        comboInjected ? !winDownInWindows : silentMs > silenceLimitMs;
+
+    /// <summary>
+    /// How long a held Win key may send nothing. Tight on a keyboard known to auto-repeat it: a key typed after a
+    /// lost key-up must not count as Win+key. Long when an accessibility setting stops or delays auto-repeat: there
+    /// a slow Win+E would otherwise type a plain "e".
+    /// </summary>
+    /// <param name="keyboardDelay">SPI_GETKEYBOARDDELAY: 0 (about 250 ms) to 3 (about 1 s).</param>
+    /// <param name="keysMayNotRepeat">Filter Keys or Sticky Keys is on.</param>
+    /// <param name="winRepeats">This keyboard was seen auto-repeating a held Win key.</param>
+    internal static long WinSilenceLimit(int keyboardDelay, bool keysMayNotRepeat, bool winRepeats) =>
+        keysMayNotRepeat ? StaleWinNoRepeatMs
+        : winRepeats ? Math.Min((Math.Clamp(keyboardDelay, 0, 3) + 1) * 250 + RepeatSlackMs, StaleWinMs)
+        : StaleWinMs;
+
+    private long ReadWinSilenceLimit()
+    {
+        try { return WinSilenceLimit(GetKeyboardDelay(), KeysMayNotRepeat(), _winRepeats); }
+        catch { return StaleWinMs; }
+    }
+
+    /// <summary>
     /// A key went down while we were holding back the Win key: replay Win down followed by this key
     /// (in that order, in one SendInput) and swallow the original, so Win+X shortcuts keep working.
     /// </summary>
@@ -605,6 +673,7 @@ internal sealed class InputHooks : IDisposable
             try { LockWorkStation(); } catch { }
             _swallowWinUpVk = _pendingVk;
             _swallowWinUpUntil = Environment.TickCount64 + 1000;
+            _lockRepeatTick = Environment.TickCount64;
             _winPending = false;
             _comboInjected = false;
             _comboConsumed = false;
@@ -709,6 +778,7 @@ internal sealed class InputHooks : IDisposable
     {
         if (m.dwExtraInfo == Marker || ((m.flags & LLMHF_INJECTED) != 0 && !_acceptInjected)) return false;
         long now = Environment.TickCount64;
+        if (_winPending) DropLostWin(now);
 
         bool anyDown = msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN || msg == WM_XBUTTONDOWN;
         if (anyDown && _winPending && !_comboInjected)

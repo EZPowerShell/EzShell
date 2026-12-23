@@ -47,6 +47,11 @@ internal static class Native
     public const uint INPUT_KEYBOARD = 1;
     public const uint MOUSEEVENTF_LEFTDOWN = 0x0002;
     public const uint MOUSEEVENTF_LEFTUP = 0x0004;
+    public const uint MOUSEEVENTF_MOVE = 0x0001;
+    public const uint MOUSEEVENTF_RIGHTDOWN = 0x0008;
+    public const uint MOUSEEVENTF_RIGHTUP = 0x0010;
+    public const uint MOUSEEVENTF_VIRTUALDESK = 0x4000;
+    public const uint MOUSEEVENTF_ABSOLUTE = 0x8000;
     public const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     public const uint KEYEVENTF_KEYUP = 0x0002;
 
@@ -181,6 +186,52 @@ internal static class Native
     public static extern uint SendInput(uint nInputs, [In] INPUT[] pInputs, int cbSize);
 
     public static bool IsKeyDown(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
+
+    /// <summary>The key went down since any program last asked Windows about it. Asking resets it.</summary>
+    public static bool WentDownSinceLastAsked(int vk) => (GetAsyncKeyState(vk) & 1) != 0;
+
+    public const int SM_SWAPBUTTON = 23;
+    public const int SM_XVIRTUALSCREEN = 76;
+    public const int SM_YVIRTUALSCREEN = 77;
+    public const int SM_CXVIRTUALSCREEN = 78;
+    public const int SM_CYVIRTUALSCREEN = 79;
+
+    [DllImport("user32.dll")]
+    public static extern int GetSystemMetrics(int nIndex);
+
+    private const uint SPI_GETKEYBOARDDELAY = 0x0016;
+    private const uint SPI_GETFILTERKEYS = 0x0032;
+    private const uint SPI_GETSTICKYKEYS = 0x003A;
+
+    /// <summary>FILTERKEYS and STICKYKEYS both start like this; only the "on" flag (bit 0 in both) is read.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ACCESSKEYS
+    {
+        public uint cbSize;
+        public uint dwFlags;
+        public uint iWaitMSec, iDelayMSec, iRepeatMSec, iBounceMSec; // FILTERKEYS only
+    }
+
+    [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SystemParametersInfo(uint uiAction, uint uiParam, ref ACCESSKEYS pvParam, uint fWinIni);
+
+    [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SystemParametersInfo(uint uiAction, uint uiParam, out int pvParam, uint fWinIni);
+
+    /// <summary>The keyboard repeat delay setting: 0 (about 250 ms) to 3 (about 1 s).</summary>
+    public static int GetKeyboardDelay() => SystemParametersInfo(SPI_GETKEYBOARDDELAY, 0, out int d, 0) ? d : 3;
+
+    /// <summary>Filter Keys or Sticky Keys is on: a held key may repeat late or not at all.</summary>
+    public static bool KeysMayNotRepeat()
+    {
+        const uint On = 1, FilterKeysSize = 24, StickyKeysSize = 8;
+        var filter = new ACCESSKEYS { cbSize = FilterKeysSize };
+        if (SystemParametersInfo(SPI_GETFILTERKEYS, FilterKeysSize, ref filter, 0) && (filter.dwFlags & On) != 0) return true;
+        var sticky = new ACCESSKEYS { cbSize = StickyKeysSize };
+        return SystemParametersInfo(SPI_GETSTICKYKEYS, StickyKeysSize, ref sticky, 0) && (sticky.dwFlags & On) != 0;
+    }
 
     public const uint WM_TIMER = 0x0113;
 
