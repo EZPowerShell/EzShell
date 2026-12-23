@@ -31,18 +31,74 @@ internal sealed class RightItemDef
     public bool SupportsMenu => Folder != null || IsComputer;
 }
 
+/// <summary>What can be said about a path without waiting for a server.</summary>
+internal static class PathCheck
+{
+    /// <summary>
+    /// True for network locations: any file access there can take half a minute when the server doesn't answer, so
+    /// it must not happen on the UI thread. Reading the drive type is local and quick.
+    /// </summary>
+    public static bool MayBlock(string? path) => !string.IsNullOrEmpty(path) && MayBlock(path, TypeOf);
+
+    /// <summary>
+    /// True when a file or folder is certainly gone. Network locations and drives that are not connected now (a
+    /// server away from the office, an unplugged disk) count as present: they come back.
+    /// </summary>
+    public static bool IsMissing(string path) => IsMissing(path, TypeOf, p => Directory.Exists(p) || File.Exists(p));
+
+    public static bool MayBlock(string path, Func<string, DriveType> driveType)
+    {
+        if (path.StartsWith(@"\\", StringComparison.Ordinal)) return true;
+        return DriveRoot(path) is { } root && driveType(root) is DriveType.Network or DriveType.Unknown;
+    }
+
+    public static bool IsMissing(string path, Func<string, DriveType> driveType, Func<string, bool> exists)
+    {
+        if (MayBlock(path, driveType)) return false;
+        if (DriveRoot(path) is not { } root) return true;
+        return driveType(root) != DriveType.NoRootDirectory && !exists(path);
+    }
+
+    /// <summary>"C:\" for "C:\folder", null for anything without a drive letter.</summary>
+    private static string? DriveRoot(string path) =>
+        path.Length >= 3 && path[1] == ':' && path[2] is '\\' or '/' && char.IsAsciiLetter(path[0]) ? path[..2] + '\\' : null;
+
+    private static DriveType TypeOf(string root)
+    {
+        try { return new DriveInfo(root).DriveType; }
+        catch { return DriveType.Unknown; }
+    }
+}
+
 /// <summary>Definitions of the right column items and user information.</summary>
 internal static class RightColumnItems
 {
     private static readonly Guid FolderDownloads = new("374DE290-123F-4565-9164-39C4925E467B");
 
-    public static string? DownloadsPath() =>
-        Native.GetKnownFolderPath(FolderDownloads)
-        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+    // DoNotVerify / KF_FLAG_DONT_VERIFY: these folders are often redirected to a server. By default Windows checks
+    // that the folder is there, which takes the UI thread half a minute when the server doesn't answer.
+    private const uint KF_FLAG_DONT_VERIFY = 0x4000;
+
+    private static string? DownloadsPath()
+    {
+        IntPtr p = IntPtr.Zero;
+        try
+        {
+            var id = FolderDownloads;
+            if (Native.SHGetKnownFolderPath(ref id, KF_FLAG_DONT_VERIFY, IntPtr.Zero, out p) == 0
+                && System.Runtime.InteropServices.Marshal.PtrToStringUni(p) is { Length: > 0 } path) return path;
+        }
+        catch { }
+        finally
+        {
+            if (p != IntPtr.Zero) System.Runtime.InteropServices.Marshal.FreeCoTaskMem(p);
+        }
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+    }
 
     private static Func<string?> Special(Environment.SpecialFolder f) => () =>
     {
-        var p = Environment.GetFolderPath(f);
+        var p = Environment.GetFolderPath(f, Environment.SpecialFolderOption.DoNotVerify);
         return string.IsNullOrEmpty(p) ? null : p;
     };
 

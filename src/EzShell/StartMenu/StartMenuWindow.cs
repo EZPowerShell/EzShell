@@ -762,7 +762,7 @@ internal sealed class StartMenuWindow : Window
         Height = M.MenuHeight;
         FontSize = M.FontSize;
         _menus?.CloseAll();
-        _menus = new MenuFactory(_theme, _icons, path => { Launcher.Launch(path); HideMenu(); })
+        _menus = new MenuFactory(_theme, _icons, path => HideAndOpen(() => Launcher.Launch(path), path))
         {
             AddFolderToStartMenu = AddCustomFolder,
         };
@@ -1016,7 +1016,8 @@ internal sealed class StartMenuWindow : Window
             var mode = RightColumnItems.ModeFor(s, def.Id);
             if (mode == RightItemMode.Hidden) continue;
             // A folder item whose folder does not exist (e.g. no Music folder) would be a dead entry
-            // that closes the menu and does nothing: leave it out.
+            // that closes the menu and does nothing: leave it out. One on a server or drive that is not there
+            // right now stays: this column is built once, so it would not come back when the folder does.
             if (def.Folder != null && !FolderAvailable(def)) continue;
             if (lastGroup >= 0 && def.Group != lastGroup) items.Children.Add(MakeSeparator());
             lastGroup = def.Group;
@@ -1071,18 +1072,14 @@ internal sealed class StartMenuWindow : Window
             {
                 if (cf == null || cf.Mode == RightItemMode.Hidden || string.IsNullOrWhiteSpace(cf.Path)) continue;
                 string path = ExpandFolderPath(cf.Path);
-                if (IsFolderMissing(path)) continue; // like the built-in folder items: no dead entries
-                // Network folders: listing (Menu mode) or asking the shell for a display name runs on the UI thread
-                // and can hang for tens of seconds on an unreachable share, so they always act as links.
-                bool network = IsNetworkFolder(path);
-                string label = !string.IsNullOrWhiteSpace(cf.Name) ? cf.Name!.Trim()
-                    : network ? (Path.GetFileName(path.TrimEnd('\\')) is { Length: > 0 } n ? n : path) : FolderDisplayName(path);
+                if (PathCheck.IsMissing(path)) continue; // like the built-in folder items: no dead entries
+                string label = !string.IsNullOrWhiteSpace(cf.Name) ? cf.Name!.Trim() : FolderDisplayName(path);
                 var def = new RightItemDef("Custom:" + path, label, int.MaxValue,
                                            () => Launcher.OpenFolder(path), () => path, iconPath: path);
                 if (!separated && items.Children.Count > 0) items.Children.Add(MakeSeparator());
                 separated = true;
                 var entry = cf;
-                items.Children.Add(BuildRightRow(def, cf.Mode == RightItemMode.Menu && !network,
+                items.Children.Add(BuildRightRow(def, cf.Mode == RightItemMode.Menu,
                                                  contextMenu: () => BuildCustomFolderContextMenu(entry, def)));
             }
             catch (Exception ex)
@@ -1095,7 +1092,7 @@ internal sealed class StartMenuWindow : Window
     private ContextMenu BuildCustomFolderContextMenu(CustomFolder cf, RightItemDef def)
     {
         var m = _menus.Create();
-        m.Items.Add(_menus.Item("Open", () => { RunSafely(def.Label, def.Open); HideMenu(); }, bold: true));
+        m.Items.Add(_menus.Item("Open", () => HideAndOpen(def.Open), bold: true));
         m.Items.Add(new Separator());
         m.Items.Add(cf.Mode == RightItemMode.Menu
             ? _menus.Item("Show as link", () => SetCustomFolderMode(cf.Path, RightItemMode.Link))
@@ -1118,51 +1115,10 @@ internal sealed class StartMenuWindow : Window
     private static bool SameFolder(string? a, string? b) =>
         a != null && b != null && string.Equals(CustomFolderKey(a), CustomFolderKey(b), StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// True when the folder is known to be gone. Network locations count as present: Directory.Exists on
-    /// an unreachable share can block the UI thread for a long time.
-    /// </summary>
-    private static bool IsNetworkFolder(string path)
-    {
-        try
-        {
-            if (path.StartsWith(@"\\", StringComparison.Ordinal)) return true;
-            string? root = Path.GetPathRoot(path);
-            return !string.IsNullOrEmpty(root) && new DriveInfo(root).DriveType is DriveType.Network or DriveType.Unknown;
-        }
-        catch { return true; }
-    }
-
-    private static bool IsFolderMissing(string path)
-    {
-        try
-        {
-            if (!Path.IsPathRooted(path)) return true;
-            if (path.StartsWith(@"\\", StringComparison.Ordinal)) return false;
-            string? root = Path.GetPathRoot(path);
-            if (string.IsNullOrEmpty(root)) return true;
-            var type = new DriveInfo(root).DriveType;
-            if (type is DriveType.Network or DriveType.Unknown) return false;
-            if (type == DriveType.NoRootDirectory) return true;
-            return !Directory.Exists(path);
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
     private static string FolderDisplayName(string path)
     {
-        bool local = false;
-        try
-        {
-            if (!path.StartsWith(@"\\", StringComparison.Ordinal) && Path.GetPathRoot(path) is { Length: > 0 } root)
-                local = new DriveInfo(root).DriveType is not (DriveType.Network or DriveType.Unknown);
-        }
-        catch { }
-        // SHGetFileInfo honours desktop.ini names ("Local Disk (C:)", localized folders) but may touch the disk.
-        string? name = local ? GetShellDisplayName(path) : null;
+        // SHGetFileInfo honours desktop.ini names ("Local Disk (C:)", localized folders) but touches the disk.
+        string? name = PathCheck.MayBlock(path) ? null : GetShellDisplayName(path);
         if (!string.IsNullOrWhiteSpace(name)) return name!;
         string trimmed = path.TrimEnd('\\');
         string leaf = Path.GetFileName(trimmed);
@@ -1341,7 +1297,7 @@ internal sealed class StartMenuWindow : Window
         {
             Log.Warn($"Account picture failed to load: {ex.Message}");
         }
-        pic.MouseLeftButtonUp += (_, _) => { Launcher.Launch("ms-settings:yourinfo"); HideMenu(); };
+        pic.MouseLeftButtonUp += (_, _) => HideAndOpen(() => Launcher.Launch("ms-settings:yourinfo"));
         DockPanel.SetDock(pic, Dock.Left);
         panel.Children.Add(pic);
         panel.Children.Add(new TextBlock
@@ -1359,7 +1315,7 @@ internal sealed class StartMenuWindow : Window
 
     private static bool FolderAvailable(RightItemDef def)
     {
-        try { return !string.IsNullOrEmpty(def.Folder!.Invoke()); }
+        try { return def.Folder!.Invoke() is { Length: > 0 } path && !PathCheck.IsMissing(path); }
         catch { return true; }
     }
 
@@ -1384,12 +1340,12 @@ internal sealed class StartMenuWindow : Window
         }
         else
         {
-            row.Invoked = () => { RunSafely(def.Label, def.Open); HideMenu(); };
+            row.Invoked = () => HideAndOpen(def.Open);
         }
         row.ContextMenuFactory = contextMenu ?? (() =>
         {
             var m = _menus.Create();
-            m.Items.Add(_menus.Item("Open", () => { RunSafely(def.Label, def.Open); HideMenu(); }, bold: true));
+            m.Items.Add(_menus.Item("Open", () => HideAndOpen(def.Open), bold: true));
             return m;
         });
         return row;
@@ -1639,13 +1595,7 @@ internal sealed class StartMenuWindow : Window
                 return !snap.AppsFolderNames.ContainsKey(path) && !snap.ByPath.ContainsKey(path);
             }
             if (snap.ByPath.ContainsKey(path)) return false; // just indexed
-            if (!Path.IsPathRooted(path) || path.StartsWith(@"\\", StringComparison.Ordinal)) return false;
-            string? root = Path.GetPathRoot(path);
-            if (string.IsNullOrEmpty(root)) return false;
-            // GetDriveType is cheap; File.Exists on a mapped network drive can hang the menu.
-            var type = new DriveInfo(root).DriveType;
-            if (type is DriveType.Network or DriveType.NoRootDirectory or DriveType.Unknown) return false;
-            return !File.Exists(path) && !Directory.Exists(path);
+            return Path.IsPathRooted(path) && PathCheck.IsMissing(path);
         }
         catch (Exception ex)
         {
@@ -1668,7 +1618,7 @@ internal sealed class StartMenuWindow : Window
         {
             try
             {
-                if (path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(path))
+                if (path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && !PathCheck.MayBlock(path) && File.Exists(path))
                     display = FileVersionInfo.GetVersionInfo(path).FileDescription ?? "";
             }
             catch { }
@@ -1742,7 +1692,7 @@ internal sealed class StartMenuWindow : Window
         if (e.CanRunAsAdmin)
             m.Items.Add(_menus.Item("Run as administrator", () => LaunchEntry(e, true)));
         if (e.HasFileLocation)
-            m.Items.Add(_menus.Item("Open file location", () => { Launcher.OpenFileLocation(e.Path); HideMenu(); }));
+            m.Items.Add(_menus.Item("Open file location", () => HideAndOpen(() => Launcher.OpenFileLocation(e.Path), e.Path)));
         bool canPin = e.CanPin && _settings.StartMenu.ShowPinned; // no pin commands while pins are not shown
         if (canPin || ctx == RowContext.Recent) m.Items.Add(new Separator());
         if (canPin)
@@ -1829,22 +1779,44 @@ internal sealed class StartMenuWindow : Window
         RebuildMainView();
     }
 
-    private void LaunchEntry(AppEntry e, bool admin)
+    private void LaunchEntry(AppEntry e, bool admin) => HideAndOpen(() =>
     {
-        bool ok = Launcher.Launch(e, admin);
         // Recent programs switched off: no list of what was opened is kept either.
-        if (ok && RecentsOn)
-        {
-            _recents.Record(e);
-            _mainDirty = true;
-        }
-        HideMenu();
-    }
+        if (!Launcher.Launch(e, admin) || !RecentsOn) return;
+        _recents.Record(e);
+        Dispatcher.BeginInvoke(new Action(() => _mainDirty = true));
+    }, e.Path, e.Link?.Path);
 
-    private static void RunSafely(string what, Action a)
+    private const int ASFW_ANY = -1;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(int processId);
+
+    /// <summary>
+    /// Closes the menu, then opens something. In that order because starting a program can take seconds (a security
+    /// prompt, a scan, a sleeping disk) and the menu, which stays on top of everything, would sit there frozen.
+    /// When one of <paramref name="paths"/> is on a server the start runs on its own thread, so that a server that
+    /// doesn't answer can't keep the menu from opening again.
+    /// </summary>
+    private void HideAndOpen(Action open, params string?[] paths)
     {
-        try { a(); }
-        catch (Exception ex) { Log.Error($"'{what}' failed", ex); }
+        // Hiding hands the foreground to another window. Without this, Windows could then refuse to bring what we
+        // open to the front.
+        AllowSetForegroundWindow(ASFW_ANY);
+        HideMenu();
+        void Run()
+        {
+            try { open(); }
+            catch (Exception ex) { Log.Error("Opening an item from the Start menu failed", ex); }
+        }
+        if (!paths.Any(PathCheck.MayBlock))
+        {
+            Run();
+            return;
+        }
+        var thread = new Thread(Run) { IsBackground = true, Name = "EzShell open" };
+        thread.SetApartmentState(ApartmentState.STA); // shell calls need one
+        thread.Start();
     }
 
     // ---- All Programs tree -----------------------------------------------------------------
@@ -1889,7 +1861,7 @@ internal sealed class StartMenuWindow : Window
                     {
                         string d = dir;
                         bool common = d.StartsWith(AppIndex.CommonPrograms, StringComparison.OrdinalIgnoreCase);
-                        m.Items.Add(_menus.Item(common ? "Open all users folder" : "Open folder", () => { Launcher.OpenFolder(d); HideMenu(); }));
+                        m.Items.Add(_menus.Item(common ? "Open all users folder" : "Open folder", () => HideAndOpen(() => Launcher.OpenFolder(d))));
                     }
                     if (state.Node.Directories.Count > 0)
                     {
@@ -2004,7 +1976,7 @@ internal sealed class StartMenuWindow : Window
 
         _searchPanel.Children.Add(MakeSeparator());
         var more = new MenuRow(_theme, Select, "See more results", 0, MenuRow.ChevronRight, padding: new Thickness(12, 7, 10, 7));
-        more.Invoked = () => { Launcher.SearchInExplorer(text); HideMenu(); };
+        more.Invoked = () => HideAndOpen(() => Launcher.SearchInExplorer(text));
         _searchPanel.Children.Add(more);
 
         if (keepSelection) return;
@@ -2326,10 +2298,9 @@ internal sealed class StartMenuWindow : Window
             else
             {
                 var dir = def.Folder?.Invoke();
-                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+                if (string.IsNullOrEmpty(dir))
                 {
-                    RunSafely(def.Label, def.Open);
-                    HideMenu();
+                    HideAndOpen(def.Open);
                     return;
                 }
                 _menus.FillFolder(menu, dir);

@@ -121,52 +121,52 @@ internal sealed class MenuFactory
         parent.Items.Clear();
         parent.Items.Add(Item("Open", () => _openPath(dir), bold: true));
         parent.Items.Add(new Separator());
+        Fill(parent, () => FolderListing.Read(dir), PathCheck.MayBlock(dir), listing =>
+        {
+            int count = 0;
+            foreach (var d in listing.Folders)
+            {
+                if (++count > MaxFolderEntries) break;
+                parent.Items.Add(FolderItem(Path.GetFileName(d), d));
+            }
+            foreach (var f in listing.Files)
+            {
+                if (++count > MaxFolderEntries) break;
+                string name = IsShortcut(f) ? Path.GetFileNameWithoutExtension(f) : Path.GetFileName(f);
+                string path = f;
+                parent.Items.Add(Item(name, () => _openPath(path), iconPath: f));
+            }
+            if (count > MaxFolderEntries)
+                parent.Items.Add(Item("More...", () => _openPath(dir)));
+            if (count == 0)
+                parent.Items.Add(Item(listing.Problem ?? "(Empty)", null, enabled: false));
+        });
+    }
 
-        var dirs = new List<string>();
-        var files = new List<string>();
-        // Attributes come with the directory listing itself: the old per-entry File.GetAttributes call
-        // cost one extra round trip per item, which froze the menu on large or network-redirected folders.
-        var options = new EnumerationOptions
+    /// <summary>How long the UI thread waits for a local folder before showing "Loading...".</summary>
+    private const int LocalWaitMs = 80;
+
+    /// <summary>
+    /// Reads on another thread and adds the result when it is there, with "Loading..." until then. Local folders are
+    /// ready within milliseconds and get a short wait instead, so their menus open complete and don't jump.
+    /// </summary>
+    private void Fill<T>(ItemsControl parent, Func<T> read, bool mayBlock, Action<T> add)
+    {
+        // Own thread rather than the pool: a dead server can hold on to it for a minute.
+        var task = Task.Factory.StartNew(read, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        if (!mayBlock && task.Wait(LocalWaitMs))
         {
-            AttributesToSkip = FileAttributes.Hidden | FileAttributes.System,
-            IgnoreInaccessible = true,
-            RecurseSubdirectories = false,
-        };
-        try
-        {
-            var info = new DirectoryInfo(dir);
-            foreach (var d in info.EnumerateDirectories("*", options))
-                dirs.Add(d.FullName);
-            foreach (var f in info.EnumerateFiles("*", options))
-                if (!string.Equals(f.Name, "desktop.ini", StringComparison.OrdinalIgnoreCase)) files.Add(f.FullName);
-        }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException)
-        {
-            parent.Items.Add(Item(ex is UnauthorizedAccessException or System.Security.SecurityException
-                ? "(Access denied)" : "(Not available)", null, enabled: false));
+            add(task.Result);
             return;
         }
-
-        dirs.Sort(StringComparer.CurrentCultureIgnoreCase);
-        files.Sort(StringComparer.CurrentCultureIgnoreCase);
-
-        int count = 0;
-        foreach (var d in dirs)
+        var loading = Item("Loading...", null, enabled: false);
+        parent.Items.Add(loading);
+        task.ContinueWith(t => parent.Dispatcher.BeginInvoke(new Action(() =>
         {
-            if (++count > MaxFolderEntries) break;
-            parent.Items.Add(FolderItem(Path.GetFileName(d), d));
-        }
-        foreach (var f in files)
-        {
-            if (++count > MaxFolderEntries) break;
-            string name = IsShortcut(f) ? Path.GetFileNameWithoutExtension(f) : Path.GetFileName(f);
-            string path = f;
-            parent.Items.Add(Item(name, () => _openPath(path), iconPath: f));
-        }
-        if (count > MaxFolderEntries)
-            parent.Items.Add(Item("More...", () => _openPath(dir)));
-        if (dirs.Count == 0 && files.Count == 0)
-            parent.Items.Add(Item("(Empty)", null, enabled: false));
+            if (parent is ContextMenu { IsOpen: false }) return; // closed meanwhile; the next open starts afresh
+            parent.Items.Remove(loading);
+            if (t.IsCompletedSuccessfully) add(t.Result);
+        })), TaskScheduler.Default);
     }
 
     /// <summary>A submenu for a folder that lists its contents when first opened.</summary>
@@ -233,12 +233,12 @@ internal sealed class MenuFactory
         parent.Items.Clear();
         parent.Items.Add(Item("Open", () => Launcher.Explorer("shell:MyComputerFolder"), bold: true));
         parent.Items.Add(new Separator());
-        try
+        Fill(parent, ReadDrives, mayBlock: false, drives =>
         {
-            foreach (var d in DriveInfo.GetDrives())
+            foreach (var (name, type) in drives)
             {
-                string letter = d.Name.TrimEnd('\\');
-                string kind = d.DriveType switch
+                string letter = name.TrimEnd('\\');
+                string kind = type switch
                 {
                     DriveType.Fixed => "Local Disk",
                     DriveType.Removable => "Removable Disk",
@@ -246,15 +246,56 @@ internal sealed class MenuFactory
                     DriveType.CDRom => "DVD Drive",
                     _ => "Drive",
                 };
-                parent.Items.Add(FolderItem($"{kind} ({letter})", d.Name));
+                parent.Items.Add(FolderItem($"{kind} ({letter})", name));
             }
-        }
+        });
+    }
+
+    private static List<(string name, DriveType type)> ReadDrives()
+    {
+        try { return DriveInfo.GetDrives().Select(d => (d.Name, d.DriveType)).ToList(); }
         catch (Exception ex)
         {
             Log.Warn($"Listing drives failed: {ex.Message}");
+            return new();
         }
     }
 
     private static bool IsShortcut(string f) =>
         f.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".url", StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>The visible contents of a folder, sorted by name; <see cref="Problem"/> says why there are none.</summary>
+internal sealed record FolderListing(List<string> Folders, List<string> Files, string? Problem = null)
+{
+    /// <summary>Never throws. Can take very long on a network path: call off the UI thread.</summary>
+    public static FolderListing Read(string dir)
+    {
+        var dirs = new List<string>();
+        var files = new List<string>();
+        // Attributes come with the directory listing itself: a File.GetAttributes call per entry would cost one
+        // extra round trip each on network folders.
+        var options = new EnumerationOptions
+        {
+            AttributesToSkip = FileAttributes.Hidden | FileAttributes.System,
+            IgnoreInaccessible = true,
+            RecurseSubdirectories = false,
+        };
+        try
+        {
+            var info = new DirectoryInfo(dir);
+            foreach (var d in info.EnumerateDirectories("*", options))
+                dirs.Add(d.FullName);
+            foreach (var f in info.EnumerateFiles("*", options))
+                if (!string.Equals(f.Name, "desktop.ini", StringComparison.OrdinalIgnoreCase)) files.Add(f.FullName);
+        }
+        catch (Exception ex)
+        {
+            return new(new(), new(), ex is UnauthorizedAccessException or System.Security.SecurityException
+                ? "(Access denied)" : "(Not available)");
+        }
+        dirs.Sort(StringComparer.CurrentCultureIgnoreCase);
+        files.Sort(StringComparer.CurrentCultureIgnoreCase);
+        return new(dirs, files);
+    }
 }

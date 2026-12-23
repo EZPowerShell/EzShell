@@ -25,7 +25,9 @@ internal sealed class IconLoader : IDisposable
     private readonly Dispatcher _dispatcher;
     private readonly IconCache _cache = new(MaxCached);
     private readonly BlockingCollection<(string path, int px, Action<ImageSource?> done)> _queue = new();
-    private readonly Thread _thread;
+    /// <summary>Icons on network paths have their own thread, so a dead server can't hold up all the others.
+    /// Created on the first such request (UI thread); most PCs never need it.</summary>
+    private BlockingCollection<(string path, int px, Action<ImageSource?> done)>? _networkQueue;
     private int _errors;
     /// <summary>Failed loads and when to retry them (the file may appear later, e.g. mid-install).</summary>
     private readonly ConcurrentDictionary<string, long> _failed = new(StringComparer.OrdinalIgnoreCase);
@@ -38,9 +40,14 @@ internal sealed class IconLoader : IDisposable
     public IconLoader(Dispatcher dispatcher)
     {
         _dispatcher = dispatcher;
-        _thread = new Thread(Worker) { IsBackground = true, Name = "EzShell icons", Priority = ThreadPriority.BelowNormal };
-        _thread.SetApartmentState(ApartmentState.STA);
-        _thread.Start();
+        StartWorker(_queue, "EzShell icons");
+    }
+
+    private void StartWorker(BlockingCollection<(string path, int px, Action<ImageSource?> done)> queue, string name)
+    {
+        var thread = new Thread(() => Worker(queue)) { IsBackground = true, Name = name, Priority = ThreadPriority.BelowNormal };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
     }
 
     private double _scale = 1.0;
@@ -91,13 +98,20 @@ internal sealed class IconLoader : IDisposable
             done(null);
             return;
         }
-        try { _queue.Add((path, px, done)); }
+        var queue = _queue;
+        if (PathCheck.MayBlock(path))
+        {
+            if (_networkQueue == null) StartWorker(_networkQueue = new(), "EzShell network icons");
+            queue = _networkQueue;
+        }
+        try { queue.Add((path, px, done)); }
         catch (InvalidOperationException) { /* disposed */ }
     }
 
     public void Dispose()
     {
         try { _queue.CompleteAdding(); } catch { }
+        try { _networkQueue?.CompleteAdding(); } catch { }
     }
 
     /// <summary>Number of cached icons (diagnostics).</summary>
@@ -112,7 +126,7 @@ internal sealed class IconLoader : IDisposable
 
     private static string Key(string path, int px) => px + "|" + path;
 
-    private void Worker()
+    private void Worker(BlockingCollection<(string path, int px, Action<ImageSource?> done)> queue)
     {
         try
         {
@@ -125,7 +139,7 @@ internal sealed class IconLoader : IDisposable
                     // Idle for a while after loading icons: let COM unload the icon/thumbnail handlers (shell
                     // extensions of Office, Adobe, ...) the loads pulled in, with their private memory.
                     // One wake-up per burst of activity, then the thread blocks again.
-                    if (!_queue.TryTake(out request, IdleUnloadAfterMs))
+                    if (!queue.TryTake(out request, IdleUnloadAfterMs))
                     {
                         loadedSinceIdle = false;
                         try { CoFreeUnusedLibrariesEx(0, 0); } catch { }
@@ -134,7 +148,7 @@ internal sealed class IconLoader : IDisposable
                 }
                 else
                 {
-                    try { request = _queue.Take(); }
+                    try { request = queue.Take(); }
                     catch (InvalidOperationException) { break; } // disposed
                 }
                 loadedSinceIdle = true;
