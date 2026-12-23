@@ -819,9 +819,13 @@ public partial class SettingsWindow : Window
             RowPowerAction.IsEnabled = sm.ShowPowerButton;
             RowMiddleMute.IsEnabled = tb.WheelVolume != WheelVolumeMode.Off;
             RowTint.IsEnabled = tb.Appearance != TaskbarAppearance.Default;
+            var ex = _settings.Explorer;
+            RowAltTab.IsEnabled = SystemInfo.HasClassicAltTab || ex.ClassicAltTab == true; // off is always possible
+            AltTabNote.Visibility = SystemInfo.HasClassicAltTab ? Visibility.Collapsed : Visibility.Visible;
+            RowClassicMenuRepair.Visibility = ex.ClassicContextMenu == true && TweakEngine.ClassicMenuIncomplete() ? Visibility.Visible : Visibility.Collapsed;
             UpdateAppearanceStatus();
         }
-        catch (Exception ex) { Log.Error("UpdateDependents failed", ex); }
+        catch (Exception e) { Log.Error("UpdateDependents failed", e); }
     }
 
     /// <summary>
@@ -1293,6 +1297,7 @@ public partial class SettingsWindow : Window
                     if (result.NeedsRestart) w._pendingRestart = true;
                     w._applyFailures = result.Failures.Select(f => f.Message).ToList();
                     w.UpdateInfoBar();
+                    w.UpdateDependents();
                 }
             } while (s_applyAgain); // keeps going after close too, so the last change is never left unapplied
             var owner = OpenOwner();
@@ -1616,6 +1621,14 @@ public partial class SettingsWindow : Window
         SetStatus(result.Message != null ? "Not everything was put back (see above)." : result.Restored == 0 ? nothing : done);
     }
 
+    /// <summary>Writes the switch again although it is on already, which adds what is missing.</summary>
+    private void RepairClassicMenu_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        s_failedTweaks.Add(TweakEngine.ClassicMenuId);
+        QueueApply();
+    }
+
     // ---------- advanced ----------
 
     private async void RestartExplorer_Click(object sender, RoutedEventArgs e)
@@ -1825,7 +1838,7 @@ public partial class SettingsWindow : Window
         sb.AppendLine($".NET: {Environment.Version}");
         sb.AppendLine($"Classic Start menu: {On(sm.Enabled)} (Windows key opens: {Label(CbWinKey, sm.WinKeyOpens)}, Start button opens: {Label(CbStartBtn, sm.StartButtonOpens)}, theme: {Label(CbTheme, sm.Theme)}, size: {Label(CbSize, sm.Size)}, animations {On(sm.Animations)}, translucency {On(sm.UseTranslucency)})");
         sb.AppendLine($"Taskbar style: {Label(CbAppearance, tb.Appearance)}, scroll for volume: {Label(CbWheel, tb.WheelVolume)}, middle-click mute: {On(tb.MiddleClickMute)}");
-        sb.AppendLine($"Explorer page: classic context menu {Tri(ex.ClassicContextMenu)}, hide Home {Tri(ex.HideHomeInNavPane)}, hide Gallery {Tri(ex.HideGalleryInNavPane)}, no web search {Tri(ex.DisableWebSearchInStart)}, classic Alt+Tab {Tri(ex.ClassicAltTab)}");
+        sb.AppendLine($"Explorer page: classic context menu {Tri(ex.ClassicContextMenu)}, hide Home {Tri(ex.HideHomeInNavPane)}, hide Gallery {Tri(ex.HideGalleryInNavPane)}, no web search {Tri(ex.DisableWebSearchInStart)}, classic Alt+Tab {Tri(ex.ClassicAltTab)}, last used window {Tri(ex.LastActiveClick)}{(TweakEngine.ClassicMenuIncomplete() ? "; classic context menu: first class only" : "")}");
         sb.AppendLine($"Run at startup: {On(g.RunAtStartup)}, tray icon: {On(g.ShowTrayIcon)}, trim memory: {On(g.TrimMemoryWhenIdle)}");
         sb.AppendLine($"Respond to automated input: {On(g.AcceptAutomatedInput)}");
         sb.AppendLine($"Updates: automatic checks {On(g.CheckForUpdates)}, channel {Label(CbChannel, g.UpdateChannel)} (this build: {Updater.BuildChannel}), installed {(Updater.IsInstalled ? "yes" : "no (portable)")}");

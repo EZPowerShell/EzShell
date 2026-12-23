@@ -7,7 +7,7 @@
 [![Latest release](https://img.shields.io/github/v/release/EZPowerShell/EzShell?include_prereleases&label=release)](https://github.com/EZPowerShell/EzShell/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A classic Start menu and a few extras for Windows 11. EzShell adds what Windows 11 doesn't offer and works alongside Windows' own Settings. It doesn't replace or take over settings Windows already has. Free and open source, in the spirit of tools like StartAllBack, and built without injecting code into Explorer.
+A classic Start menu and a few extras for Windows 11. EzShell adds what Windows 11 doesn't offer and works alongside Windows' own Settings. It doesn't replace or take over settings Windows already has. Free and open source, and built without injecting code into Explorer.
 
 > EzShell is in early testing. It only changes per-user settings and can undo them, but create a restore point before you try it.
 
@@ -32,7 +32,7 @@ Windows SmartScreen will warn because the installer is unsigned: choose **More i
 | Start menu | Windows 7-style two-column menu: pinned and recent programs, All Programs tree, instant search (by name or file name, such as `cmd` or `winword`), right-column folders and system links (shown or hidden; folders and This PC also as a cascading menu), plus your own folders as links or cascading menus, power button with Sleep, Restart, Sign out, Lock and others. Opens from the Win key and the taskbar Start button. **Shift+Win** or **Shift+click** opens the normal Windows Start. Works with Narrator and contrast themes. |
 | Taskbar | Scroll the mouse wheel over the taskbar (or just the clock and tray area) to change the volume; middle-click the clock area to mute; transparent, acrylic or blur appearance (experimental). All of these are off until you turn them on; muting needs volume scrolling on. |
 | Explorer | Classic (full) right-click menus (some Windows versions ignore this), hide Home or Gallery in the left pane, no web results in search. |
-| Alt+Tab | Classic icon-grid Alt+Tab (some Windows versions ignore this). |
+| Switching windows | Click a program's taskbar button to open its last used window; classic icon-grid Alt+Tab (before Windows 11 24H2). |
 | Settings | Each feature has its own switch. Changes apply as you make them, with Undo, Revert all, Reset page, search (Ctrl+F) and a live Start menu preview. Links open the matching Windows Settings page for related options Windows controls. Open it from the tray icon, the Start menu's **EzShell settings** link or the **EzShell Settings** shortcut. |
 | Lightweight | No timers or polling when idle unless a feature needs them. No Windows setting is changed at startup; EzShell only renews its own start-at-sign-in entry. The Start menu is built on first use and frees its memory after a few idle minutes (**Advanced → Trim memory when idle**). |
 | Safety | EzShell records the original value before changing it. **Advanced → Restore all Windows defaults** or uninstalling puts it back. |
@@ -43,7 +43,7 @@ EzShell changes a Windows setting only when you flip that switch in EzShell. It 
 
 ## Not included (needs Explorer injection)
 
-Taskbar labels and icon sizes, Windows 7 tray, restyled Explorer command bar and ribbon, and rounded or acrylic classic menus. StartAllBack patches Explorer's own code for these; EzShell deliberately doesn't. Recent versions of Windows 11 let you move the taskbar in Windows Settings.
+Taskbar labels and icon sizes, Windows 7 tray, restyled Explorer command bar and ribbon, and rounded or acrylic classic menus. These need code running inside Explorer itself, which EzShell deliberately avoids. Recent versions of Windows 11 let you move the taskbar in Windows Settings.
 
 ## Troubleshooting
 
@@ -80,4 +80,4 @@ dotnet publish src/EzShell/EzShell.csproj -c Release -r win-x64 --self-contained
 
 [MIT](LICENSE). EzShell is provided as is, with no warranty.
 
-EzShell is an independent project. It is not affiliated with, endorsed by or derived from StartAllBack or Microsoft. Windows is a trademark of the Microsoft group of companies; other names belong to their owners. The self-contained build includes the [.NET runtime](https://github.com/dotnet/runtime) (MIT License), and the installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php).
+EzShell is an independent project. It is not affiliated with, endorsed by or derived from Microsoft or any other Start menu product. Windows is a trademark of the Microsoft group of companies; other names belong to their owners. The self-contained build includes the [.NET runtime](https://github.com/dotnet/runtime) (MIT License), and the installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php).

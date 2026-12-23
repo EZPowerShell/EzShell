@@ -120,6 +120,8 @@ public sealed class ExplorerSettings
     public bool? DisableWebSearchInStart { get; set; }
     /// <summary>Classic (Windows XP/7-style icon grid) Alt+Tab.</summary>
     public bool? ClassicAltTab { get; set; }
+    /// <summary>Clicking the taskbar button of a program with several windows opens the last used one.</summary>
+    public bool? LastActiveClick { get; set; }
 }
 
 public sealed class GeneralSettings

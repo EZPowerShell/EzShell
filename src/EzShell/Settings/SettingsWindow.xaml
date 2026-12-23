@@ -703,13 +703,17 @@
                             <TextBlock Text="Explorer" Style="{StaticResource PageTitle}"/>
                         </DockPanel>
                         <TextBlock Foreground="{DynamicResource SubtleBrush}" Margin="0,0,0,4"
-                                   Text="Windows doesn't have its own switches for these. Each switch shows the current Windows setting. EzShell only changes a setting when you flip its switch here, and never changes it back on its own."/>
+                                   Text="Windows Settings has no switch for most of these. Each switch shows the current Windows setting. EzShell only changes a setting when you flip its switch here, and never changes it back on its own."/>
 
                         <TextBlock Text="File Explorer" Style="{StaticResource SectionHeader}"/>
                         <local:SettingRow Title="Classic context menus" NeedsRestart="True" MayNotWork="True"
-                                          MayNotWorkNote="Some Windows updates ignore this. If the menu stays the same after Explorer restarts, switch this off and on again."
+                                          MayNotWorkNote="Some Windows updates ignore this."
                                           Description="Shows the full right-click menu straight away, without having to click Show more options.">
                             <CheckBox IsChecked="{Binding Explorer.ClassicContextMenu}"/>
+                        </local:SettingRow>
+                        <local:SettingRow x:Name="RowClassicMenuRepair" Visibility="Collapsed" Title="Classic context menus stopped working?"
+                                          Description="Windows updates since November 2026 need one more change. Add it if you see the new right-click menu although the switch above is on.">
+                            <Button Content="Add it" Click="RepairClassicMenu_Click" Margin="0"/>
                         </local:SettingRow>
                         <local:SettingRow Title="Hide Home in the navigation pane" NeedsRestart="True" Description="Removes Home from the left pane of File Explorer.">
                             <CheckBox IsChecked="{Binding Explorer.HideHomeInNavPane}"/>
@@ -718,16 +722,24 @@
                             <CheckBox IsChecked="{Binding Explorer.HideGalleryInNavPane}"/>
                         </local:SettingRow>
 
-                        <TextBlock Text="Alt+Tab" Style="{StaticResource SectionHeader}"/>
-                        <local:SettingRow Title="Classic Alt+Tab (icon grid)" NeedsRestart="True" MayNotWork="True"
-                                          MayNotWorkNote="Windows 11 version 24H2 and later seem to ignore this."
+                        <TextBlock Text="Switching windows" Style="{StaticResource SectionHeader}"/>
+                        <local:SettingRow Title="Taskbar button opens the last used window" NeedsRestart="True"
+                                          Description="When a program has several windows open, clicking its taskbar button goes straight to the one you used last. Point at the button to choose another window.">
+                            <CheckBox IsChecked="{Binding Explorer.LastActiveClick}"/>
+                        </local:SettingRow>
+                        <local:SettingRow x:Name="RowAltTab" Title="Classic Alt+Tab (icon grid)" NeedsRestart="True" MayNotWork="True"
                                           Description="Shows a small Windows XP/7-style grid of icons instead of large window previews.">
                             <CheckBox IsChecked="{Binding Explorer.ClassicAltTab}"/>
                         </local:SettingRow>
+                        <TextBlock x:Name="AltTabNote" Style="{StaticResource OffNote}"
+                                   Text="Windows 11 version 24H2 and later no longer have the classic Alt+Tab, so it can't be turned on here."/>
 
                         <TextBlock Text="Search" Style="{StaticResource SectionHeader}"/>
-                        <local:SettingRow Title="No web results in Start search" NeedsRestart="True" Description="Stops Windows Search from sending what you type to Bing.">
+                        <local:SettingRow Title="No web results in Start search" NeedsRestart="True" Description="Stops Windows Search from sending what you type to Bing. Newer versions of Windows have their own switch for this: use that one if you have it.">
                             <CheckBox IsChecked="{Binding Explorer.DisableWebSearchInStart}"/>
+                        </local:SettingRow>
+                        <local:SettingRow Title="Open Windows search settings" Description="Look for web search there. If you don't find it, your version of Windows doesn't have its own switch yet.">
+                            <Button Content="Open" Tag="ms-settings:search-permissions" Click="OpenWindowsSettings_Click" Margin="0"/>
                         </local:SettingRow>
 
                         <TextBlock Text="More Explorer options" Style="{StaticResource SectionHeader}"/>

@@ -27,6 +27,7 @@ $Exe = "$App\EzShell.exe"
 $Data = "$env:APPDATA\EzShell"
 $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $ExplorerKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer'
+$AdvancedKey = "$ExplorerKey\Advanced"
 $SearchKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Search'
 # Something only that page shows, in page order (Ctrl+1 to Ctrl+6).
 $SettingsPages = 'Classic preset', 'Use the classic Start menu', 'Taskbar style', 'Classic context menus', 'Trim memory when idle', 'Open GitHub'
@@ -169,8 +170,8 @@ $VK = @{ Win = 0x5B; Esc = 0x1B; Down = 0x28; Enter = 0x0D; E = 0x45 }
 
 # ---------- a value some other tool set, which EzShell must never touch unasked ----------
 # Not New-Item -Force: that empties a registry key that is already there.
-if (-not (Test-Path $ExplorerKey)) { New-Item $ExplorerKey | Out-Null }
-Set-ItemProperty $ExplorerKey AltTabSettings 3 -Type DWord
+if (-not (Test-Path $AdvancedKey)) { New-Item $AdvancedKey -Force | Out-Null }
+Set-ItemProperty $AdvancedKey LastActiveClick 3 -Type DWord
 
 Check 'Desktop is usable for testing' {
     Shot '00-desktop'
@@ -374,14 +375,14 @@ Check 'Every settings page opens' {
         $names = @(Tree $win | ForEach-Object Name)
         Assert ($names -contains $SettingsPages[$n - 1]) "page $n does not show '$($SettingsPages[$n - 1])'"
     }
-    Assert ((RegValue $ExplorerKey 'AltTabSettings') -eq 3) 'opening settings changed AltTabSettings'
+    Assert ((RegValue $AdvancedKey 'LastActiveClick') -eq 3) 'opening settings changed LastActiveClick'
 }
 
 Check 'A switch changes only its own Windows setting' {
     [Input]::Down(0x11); [Input]::Tap(0x34); [Input]::Up(0x11) # Ctrl+4: Explorer
     Start-Sleep 1
-    Assert ((Flip 'Classic Alt+Tab (icon grid)') -eq 'On') 'the Alt+Tab switch did not turn on'
-    WaitFor { (RegValue $ExplorerKey 'AltTabSettings') -eq 1 } 10 'AltTabSettings to become 1' | Out-Null
+    Assert ((Flip 'Taskbar button opens the last used window') -eq 'On') 'the last used window switch did not turn on'
+    WaitFor { (RegValue $AdvancedKey 'LastActiveClick') -eq 1 } 10 'LastActiveClick to become 1' | Out-Null
     Assert ($null -eq (RegValue $SearchKey 'BingSearchEnabled')) 'the web search setting changed too'
     Assert ((Flip 'No web results in Start search') -eq 'On') 'the web results switch did not turn on'
     WaitFor { (RegValue $SearchKey 'BingSearchEnabled') -eq 0 } 10 'BingSearchEnabled to become 0' | Out-Null
@@ -501,7 +502,7 @@ Check 'Uninstall removes everything and puts the Windows settings back' {
     Assert (-not (App-Process)) 'EzShell is still running'
     Assert ($null -eq (RegValue $RunKey 'EzShell')) 'the Run entry is still there'
     # The first was 3 before EzShell changed it, the second was not there at all.
-    Assert ((RegValue $ExplorerKey 'AltTabSettings') -eq 3) "AltTabSettings is '$(RegValue $ExplorerKey 'AltTabSettings')', not 3 as before"
+    Assert ((RegValue $AdvancedKey 'LastActiveClick') -eq 3) "LastActiveClick is '$(RegValue $AdvancedKey 'LastActiveClick')', not 3 as before"
     Assert ($null -eq (RegValue $SearchKey 'BingSearchEnabled')) 'BingSearchEnabled was not there before and is now'
     Assert ((Get-Content "$Out\uninstall.log" -Raw) -notmatch 'restore failed') 'the uninstaller reports that restoring failed'
 }

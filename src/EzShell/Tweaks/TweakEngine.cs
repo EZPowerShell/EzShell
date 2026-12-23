@@ -42,7 +42,10 @@ public static class TweakEngine
     private const string HomeClsid = @"Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}";
     private const string GalleryClsid = @"Software\Classes\CLSID\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}";
     private const string ExplorerKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer";
+    private const string AdvancedKey = ExplorerKey + @"\Advanced";
     private const string PinnedValue = "System.IsPinnedToNameSpaceTree";
+
+    public const string ClassicMenuId = "explorer.classicmenu";
 
     private static readonly object Gate = new();
 
@@ -54,7 +57,7 @@ public static class TweakEngine
     {
         new Tweak
         {
-            Id = "explorer.classicmenu", Name = "Classic context menu", NeedsRestart = true,
+            Id = ClassicMenuId, Name = "Classic context menu", NeedsRestart = true,
             Switch = e => e.ClassicContextMenu,
             Ops = on => new[] { NewMenuClsid, NewMenuClsid2 }
                 .Select(c => on ? Op.BlockClass(c) : Op.UnblockClass(c)).ToArray(),
@@ -91,6 +94,13 @@ public static class TweakEngine
             Ops = on => Dword(ExplorerKey, "AltTabSettings", 1, on),
             Capture = s => s.Explorer.ClassicAltTab = RegIo.GetDword(ExplorerKey, "AltTabSettings") == 1,
         },
+        new Tweak
+        {
+            Id = "taskbar.lastactiveclick", Name = "Taskbar button opens the last used window", NeedsRestart = true,
+            Switch = e => e.LastActiveClick,
+            Ops = on => Dword(AdvancedKey, "LastActiveClick", 1, on),
+            Capture = s => s.Explorer.LastActiveClick = RegIo.GetDword(AdvancedKey, "LastActiveClick") == 1,
+        },
     };
 
     // ---- public API ----
@@ -106,6 +116,16 @@ public static class TweakEngine
             try { t.Capture(settings); }
             catch (Exception ex) { Log.Error($"Capture of '{t.Id}' failed", ex); }
         }
+    }
+
+    /// <summary>
+    /// The classic menu is on, but only through the class that was enough before <see cref="NewMenuClsid2"/>: by an
+    /// earlier EzShell or another tool.
+    /// </summary>
+    public static bool ClassicMenuIncomplete()
+    {
+        try { return RegIo.IsClassBlocked(NewMenuClsid) && !RegIo.IsClassBlocked(NewMenuClsid2); }
+        catch (Exception ex) { Log.Warn("Checking the classic context menu failed: " + ex.Message); return false; }
     }
 
     /// <summary>

@@ -37,6 +37,8 @@ public sealed record SettingsImport(AppSettings Settings, int NetworkItems, int 
         // Windows uses now, which the switches already show.
         foreach (var prop in typeof(ExplorerSettings).GetProperties())
             if (prop.CanWrite && prop.GetValue(s.Explorer) == null) prop.SetValue(s.Explorer, prop.GetValue(current.Explorer));
+        // From an older Windows; its switch can't be turned on here either.
+        if (s.Explorer.ClassicAltTab == true && !SystemInfo.HasClassicAltTab) s.Explorer.ClassicAltTab = current.Explorer.ClassicAltTab;
 
         int network = s.StartMenu.PinnedItems.RemoveAll(p => !IsOnThisPc(p))
             + s.StartMenu.CustomFolders.RemoveAll(f => !IsOnThisPc(f.Path));

@@ -47,7 +47,7 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] Right column links open the right places (Documents, Pictures, This PC, Control Panel, Settings, Run…).
 - [ ] An item set to **Menu** shows a submenu on hover; hovering another item closes it.
 - [ ] Keyboard: arrow keys move through the left column; **Tab** or **Right** moves to the right column; **Esc** closes a submenu, then the menu. **Home**, **End**, **Page Up** and **Page Down** work, and **Up** from the first item on the right reaches the account picture.
-- [ ] Power button: Sleep, Restart, Sign out, Lock and Shut down each work (save your work first). Try Sleep on a laptop with Modern Standby and on an older PC. With hibernation turned off, **Hibernate** isn't listed.
+- [ ] Power button: Sleep, Restart, Sign out, Lock and Shut down each work (save your work first). Try Sleep on a laptop with Modern Standby and on an older PC. With hibernation turned off, **Hibernate** isn't listed. With Windows' fast startup on, Shut down keeps it (Task Manager → Performance → CPU: the up time goes on counting after the next start).
 - [ ] Open a shortcut whose program is gone: a message appears and the menu still works.
 - [ ] Add a folder to your PATH, then open a terminal from the menu: it knows the folder.
 - [ ] Dark mode, light mode and accent colour look right. With **Translucent background** on, the menu is see-through, not black.
@@ -56,7 +56,7 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] Turn on taskbar auto-hide in Windows Settings: clicking Start still opens the classic menu, including over a maximized window, with and without a normal title bar. With the menu size **Large**, the Start button stays uncovered.
 - [ ] Swap the mouse buttons in Windows Settings: clicking Search and the first app next to Start still works, also when you move away quickly.
 - [ ] Restart the graphics driver (**Win+Ctrl+Shift+B**) and reconnect over Remote Desktop: the menu still draws.
-- [ ] Tray icon → **Restart Explorer**: the menu and tray icon keep working. Do it again and choose **Exit EzShell** at once: Win opens Windows' own Start straight away.
+- [ ] Tray icon → **Restart Explorer** asks first. After **Yes**, the menu and tray icon keep working. Do it again and choose **Exit EzShell** at once: Win opens Windows' own Start straight away.
 - [ ] Full-screen video or game: clicking the bottom-left corner doesn't open the menu.
 
 ## 3. Start menu options (each on and off)
@@ -80,9 +80,10 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 ## 5. Explorer and right-click menus
 - [ ] **Classic context menus:** right-clicking a file shows the full old menu right away (after the Explorer restart). Try it on a PC with Windows update KB5132061 and one without, and note the build and whether it works.
 - [ ] Hide Home and hide Gallery in the left pane.
-- [ ] **Classic Alt+Tab** shows the icon grid after an Explorer restart. Note your Windows version if it doesn't.
+- [ ] **Classic Alt+Tab** shows the icon grid after an Explorer restart (before Windows 11 24H2). From 24H2 on, the switch can't be turned on and a note says why.
+- [ ] **Taskbar button opens the last used window**: with two Notepad windows, clicking the button after an Explorer restart goes to the one used last. Off: clicking shows the previews again.
 - [ ] No web results in Windows search, when that option is on.
-- [ ] Change one of these values with another tool (for example set `AltTabSettings` to 3), then change an unrelated EzShell setting: the value is still 3.
+- [ ] Change one of these values with another tool (for example set `LastActiveClick` to 3), then change an unrelated EzShell setting: the value is still 3.
 - [ ] Change one of these five switches in EzShell, then change the same thing back outside EzShell (for example delete the registry value, or use **Restore**). Restart EzShell: it must not apply the switch again, and the settings window must show the current Windows state.
 - [ ] **Open File Explorer options** opens the Windows folder options.
 
