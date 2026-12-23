@@ -203,7 +203,7 @@ internal sealed class StartMenuWindow : Window
     public void ShowMenu(POINT? clickPoint)
     {
         _anchorPoint = clickPoint;
-        MenuRow.HoverSuppressed = false;
+        SuppressHoverUntilMouseMoves(); // the pointer may rest where the menu opens
         _lastRightRow = null;
         _lastLeftRow = null;
         // Icons are rasterised for the monitor the menu opens on; rows built below use this scale.
@@ -2014,6 +2014,7 @@ internal sealed class StartMenuWindow : Window
         bool keepSelection = selected != null && _rightRows.Contains(selected);
         _shownResults = shown;
 
+        SuppressHoverUntilMouseMoves(); // or the new row under a resting pointer is what Enter opens
         _searchPanel.Children.Clear();
         if (!keepSelection) Select(null);
 
@@ -2060,6 +2061,7 @@ internal sealed class StartMenuWindow : Window
         if (_selected == row) return;
         if (_selected != null) _selected.IsSelected = false;
         _selected = row;
+        _selectedByKeyboard = false;
         if (row != null)
         {
             row.IsSelected = true;
@@ -2128,6 +2130,7 @@ internal sealed class StartMenuWindow : Window
     {
         SuppressHoverUntilMouseMoves();
         Select(row);
+        _selectedByKeyboard = true;
         row.BringIntoView();
         Announce(row);
     }
@@ -2166,7 +2169,7 @@ internal sealed class StartMenuWindow : Window
                 LeaveRightColumn();
                 return true;
             case Key.Enter:
-            case Key.Space:
+            case Key.Space when _selectedByKeyboard: // else it's typed, with the pointer over "Shut down" perhaps
                 _swallowSpace = key == Key.Space;
                 if (row.OpenSubmenuFromKeyboard != null) row.OpenSubmenuFromKeyboard();
                 else row.Invoked?.Invoke();
@@ -2179,6 +2182,7 @@ internal sealed class StartMenuWindow : Window
     }
 
     private bool _swallowSpace;
+    private bool _selectedByKeyboard; // the highlight was moved there with the keyboard, not by the pointer
 
     /// <summary>
     /// Typing always goes to the search box. Normally it has keyboard focus already; if focus wandered
@@ -2263,8 +2267,8 @@ internal sealed class StartMenuWindow : Window
     };
 
     /// <summary>
-    /// Keyboard navigation scrolls rows under a resting mouse pointer; WPF then raises MouseEnter on
-    /// whatever row is now under it, which used to yank the highlight away from the keyboard selection.
+    /// Keyboard navigation, searching and opening the menu put rows under a resting mouse pointer; WPF then raises
+    /// MouseEnter on whatever row is now under it, which would yank the highlight away from the keyboard selection.
     /// Hover selection stays off until the pointer actually moves.
     /// </summary>
     private void SuppressHoverUntilMouseMoves()
@@ -2292,7 +2296,11 @@ internal sealed class StartMenuWindow : Window
             DependencyObject? d = e.OriginalSource as DependencyObject;
             while (d != null && d is not MenuRow)
                 d = d is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
-            if (d is MenuRow row && row.IsMouseOver) Select(row);
+            if (d is MenuRow row && row.IsMouseOver)
+            {
+                Select(row);
+                row.Hovered?.Invoke(); // its MouseEnter was ignored
+            }
         }
         catch
         {

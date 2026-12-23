@@ -224,6 +224,44 @@ Check 'Typing right after Win searches' {
     Assert (@($tree | Where-Object Name -match 'Notepad').Count) "no Notepad among: $(@($tree | ForEach-Object Name) -join '; ')"
 }
 
+function Rows($Menu) {
+    # The menu's rows, top to bottom: the left column's first.
+    foreach ($e in $Menu.FindAll('Descendants', [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem))) {
+        $r = $e.Current.BoundingRectangle
+        if ($r.IsEmpty) { continue }
+        [pscustomobject]@{ Name = $e.Current.Name; X = [int]($r.X + $r.Width / 2); Y = [int]($r.Y + $r.Height / 2)
+            Selected = $e.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected }
+    }
+}
+function Open-Menu {
+    [Input]::Tap($VK.Win)
+    WaitFor { Window 'Start*' } 8 'the menu'
+    Start-Sleep 1
+}
+
+Check 'A resting mouse pointer does not choose what the keyboard opens' {
+    try {
+        $m = Open-Menu
+        $item = Rows $m | Where-Object Name -eq 'Control Panel'
+        [Input]::Move($item.X, $item.Y); Start-Sleep -Milliseconds 100; [Input]::Move($item.X + 3, $item.Y); Start-Sleep -Milliseconds 500
+        $lit = (Rows $m | Where-Object Selected).Name
+        Assert ($lit -eq 'Control Panel') "the pointer is on Control Panel, but '$lit' is highlighted"
+        [Input]::Tap(0x20); Start-Sleep 2
+        Assert (Window 'Start*') 'Space opened the item under the pointer'
+        [Input]::Tap(0x08); [Input]::Tap([byte][char]'C'); Start-Sleep 1
+        $found = @(Rows $m)
+        Assert ($found.Count -ge 3) "only $($found.Count) results"
+        CloseMenu
+        [Input]::Move($found[2].X, $found[2].Y); Start-Sleep -Milliseconds 500
+        $m = Open-Menu
+        [Input]::Tap([byte][char]'C'); Start-Sleep 1
+        Shot '02-search-pointer'
+        $lit = (Rows $m | Where-Object Selected).Name
+        Write-Host "      results: $(($found | Select-Object -First 3).Name -join ', '); pointer on the third; highlighted: $lit"
+        Assert ($lit -eq $found[0].Name) "'$lit' is highlighted instead of the first result"
+    } finally { [Input]::Move(5, 5); CloseMenu }
+}
+
 Check 'Menu rows are readable by a screen reader' {
     [Input]::Tap($VK.Win)
     $m = WaitFor { Window 'Start*' } 8 'the menu'
