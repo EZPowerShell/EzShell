@@ -41,6 +41,10 @@ public static class Input {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
+    [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+    public static void Move(int x, int y) { mouse_event(0x8001, (int)((x * 65536L + 32768) / GetSystemMetrics(0)), (int)((y * 65536L + 32768) / GetSystemMetrics(1)), 0, UIntPtr.Zero); }
+    public static void Click() { mouse_event(2, 0, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
     static uint Ext(byte vk) { return vk == 0x5B || vk == 0x5C || (vk >= 0x21 && vk <= 0x28) ? 1u : 0u; }
     public static void Down(byte vk) { keybd_event(vk, 0, Ext(vk), UIntPtr.Zero); }
     public static void Up(byte vk) { keybd_event(vk, 0, Ext(vk) | 2u, UIntPtr.Zero); }
@@ -50,6 +54,36 @@ public static class Input {
         var s = new System.Text.StringBuilder(256); GetWindowText(h, s, 256);
         string p = "?"; try { p = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch {}
         return p + "|" + s;
+    }
+}
+public static class Taskbar {
+    struct RECT { public int L, T, R, B; }
+    struct APPBARDATA { public int Size; public IntPtr Hwnd; public uint Msg, Edge; public RECT Rect; public IntPtr Param; }
+    [DllImport("shell32.dll")] static extern IntPtr SHAppBarMessage(uint m, ref APPBARDATA d);
+    [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int s);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint c);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
+    [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+    public static IntPtr Bar { get { return FindWindow("Shell_TrayWnd", null); } }
+    public static void AutoHide(bool on) {
+        var d = new APPBARDATA { Hwnd = Bar, Param = (IntPtr)(on ? 1 : 0) }; d.Size = Marshal.SizeOf(d);
+        SHAppBarMessage(0xA, ref d);
+    }
+    // How many pixels of the taskbar are on the screen (it slides off the bottom edge).
+    public static int Shown { get { RECT r; GetWindowRect(Bar, out r); return GetSystemMetrics(1) - r.T; } }
+    public static bool IsAbove(IntPtr other) {
+        for (var h = GetWindow(Bar, 2); h != IntPtr.Zero; h = GetWindow(h, 2)) if (h == other) return true;
+        return false;
+    }
+    public static void Focus(IntPtr h) { Input.Tap(0x07); SetForegroundWindow(h); }
+    public static string State(IntPtr w) {
+        RECT r; GetWindowRect(w, out r); int q; SHQueryUserNotificationState(out q);
+        return string.Format("taskbar shows {0} px and is {1} the window; window {2},{3},{4},{5} style {6:X8} maximized {7}; notification state {8}",
+            Shown, IsAbove(w) ? "above" : "below", r.L, r.T, r.R, r.B, GetWindowLong(w, -16), IsZoomed(w), q);
     }
 }
 '@
@@ -209,6 +243,63 @@ Check 'Win+E still opens File Explorer' {
     WaitFor { @((New-Object -ComObject Shell.Application).Windows()).Count -gt $before } 15 'an Explorer window' | Out-Null
     Assert (-not (Window 'Start*')) 'the menu opened too'
     foreach ($w in @((New-Object -ComObject Shell.Application).Windows())) { try { $w.Quit() } catch {} }
+}
+
+# A window without a title bar that covers the screen: maximized like many modern apps, or full screen like a game.
+$BareWindow = @'
+param([string] $Kind)
+Add-Type -AssemblyName System.Windows.Forms
+$f = [System.Windows.Forms.Form]::new()
+$f.Text = "EzShell test: $Kind"; $f.BackColor = 'DarkGreen'; $f.FormBorderStyle = 'None'
+if ($Kind -eq 'maximized') { $f.WindowState = 'Maximized' }
+else { $f.StartPosition = 'Manual'; $f.Bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds }
+[System.Windows.Forms.Application]::Run($f)
+'@
+function Click-StartOver([string] $Kind) {
+    # Clicks where the Start button is, with such a window in front. Returns whether EzShell's menu opened.
+    $BareWindow | Set-Content "$env:TEMP\bare-window.ps1"
+    $p = Start-Process pwsh -ArgumentList '-NoProfile', '-WindowStyle', 'Hidden', '-File', "$env:TEMP\bare-window.ps1", $Kind -PassThru
+    try {
+        $w = WaitFor { $h = [Taskbar]::FindWindow([NullString]::Value, "EzShell test: $Kind"); if ($h -ne [IntPtr]::Zero) { $h } } 20 'the test window'
+        Start-Sleep 1
+        [Taskbar]::Focus($w)
+        Start-Sleep 2
+        Write-Host "      $Kind, pointer away: $([Taskbar]::State($w)); foreground: $([Input]::Foreground())"
+        $x = $StartAt.X; $y = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height - 1
+        foreach ($i in 40, 20, 8, 3, 1, 0) { [Input]::Move($x, $y - $i); Start-Sleep -Milliseconds 30 }
+        Start-Sleep -Milliseconds 1200
+        [Input]::Move($x, $StartAt.Y)
+        Start-Sleep -Milliseconds 300
+        Write-Host "      $Kind, pointer on Start: $([Taskbar]::State($w))"
+        Shot "05-start-over-$Kind"
+        [Input]::Click()
+        $opened = try { [bool](WaitFor { Window 'Start*' } 3 'x') } catch { $false }
+        Write-Host "      $Kind, clicked: menu $opened, foreground: $([Input]::Foreground())"
+        Shot "05-start-over-$Kind-clicked"
+        $opened
+    } finally {
+        [Input]::Tap($VK.Esc); Start-Sleep -Milliseconds 500
+        $p.Kill(); $p.WaitForExit()
+        [Input]::Move(300, 200)
+        CloseMenu
+    }
+}
+
+Check 'The Start button works with an auto-hide taskbar over a window without a title bar' {
+    $is = [System.Windows.Automation.AutomationElement]
+    $b = $is::FromHandle([Taskbar]::Bar).FindFirst('Descendants', [System.Windows.Automation.PropertyCondition]::new($is::AutomationIdProperty, 'StartButton'))
+    Assert $b 'no Start button found'
+    $r = $b.Current.BoundingRectangle
+    $script:StartAt = [System.Drawing.Point]::new($r.X + $r.Width / 2, $r.Y + $r.Height / 2)
+    Write-Host "      Start button at $r"
+    $full = Click-StartOver 'fullscreen'
+    [Taskbar]::AutoHide($true); Start-Sleep 3
+    try {
+        $max = Click-StartOver 'maximized'
+        $fullHidden = Click-StartOver 'fullscreen'
+    } finally { [Taskbar]::AutoHide($false); Start-Sleep 2 }
+    Assert $max 'clicking Start did not open the menu'
+    Assert (-not $full -and -not $fullHidden) 'a click in a full-screen window opened the menu'
 }
 
 Check 'Every settings page opens' {
