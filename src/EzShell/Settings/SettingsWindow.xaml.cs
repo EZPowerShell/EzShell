@@ -1665,6 +1665,7 @@ public partial class SettingsWindow : Window
     private void Import(string text)
     {
         Commit();
+        var (before, problem) = (Snap(), _problem);
         var import = SettingsImport.Read(text, _settings);
         var bad = Validate(import.Settings);
         if (bad != null) throw new InvalidDataException(bad);
@@ -1674,7 +1675,19 @@ public partial class SettingsWindow : Window
         CopyProps(_settings.Taskbar, import.Settings.Taskbar);
         CopyProps(_settings.Explorer, import.Settings.Explorer);
         Rebind();
-        if (!Commit(pinsReplaced: pinsReplaced)) return; // the info bar says why
+        if (!Commit(pinsReplaced: pinsReplaced))
+        {
+            // Go back at once: the next change would save the imported settings, and Undo couldn't bring the old pins back.
+            string reason = _problem ?? "Try again in a moment.";
+            LoadState(before, pins: true);
+            Rebind();
+            _problem = problem;
+            UpdateInfoBar();
+            UpdateUndoState();
+            SetStatus("Nothing was imported.");
+            MessageBox.Show(this, "Nothing was imported.\n\n" + reason, "EzShell", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
         _pinsImported |= pinsReplaced;
         if (import.LeftOutMessage is { } leftOut)
             MessageBox.Show(this, "Settings imported.\n\n" + leftOut, "EzShell", MessageBoxButton.OK, MessageBoxImage.Information);
