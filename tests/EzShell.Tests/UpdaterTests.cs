@@ -1,4 +1,5 @@
 using EzShell.Core;
+using static EzShell.Core.UpdateChannel;
 
 namespace EzShell.Tests;
 
@@ -11,5 +12,128 @@ public static class UpdaterTests
         for (int i = 0; i < ascending.Length; i++)
             for (int j = 0; j < ascending.Length; j++)
                 Check.Equal(Math.Sign(i - j), Math.Sign(SemVer.Compare(ascending[i], ascending[j])), $"{ascending[i]} vs {ascending[j]}");
+    }
+
+    [Test]
+    public static void A_leading_v_and_build_metadata_do_not_change_a_version()
+    {
+        Check.Equal(0, SemVer.Compare("v1.0.0", "1.0.0+abc123"));
+        Check.Equal(0, SemVer.Compare("0.2.0-dev.5+abc", "0.2.0-dev.5"));
+    }
+
+    [Test]
+    public static void Builds_of_pull_requests_and_branches_sort_below_builds_of_main()
+    {
+        foreach (var ci in new[] { "0.2.1-ci.pr57.999", "0.2.1-ci.999" })
+        {
+            Check.True(SemVer.Compare(ci, "0.2.1-dev.1") < 0, ci + " should be below 0.2.1-dev.1");
+            Check.Equal("0.2.1-dev.1", Offered(Auto, LatestBuild, ci, "0.2.1-dev.1"), ci);
+        }
+    }
+
+    [Test]
+    public static void Copies_numbered_0_1_x_are_offered_the_new_dev_builds() =>
+        Check.Equal("0.2.0-dev.21", Offered(Auto, LatestBuild, "0.1.20", "0.2.0-dev.21"));
+
+    [Test]
+    public static void Automatic_on_a_build_of_main_moves_to_a_newer_stable_release()
+    {
+        // Even when main has builds that are numbered higher than that release.
+        Check.Equal("0.2.0", Offered(Auto, LatestBuild, "0.2.0-dev.21", "0.2.1-dev.30", "0.2.0"));
+        Check.Equal("0.2.1", Offered(Auto, LatestBuild, "0.2.1-dev.30", "0.2.2-dev.31", "0.2.1", "0.2.0"));
+    }
+
+    [Test]
+    public static void Automatic_on_a_build_of_main_stays_on_main_when_the_stable_release_is_behind() =>
+        Check.Equal("0.2.1-dev.31", Offered(Auto, LatestBuild, "0.2.1-dev.30", "0.2.1-dev.31", "0.2.0"));
+
+    [Test]
+    public static void Automatic_on_a_build_of_main_does_not_move_to_a_preview() =>
+        Check.Equal("-", Offered(Auto, LatestBuild, "0.2.0-dev.21", "0.3.0-beta.1", "0.2.0-dev.21"));
+
+    [Test]
+    public static void Automatic_on_a_stable_release_ignores_previews_and_builds_of_main()
+    {
+        Check.Equal("-", Offered(Auto, Stable, "0.2.0", "0.2.1-dev.30", "0.3.0-beta.1", "0.2.0"));
+        Check.Equal("0.2.1", Offered(Auto, Stable, "0.2.0", "0.2.1-dev.30", "0.2.1"));
+    }
+
+    [Test]
+    public static void Automatic_on_a_preview_takes_later_previews_and_the_final_release()
+    {
+        Check.Equal("0.3.0-beta.2", Offered(Auto, Preview, "0.3.0-beta.1", "0.3.0-beta.2", "0.2.9"));
+        Check.Equal("0.3.0", Offered(Auto, Preview, "0.3.0-rc.1", "0.3.0", "0.3.0-rc.1"));
+    }
+
+    [Test]
+    public static void Every_build_takes_the_newest_of_main_and_stable_but_no_previews()
+    {
+        Check.Equal("0.2.1-dev.30", Offered(LatestBuild, LatestBuild, "0.2.0-dev.21", "0.2.1-dev.30", "0.2.0"));
+        Check.Equal("0.2.0", Offered(LatestBuild, LatestBuild, "0.2.0-dev.21", "0.2.0-dev.30", "0.2.0"));
+        Check.Equal("0.2.1-dev.3", Offered(LatestBuild, Stable, "0.2.0", "0.2.1-dev.3", "0.2.0"));
+        // A release candidate sorts above the builds of main that come after it.
+        Check.Equal("0.2.0-dev.31", Offered(LatestBuild, LatestBuild, "0.2.0-dev.30", "0.2.0-dev.31", "0.2.0-rc.1"));
+    }
+
+    [Test]
+    public static void Picking_a_more_cautious_channel_offers_to_go_back_and_says_so()
+    {
+        Check.Equal("0.2.0 older", Offered(Stable, LatestBuild, "0.2.1-dev.30", "0.2.1-dev.31", "0.2.0"));
+        Check.Equal("0.2.0-beta.1 older", Offered(Preview, LatestBuild, "0.2.0-dev.30", "0.2.0-beta.1"));
+        Check.Equal("0.2.0 older", Offered(Stable, Preview, "0.3.0-beta.1", "0.3.0-beta.2", "0.2.0"));
+        // Newer is just newer.
+        Check.Equal("0.2.0", Offered(Stable, LatestBuild, "0.2.0-dev.30", "0.2.0"));
+        // Nothing of that kind yet.
+        Check.Equal("-", Offered(Stable, LatestBuild, "0.2.0-dev.30", "0.2.0-dev.31"));
+    }
+
+    [Test]
+    public static void Nothing_older_is_offered_unless_the_user_picked_a_more_cautious_channel()
+    {
+        string[] versions = { "0.1.20", "0.2.0-beta.1", "0.2.0-dev.21", "0.2.0", "0.2.1-dev.30", "0.3.0-rc.1", "0.3.0" };
+        // Every set of releases the list can hold, and every version a copy can be.
+        for (int set = 1; set < 1 << versions.Length; set++)
+        {
+            var releases = versions.Where((_, i) => (set >> i & 1) != 0).ToArray();
+            foreach (var current in versions)
+                foreach (var build in new[] { Stable, Preview, LatestBuild })
+                    foreach (var chosen in new[] { Auto, Stable, Preview, LatestBuild })
+                    {
+                        if (chosen != Auto && chosen < build) continue; // that is "picked a more cautious channel"
+                        var u = Updater.Choose(releases.Select(Release).ToList(), chosen, build, current);
+                        if (u == null) continue;
+                        Check.True(!u.IsOlder && SemVer.Compare(u.Version, current) > 0,
+                            $"{chosen} on a {build} build {current} offered {u.Version} from [{string.Join(' ', releases)}]");
+                    }
+        }
+    }
+
+    [Test]
+    public static void The_message_for_a_newer_version_names_both_versions() =>
+        Check.Equal("EzShell 0.2.1 is available. You have 0.2.0.", Updater.AvailableMessage(Release("0.2.1"), "0.2.0"));
+
+    [Test]
+    public static void The_message_for_an_older_version_warns_that_it_goes_back()
+    {
+        string message = Updater.AvailableMessage(Release("0.2.0") with { IsOlder = true }, "0.2.1-dev.30");
+        Check.True(message.Contains("older than the one you have (0.2.1-dev.30)") && message.Contains("0.2.0 is"), message);
+    }
+
+    [Test]
+    public static void Failed_checks_are_retried_soon_at_first_and_then_once_a_day()
+    {
+        Check.List(new[] { 24 * 60, 15, 60, 4 * 60, 24 * 60, 24 * 60 },
+            new[] { 0, 1, 2, 3, 4, 100 }.Select(n => (int)Updater.NextCheckIn(n).TotalMinutes));
+    }
+
+    // Versions as CI numbers them: -dev.N and the old 0.1.x are builds of main, -beta.N / -rc.N previews.
+    private static UpdateInfo Release(string v) => new(v,
+        v.Contains("-dev.") ? LatestBuild : v.Contains('-') ? Preview : Stable, "", "", "", 0, "");
+
+    /// <summary>"-" for nothing, else the version, with " older" when it goes back.</summary>
+    private static string Offered(UpdateChannel chosen, UpdateChannel build, string current, params string[] releases)
+    {
+        var u = Updater.Choose(releases.Select(Release).ToList(), chosen, build, current);
+        return u == null ? "-" : u.Version + (u.IsOlder ? " older" : "");
     }
 }

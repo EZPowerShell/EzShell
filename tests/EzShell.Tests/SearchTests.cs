@@ -1,0 +1,244 @@
+using System.Globalization;
+using System.Text;
+using EzShell.Core;
+using EzShell.StartMenu;
+
+namespace EzShell.Tests;
+
+public static class SearchTests
+{
+    private static AppEntry Link(string name, string target, string args = "", string? folder = null) =>
+        new(name, $@"C:\Menu\{folder}\{name}.lnk", AppKind.Shortcut, link: new LinkTarget(target, args)) { Folder = folder };
+
+    private static AppEntry Store(string name, string id) => new(name, AppIndex.AppsFolderPrefix + id, AppKind.StoreApp);
+
+    private static IndexSnapshot Index(params AppEntry[] apps) => new(apps.ToList(), new FolderNode("Programs"));
+
+    private static readonly IndexSnapshot Pc = Index(
+        Link("Command Prompt", @"%windir%\system32\cmd.exe"),
+        Link("Developer Shell", @"C:\Windows\System32\cmd.exe", "/k dev.bat"),
+        Link("7-Zip File Manager", @"C:\Program Files\7-Zip\7zFM.exe"),
+        Link("Visual Studio Code", @"C:\Programs\VS Code\Code.exe"),
+        Link("Word", @"C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE"),
+        Store("Paint", "Microsoft.Paint_8wekyb3d8bbwe!App"));
+
+    private static List<string> Find(IndexSnapshot snap, string query, int max = 20, bool settings = false) =>
+        AppIndex.Search(snap, query, new RecentPrograms(), max, settings).Select(e => e.Name).ToList();
+
+    [Test]
+    public static void Programs_are_found_by_the_names_people_type()
+    {
+        foreach (var (query, name) in new[]
+                 {
+                     ("cmd", "Command Prompt"), ("cmd.exe", "Command Prompt"), ("CMD", "Command Prompt"), ("  cmd ", "Command Prompt"),
+                     ("7zip", "7-Zip File Manager"), ("7 zip", "7-Zip File Manager"), ("7zfm", "7-Zip File Manager"),
+                     ("vscode", "Visual Studio Code"), ("vs code", "Visual Studio Code"), ("studiocode", "Visual Studio Code"),
+                     ("winword", "Word"), ("winw", "Word"), ("mspaint", "Paint"),
+                 })
+            Check.List(new[] { name }, Find(Pc, query), query);
+    }
+
+    [Test]
+    public static void Text_that_only_looks_close_finds_nothing()
+    {
+        foreach (var query in new[] { "vcode", "zip7", "exe", "", "   ", "firefox" })
+            Check.List(Array.Empty<string>(), Find(Pc, query), query);
+    }
+
+    [Test]
+    public static void The_program_behind_a_shortcut_with_arguments_is_not_searched()
+    {
+        var snap = Index(Link("Discord", @"C:\Discord\Update.exe", "--processStart Discord.exe"),
+                         Link("Some Tool", @"C:\Windows\Installer\{1234}\icon.exe"));
+        Check.List(Array.Empty<string>(), Find(snap, "update"), "shared starter program");
+        Check.List(Array.Empty<string>(), Find(snap, "icon"), "installer's icon file");
+    }
+
+    [Test]
+    public static void Turkish_letters_i_match_whatever_is_typed()
+    {
+        var snap = Index(Link("İletişim", @"C:\a\x.exe"), Link("Işık Ayarları", @"C:\a\y.exe"));
+        foreach (var query in new[] { "iletisim", "İLETİŞİM", "ILETISIM", "ıletışım" })
+            Check.List(new[] { "İletişim" }, Find(snap, query), query);
+        foreach (var query in new[] { "isik", "ışık", "IŞIK", "ayarlari" })
+            Check.List(new[] { "Işık Ayarları" }, Find(snap, query), query);
+    }
+
+    [Test]
+    public static void Search_is_the_same_on_a_Turkish_PC()
+    {
+        var before = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("tr-TR");
+            Check.Equal("file list", AppEntry.Fold("FILE LIST"));
+            Check.List(new[] { "Visual Studio Code" }, Find(Pc, "VISUAL"));
+        }
+        finally { CultureInfo.CurrentCulture = before; }
+    }
+
+    [Test]
+    public static void Accents_can_be_left_out_and_typed_accents_still_match()
+    {
+        var snap = Index(Link("Café Éditeur", @"C:\a\x.exe"));
+        foreach (var query in new[] { "cafe", "editeur", "café", "café".Normalize(NormalizationForm.FormD) })
+            Check.List(new[] { "Café Éditeur" }, Find(snap, query), query);
+    }
+
+    [Test]
+    public static void Japanese_names_are_found_by_their_start_and_their_middle()
+    {
+        var snap = Index(Link("メモ帳", @"C:\a\x.exe"), Link("ガジェット", @"C:\a\y.exe"), Link("설정", @"C:\a\z.exe"));
+        Check.List(new[] { "メモ帳" }, Find(snap, "メモ"));
+        Check.List(new[] { "メモ帳" }, Find(snap, "帳"));
+        Check.List(new[] { "ガジェット" }, Find(snap, "ガジェ"));
+        Check.List(new[] { "ガジェット" }, Find(snap, "ガジェ".Normalize(NormalizationForm.FormD)), "typed in two parts");
+        Check.List(new[] { "설정" }, Find(snap, "설정"));
+    }
+
+    [Test]
+    public static void Better_matches_of_an_ordinary_query_come_first()
+    {
+        var snap = Index(Link("OneNote", @"C:\a\onenote.exe"), Link("Sticky Notes", @"C:\a\sticky.exe"),
+                         Link("Notepad++ Portable", @"C:\a\npp.exe"), Link("Notepad", @"C:\a\notepad.exe"), Link("Note", @"C:\a\n.exe"));
+        // Exact, then start of the name (the shorter first), then start of a word, then anywhere.
+        Check.List(new[] { "Note", "Notepad", "Notepad++ Portable", "Sticky Notes", "OneNote" }, Find(snap, "note"));
+        Check.List(new[] { "Note", "Notepad" }, Find(snap, "note", max: 2), "the limit keeps the best");
+    }
+
+    [Test]
+    public static void Initials_find_a_program_but_rank_below_a_matching_word()
+    {
+        var snap = Index(Link("Visual Studio", @"C:\a\devenv.exe"), Link("VS Installer", @"C:\a\setup.exe"));
+        Check.List(new[] { "VS Installer", "Visual Studio" }, Find(snap, "vs"));
+    }
+
+    [Test]
+    public static void Uninstallers_rank_below_the_programs_unless_asked_for()
+    {
+        var snap = Index(Link("Unity", @"C:\a\unity.exe"), Link("Uninstall Unity", @"C:\a\unins000.exe"),
+                         Link("Remove Foo", @"C:\Foo\unins000.exe"));
+        Check.List(new[] { "Unity", "Uninstall Unity" }, Find(snap, "unity"));
+        // Its name starts with what was typed, and it still comes after a program that only has a word that does.
+        var more = Index(Link("Uninstall Unity", @"C:\a\unins000.exe"), Link("Media Unpacker", @"C:\a\unpack.exe"));
+        Check.List(new[] { "Media Unpacker", "Uninstall Unity" }, Find(more, "un"));
+        Check.List(new[] { "Uninstall Unity" }, Find(snap, "uninstall"));
+        Check.List(Array.Empty<string>(), Find(snap, "unins00"), "the file name of an uninstaller");
+    }
+
+    [Test]
+    public static void Programs_used_often_move_up_but_never_past_a_much_better_match()
+    {
+        TestData.Fresh();
+        var snap = Index(Link("Notepad", @"C:\a\notepad.exe"), Link("Notation", @"C:\a\notation.exe"),
+                         Link("OneNote", @"C:\a\onenote.exe"));
+        File.WriteAllText(TestData.PathOf("recent.json"), System.Text.Json.JsonSerializer.Serialize(new[]
+        {
+            new RecentItem { Path = snap.Apps[1].Path, Count = 3 },
+            new RecentItem { Path = snap.Apps[2].Path, Count = 1000 },
+        }));
+        var recents = new RecentPrograms();
+        recents.Load();
+        Check.List(new[] { "Notation", "Notepad", "OneNote" },
+            AppIndex.Search(snap, "not", recents, 20, false).Select(e => e.Name));
+    }
+
+    [Test]
+    public static void Different_programs_with_the_same_name_are_all_found_and_copies_only_once()
+    {
+        var snap = Index(Link("Uninstall", @"C:\A\unins000.exe", folder: "A"), Link("Uninstall", @"C:\B\unins000.exe", folder: "B"),
+                         Link("Uninstall", @"C:\A\unins000.exe", folder: "A again"));
+        var found = AppIndex.Search(snap, "uninstall", new RecentPrograms(), 20, false);
+        Check.List(new[] { @"C:\A\unins000.exe", @"C:\B\unins000.exe" }, found.Select(e => e.Link!.Path).Order());
+    }
+
+    [Test]
+    public static void Same_named_results_are_told_apart_by_their_folder_or_as_a_Store_app()
+    {
+        var results = new[]
+        {
+            Link("Spotify", @"C:\S\Spotify.exe"), Store("Spotify", "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"),
+            Link("Help", @"C:\x.chm", folder: "Git"), Store("Paint", "Microsoft.Paint_8wekyb3d8bbwe!App"),
+            Link("Help", @"C:\y.chm", folder: "Tools"),
+        };
+        Check.List(new[] { "Spotify", "Spotify (Store app)", "Help (Git)", "Paint", "Help (Tools)" }, AppIndex.Labels(results));
+    }
+
+    [Test]
+    public static void Settings_pages_are_found_by_name_and_by_keyword()
+    {
+        var none = Index();
+        Check.True(Find(none, "wifi", settings: true).Contains("Wi-Fi settings"), "wifi");
+        Check.Equal("Display settings", Find(none, "resolution", settings: true).FirstOrDefault());
+        Check.Equal("Registry Editor", Find(none, "regedit", settings: true).FirstOrDefault());
+    }
+
+    [Test]
+    public static void A_settings_page_is_not_hidden_by_a_program_of_the_same_name()
+    {
+        var programs = new[] { Link("Storage", @"C:\a\s.exe"), Link("Services", @"C:\Windows\system32\services.msc") };
+        var page = new AppEntry("Storage", "ms-settings:storagesense", AppKind.Setting);
+        var tool = new AppEntry("services", "services.msc", AppKind.Setting);
+        Check.Equal(false, AppIndex.IsListedAsProgram(page, programs));
+        Check.Equal(true, AppIndex.IsListedAsProgram(tool, programs));
+    }
+
+    [Test]
+    public static void The_program_name_is_the_file_name_without_its_extension()
+    {
+        Check.Equal("winword", AppEntry.ProgramName(@"C:\Office\WINWORD.EXE", ""));
+        Check.Equal("devmgmt", AppEntry.ProgramName("devmgmt.msc", null));
+        foreach (var (path, args) in new[]
+                 {
+                     ((string?)null, ""), ("", ""), (@"C:\a\manual.pdf", ""), (@"C:\a\app.exe", "--x"),
+                     (@"C:\Windows\Installer\{1234}\app.exe", ""),
+                 })
+            Check.True(AppEntry.ProgramName(path, args) == null, $"a name for '{path}' '{args}'");
+        Check.Equal("7zip", AppEntry.Compact("7-zip"));
+        Check.Equal("7zip", AppEntry.Compact("7 zip!"));
+    }
+
+    [Test]
+    public static void Very_long_searches_do_not_hang_or_match_by_accident()
+    {
+        string[] words = Enumerable.Repeat("aaaaaaaa", 12).ToArray();
+        Check.Equal(false, AppIndex.MatchesAcrossWords(words, new string('a', 60) + "b"));
+        Check.Equal(true, AppIndex.MatchesAcrossWords(words, new string('a', 63)));
+    }
+
+    [Test]
+    public static void A_Store_app_has_a_readable_name_before_the_index_is_there()
+    {
+        foreach (var (id, name) in new[]
+                 {
+                     ("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "WindowsTerminal"),
+                     ("5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App", "WhatsAppDesktop"),
+                     (@"{6D809377-6AF0-444B-8957-A3773F02200E}\7-Zip\7zFM.exe", "7zFM"),
+                     ("Microsoft.AutoGenerated.{BB044BFD-25B7-2FAA-22A8-6371A93E0456}", "Program"),
+                     ("Microsoft.Office.WINWORD.EXE.15", "WINWORD"), ("MSEdge", "MSEdge"), ("com.squirrel.Discord.Discord", "Discord"),
+                 })
+            Check.Equal(name, AppIndex.NameFromAppId(AppIndex.AppsFolderPrefix + id), id);
+    }
+
+    [Test]
+    public static void Store_apps_are_added_unless_a_shortcut_already_is_that_program()
+    {
+        var apps = new List<AppEntry>
+        {
+            Link("Spotify", @"C:\Users\u\Spotify\Spotify.exe"),
+            Link("Notepad", @"%windir%\notepad.exe"),
+            Link("YouTube", @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge_proxy.exe", "--app-id=x"),
+            Link("7-Zip", @"C:\Program Files\7-Zip\7zFM.exe"),
+        };
+        var added = AppIndex.AddMissingFrom(new[]
+        {
+            Store("Spotify", "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"), // a second, different program
+            Store("Notepad", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"),   // Windows' shortcut opens this one
+            Store("YouTube", "www.youtube.com-54E21B02_pd8mbgmqs65xy!App"),   // the same website app
+            Store("7-Zip", @"{6D809377-6AF0-444B-8957-A3773F02200E}\7-Zip\7zFM.exe"),
+            Store("Paint", "Microsoft.Paint_8wekyb3d8bbwe!App"),
+        }, apps, @"C:\Windows");
+        Check.List(new[] { "Spotify", "Paint" }, added.Select(a => a.Name));
+        Check.Equal(6, apps.Count);
+    }
+}

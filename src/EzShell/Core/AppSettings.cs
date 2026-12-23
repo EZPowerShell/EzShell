@@ -146,7 +146,8 @@ public sealed class AppSettings
     public ExplorerSettings Explorer { get; set; } = new();
 
     [JsonIgnore]
-    public static string DataDir { get; } = Path.Combine(
+    // Internal setter: only the tests use it, to work in a temporary folder instead of the real one.
+    public static string DataDir { get; internal set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "EzShell");
 
     [JsonIgnore]
