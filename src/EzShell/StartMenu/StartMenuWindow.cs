@@ -1832,7 +1832,8 @@ internal sealed class StartMenuWindow : Window
     private void LaunchEntry(AppEntry e, bool admin)
     {
         bool ok = Launcher.Launch(e, admin);
-        if (ok)
+        // Recent programs switched off: no list of what was opened is kept either.
+        if (ok && RecentsOn)
         {
             _recents.Record(e);
             _mainDirty = true;
