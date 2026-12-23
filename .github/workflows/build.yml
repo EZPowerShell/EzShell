@@ -209,6 +209,11 @@ jobs:
 
       - name: Replace the "latest" pre-release
         run: |
+          # Running an old workflow run again must not put its build in place of a newer one.
+          if [ "$(gh api "repos/$GH_REPO/compare/$GITHUB_SHA...latest" --jq .status 2> /dev/null)" = ahead ]; then
+            echo "::notice::Not published: \"latest\" is already a build of a newer commit."
+            exit 0
+          fi
           # Uploading takes a while and can fail, so it goes to a draft first. That then takes the place of the old
           # release: "latest" is missing for a moment, and a failed upload leaves the old one alone.
           exists() { gh release view "$1" > /dev/null 2>&1; }

@@ -128,16 +128,29 @@ public static class Updater
     private static async Task<UpdateInfo?> FindNewerAsync(UpdateChannel channel)
     {
         using var doc = await GetJsonAsync($"https://api.github.com/repos/{Owner}/{Repo}/releases?per_page=50").ConfigureAwait(false);
+        return Choose(ReadReleases(doc.RootElement), channel, BuildChannel, CurrentVersion);
+    }
+
+    /// <summary>The releases in GitHub's answer that can be offered.</summary>
+    internal static List<UpdateInfo> ReadReleases(JsonElement answer)
+    {
         var releases = new List<UpdateInfo>();
-        foreach (var rel in doc.RootElement.EnumerateArray())
+        foreach (var rel in answer.EnumerateArray())
         {
             if (rel.GetProperty("draft").GetBoolean()) continue;
-            var kind = rel.GetProperty("tag_name").GetString() == LatestTag ? UpdateChannel.LatestBuild
-                : rel.GetProperty("prerelease").GetBoolean() ? UpdateChannel.Preview : UpdateChannel.Stable;
-            if (ToInfo(rel, kind) is { } info) releases.Add(info);
+            if (ToInfo(rel) is { } info) releases.Add(info);
         }
-        return Choose(releases, channel, BuildChannel, CurrentVersion);
+        return releases;
     }
+
+    /// <summary>
+    /// Null when the version and the pre-release mark don't belong together. That is how a maintainer withdraws a
+    /// release (RELEASING.md): 0.2.0 marked as a pre-release, or 0.3.0-beta.1 no longer marked as one.
+    /// </summary>
+    internal static UpdateChannel? KindOf(string tag, string version, bool prerelease) =>
+        tag == LatestTag ? UpdateChannel.LatestBuild
+        : version.Contains('-') != prerelease ? null
+        : prerelease ? UpdateChannel.Preview : UpdateChannel.Stable;
 
     /// <summary>
     /// The release to offer, or null when there's nothing to do. <paramref name="chosen"/> is the user's setting,
@@ -168,7 +181,7 @@ public static class Updater
         return Newer(best) ?? (build > channel ? best with { IsOlder = true } : null);
     }
 
-    private static UpdateInfo? ToInfo(JsonElement rel, UpdateChannel kind)
+    private static UpdateInfo? ToInfo(JsonElement rel)
     {
         string page = rel.TryGetProperty("html_url", out var h) ? h.GetString() ?? ReleasesUrl : ReleasesUrl;
         string? setupUrl = null, setupName = null, sumsUrl = null, version = null;
@@ -186,7 +199,8 @@ public static class Updater
             }
         }
         // No checksum file, no update: the installer is never run unverified.
-        return setupUrl != null && sumsUrl != null && version != null
+        if (setupUrl == null || sumsUrl == null || version == null) return null;
+        return KindOf(rel.GetProperty("tag_name").GetString() ?? "", version, rel.GetProperty("prerelease").GetBoolean()) is { } kind
             ? new UpdateInfo(version, kind, page, setupUrl, setupName!, size, sumsUrl)
             : null;
     }

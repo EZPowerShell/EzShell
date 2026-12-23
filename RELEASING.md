@@ -6,7 +6,7 @@ For maintainers. Everything is built by [`.github/workflows/build.yml`](.github/
 
 | Channel | How it's made | Version | Where it appears |
 |---|---|---|---|
-| Latest build | Every push to `main` | `<next>-dev.<run number>` | The **latest** pre-release, replaced each time |
+| Latest build | Every push to `main` | `<next>-dev.<run number>` | The **latest** pre-release, replaced each time by a newer one |
 | Preview | Tag `vX.Y.Z-beta.N` (or `-rc.N`) | `X.Y.Z-beta.N` | A pre-release |
 | Stable | Tag `vX.Y.Z` | `X.Y.Z` | A normal release, shown as **Latest** |
 
@@ -14,7 +14,7 @@ For maintainers. Everything is built by [`.github/workflows/build.yml`](.github/
 
 Each build records its channel (`-p:EzShellChannel=latest|preview|stable`). The in-app updater offers releases from the same channel unless the user picks another in **About → Which versions to get**:
 
-- On **Automatic**, a build of `main` moves to the next stable release as soon as there is one, and gets newer builds of `main` until then. To stay on builds of `main`, choose **Every new build**.
+- On **Automatic**, a build of `main` moves to the first stable release with a higher version, and gets newer builds of `main` until then. A build made after the tag `v0.2.0` is `0.2.1-dev.N`: it already has everything in `0.2.0`, so it moves at `0.2.1`. To stay on builds of `main`, choose **Every new build**.
 - An older version is only offered to someone who picked a channel their copy isn't from, for example **Releases only** on a build of `main`. The text says it's older.
 
 The updater needs the release's `EzShell-Setup-<version>.exe` and `SHA256SUMS.txt`, so don't rename or remove either. It reads releases without signing in, so it only works while the repository is public.
@@ -40,7 +40,12 @@ Release notes are generated from merged pull request titles, grouped by label as
 
 ## If a release is bad
 
-Don't delete or replace a published release: people may already have verified its checksums. Mark it as a pre-release so it's no longer **Latest**, add a warning at the top of its notes, and publish a fixed patch release.
+Don't delete or replace a published release: people may already have verified its checksums. Instead:
+
+- **A stable release:** mark it as a pre-release, so it's no longer **Latest**.
+- **A preview:** clear **Set as a pre-release**, and don't choose **Set as the latest release**.
+
+The updater only offers releases whose mark fits their version, so from then on nobody is offered it. Add a warning at the top of its notes, and publish a fixed version with a higher number: copies that already have the bad one move on only then.
 
 Protect the version tags with a tag ruleset for `v*` that blocks moving and deleting them (**Settings → Rules → Rulesets**; needs a public repository or a paid plan). Don't include the `latest` tag: every push to `main` replaces it. For the same reason, don't turn on immutable releases for this repository: GitHub never lets the tag of an immutable release be used again.
 

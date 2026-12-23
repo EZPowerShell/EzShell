@@ -1,3 +1,4 @@
+using System.Text.Json;
 using EzShell.Core;
 using static EzShell.Core.UpdateChannel;
 
@@ -106,6 +107,46 @@ public static class UpdaterTests
                             $"{chosen} on a {build} build {current} offered {u.Version} from [{string.Join(' ', releases)}]");
                     }
         }
+    }
+
+    [Test]
+    public static void A_withdrawn_release_is_not_offered_on_any_channel()
+    {
+        // RELEASING.md: a bad release gets the pre-release mark, a bad preview loses it.
+        var releases = Read(("v0.2.1", "0.2.1", true), ("v0.3.0-beta.1", "0.3.0-beta.1", false), ("v0.2.0", "0.2.0", false));
+        Check.List(new[] { "0.2.0 Stable" }, releases.Select(r => $"{r.Version} {r.Kind}"));
+        foreach (var chosen in new[] { Auto, Stable, Preview, LatestBuild })
+            Check.True(Updater.Choose(releases, chosen, Stable, "0.2.0") == null, chosen + " offers a withdrawn release");
+    }
+
+    [Test]
+    public static void The_channel_of_a_release_comes_from_its_tag_version_and_mark()
+    {
+        var releases = Read(("latest", "0.2.1-dev.30", true), ("v0.3.0-rc.1", "0.3.0-rc.1", true), ("v0.2.0", "0.2.0", false),
+            ("latest", "0.1.20", true)); // builds of main before 0.2.0 had no suffix
+        Check.List(new[] { "0.2.1-dev.30 LatestBuild", "0.3.0-rc.1 Preview", "0.2.0 Stable", "0.1.20 LatestBuild" },
+            releases.Select(r => $"{r.Version} {r.Kind}"));
+    }
+
+    [Test]
+    public static void Drafts_and_releases_without_checksums_are_not_offered()
+    {
+        string good = Answer("v0.2.0", "0.2.0", false);
+        using var doc = JsonDocument.Parse($"[{good.Replace("\"draft\":false", "\"draft\":true")},{good.Replace("SHA256SUMS", "other")}]");
+        Check.Equal(0, Updater.ReadReleases(doc.RootElement).Count);
+    }
+
+    /// <summary>One release as GitHub describes it.</summary>
+    private static string Answer(string tag, string version, bool prerelease) => $$"""
+        {"tag_name":"{{tag}}","draft":false,"prerelease":{{(prerelease ? "true" : "false")}},"html_url":"page","assets":[
+          {"name":"SHA256SUMS.txt","browser_download_url":"sums","size":1},
+          {"name":"EzShell-Setup-{{version}}.exe","browser_download_url":"setup","size":1}]}
+        """;
+
+    private static List<UpdateInfo> Read(params (string Tag, string Version, bool Prerelease)[] releases)
+    {
+        using var doc = JsonDocument.Parse("[" + string.Join(',', releases.Select(r => Answer(r.Tag, r.Version, r.Prerelease))) + "]");
+        return Updater.ReadReleases(doc.RootElement);
     }
 
     [Test]
