@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using Microsoft.Win32;
 using EzShell.Core;
 using static EzShell.StartMenu.Native;
 
@@ -14,10 +15,11 @@ internal enum PowerItem { SwitchUser, SignOut, Lock, Restart, Sleep, Hibernate, 
 /// <param name="Sleep">Classic sleep (S1 to S3) or Modern Standby.</param>
 /// <param name="Hibernate">Hibernation exists and is switched on.</param>
 /// <param name="ModernStandby">Sleep means Modern Standby: Windows sleeps by turning the screen off.</param>
-internal readonly record struct PowerSupport(bool Sleep, bool Hibernate, bool ModernStandby)
+/// <param name="FastStartup">Shutting down can save the system state, so the next start is faster.</param>
+internal readonly record struct PowerSupport(bool Sleep, bool Hibernate, bool ModernStandby, bool FastStartup = false)
 {
     // Byte offsets in SYSTEM_POWER_CAPABILITIES.
-    private const int S1 = 3, S2 = 4, S3 = 5, S4 = 6, HiberFilePresent = 8, AoAc = 20, HiberFileType = 22;
+    private const int S1 = 3, S2 = 4, S3 = 5, S4 = 6, HiberFilePresent = 8, Hiberboot = 18, AoAc = 20, HiberFileType = 22;
     private const byte ReducedHiberFile = 1; // only large enough for Fast Startup
     public const int CapabilitiesSize = 76;
 
@@ -27,7 +29,7 @@ internal readonly record struct PowerSupport(bool Sleep, bool Hibernate, bool Mo
         bool classic = caps[S1] != 0 || caps[S2] != 0 || caps[S3] != 0;
         bool standby = !classic && caps[AoAc] != 0;
         bool hibernate = caps[S4] != 0 && caps[HiberFilePresent] != 0 && caps[HiberFileType] != ReducedHiberFile;
-        return new(classic || standby, hibernate, standby);
+        return new(classic || standby, hibernate, standby, caps[Hiberboot] != 0);
     }
 
     public bool Offers(PowerItem item) => item switch
@@ -87,78 +89,89 @@ internal static class PowerActions
         _ => "Shut down",
     };
 
+    /// <summary>Runs it in the background (Windows only answers some requests after the PC woke up). A failure is shown.</summary>
     public static void Run(PowerItem item)
     {
         Log.Info($"Power action: {item}");
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            string? error;
+            try { error = RunCore(item); }
+            catch (Exception ex)
+            {
+                Log.Error($"Power action {item} failed", ex);
+                error = ex.Message;
+            }
+            if (error == null) return;
+            Log.Warn($"Power action {item} failed: {error}");
+            Launcher.TellUser($"{FailureText(item)}\n\n{error}");
+        });
+    }
+
+    private static string FailureText(PowerItem item) => item switch
+    {
+        PowerItem.SwitchUser => "Windows couldn't switch users.",
+        PowerItem.SignOut => "Windows couldn't sign you out.",
+        PowerItem.Lock => "Windows couldn't lock this PC.",
+        PowerItem.Restart => "Windows couldn't restart this PC.",
+        PowerItem.Sleep => "Windows couldn't put this PC to sleep.",
+        PowerItem.Hibernate => "Windows couldn't hibernate this PC.",
+        _ => "Windows couldn't shut down this PC.",
+    };
+
+    /// <summary>Returns null when Windows accepted the request, else why not.</summary>
+    private static string? RunCore(PowerItem item)
+    {
+        switch (item)
+        {
+            case PowerItem.ShutDown:
+                // Without /hybrid, shutdown.exe always shuts down fully, even with Fast Startup on.
+                return FastStartupOn() && RunShutdownExe("/s /hybrid /t 0") == null ? null : RunShutdownExe("/s /t 0");
+            case PowerItem.Restart:
+                return RunShutdownExe("/r /t 0");
+            case PowerItem.SignOut:
+                return ExitWindowsEx(EWX_LOGOFF, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED) ? null : RunShutdownExe("/l");
+            case PowerItem.Lock:
+                return LockWorkStation() ? null : LastError();
+            case PowerItem.SwitchUser:
+                // Disconnecting the session shows the sign-in screen where another user can be picked.
+                if (WTSDisconnectSession(IntPtr.Zero, WTS_CURRENT_SESSION, false)) return null;
+                Log.Warn($"WTSDisconnectSession failed: {Marshal.GetLastWin32Error()}; locking instead");
+                return LockWorkStation() ? null : LastError();
+            case PowerItem.Sleep:
+                if (ReadSupport().ModernStandby)
+                {
+                    TurnScreenOff();
+                    return null;
+                }
+                EnableShutdownPrivilege();
+                // rundll32 powrprof.dll,SetSuspendState is no way out here: it hibernates when hibernation is on.
+                return SetSuspendState(false, false, false) ? null : LastError();
+            case PowerItem.Hibernate:
+                EnableShutdownPrivilege();
+                if (SetSuspendState(true, false, false)) return null;
+                Log.Warn($"SetSuspendState(hibernate) failed: {Marshal.GetLastWin32Error()}; trying shutdown /h");
+                return RunShutdownExe("/h");
+        }
+        return null;
+    }
+
+    /// <summary>"Turn on fast startup" is on, and Windows can do it right now (hibernation, group policy).</summary>
+    private static bool FastStartupOn()
+    {
         try
         {
-            switch (item)
-            {
-                case PowerItem.ShutDown:
-                    RunShutdownExe("/s /t 0");
-                    break;
-                case PowerItem.Restart:
-                    RunShutdownExe("/r /t 0");
-                    break;
-                case PowerItem.SignOut:
-                    if (!ExitWindowsEx(EWX_LOGOFF, SHTDN_REASON_MAJOR_OTHER | SHTDN_REASON_FLAG_PLANNED))
-                        RunShutdownExe("/l");
-                    break;
-                case PowerItem.Lock:
-                    if (!LockWorkStation()) Log.Warn($"LockWorkStation failed: {Marshal.GetLastWin32Error()}");
-                    break;
-                case PowerItem.SwitchUser:
-                    // Disconnecting the session shows the sign-in screen where another user can be picked.
-                    if (!WTSDisconnectSession(IntPtr.Zero, WTS_CURRENT_SESSION, false))
-                    {
-                        Log.Warn($"WTSDisconnectSession failed: {Marshal.GetLastWin32Error()}; locking instead");
-                        LockWorkStation();
-                    }
-                    break;
-                case PowerItem.Sleep:
-                    Suspend(false);
-                    break;
-                case PowerItem.Hibernate:
-                    Suspend(true);
-                    break;
-            }
+            using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Session Manager\Power");
+            return key?.GetValue("HiberbootEnabled") is 1 && ReadSupport().FastStartup;
         }
         catch (Exception ex)
         {
-            Log.Error($"Power action {item} failed", ex);
-            Launcher.TellUser($"{Label(item)} didn't work.\n\n{ex.Message}");
+            Log.Warn($"Reading the fast startup setting failed: {ex.Message}");
+            return false;
         }
     }
 
-    private static void Suspend(bool hibernate)
-    {
-        // Run off the UI thread: SetSuspendState blocks until the machine resumes.
-        ThreadPool.QueueUserWorkItem(_ =>
-        {
-            try
-            {
-                if (!hibernate && ReadSupport().ModernStandby)
-                {
-                    TurnScreenOff();
-                    return;
-                }
-                EnableShutdownPrivilege();
-                if (!SetSuspendState(hibernate, false, false))
-                {
-                    int error = Marshal.GetLastWin32Error();
-                    Log.Warn($"SetSuspendState({hibernate}) failed: {error}");
-                    // rundll32 powrprof.dll,SetSuspendState is not used for sleep: it hibernates when hibernation is on.
-                    if (hibernate) RunShutdownExe("/h");
-                    else Launcher.TellUser($"Windows couldn't put this PC to sleep.\n\n{new Win32Exception(error).Message} ({error})");
-                }
-            }
-            catch (Exception ex)
-            {
-                Log.Error("Suspend failed", ex);
-                Launcher.TellUser($"{Label(hibernate ? PowerItem.Hibernate : PowerItem.Sleep)} didn't work.\n\n{ex.Message}");
-            }
-        });
-    }
+    private static string LastError() => new Win32Exception(Marshal.GetLastWin32Error()).Message;
 
     /// <summary>
     /// Sleep on a Modern Standby PC. SetSuspendState only knows the classic sleep states and fails there; the PC
@@ -178,11 +191,16 @@ internal static class PowerActions
         finally { window.DestroyHandle(); }
     }
 
-    private static void RunShutdownExe(string args)
+    /// <summary>Returns null when shutdown.exe accepted the request, else why not.</summary>
+    private static string? RunShutdownExe(string args)
     {
         // Full path: CreateProcess would otherwise look in the app and current directories first.
         string exe = Path.Combine(Environment.SystemDirectory, "shutdown.exe");
-        using var _ = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true });
+        using var p = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, CreateNoWindow = true });
+        // It answers at once. One that takes longer is busy carrying out the request (/h waits for the PC to wake up).
+        if (p == null || !p.WaitForExit(10_000) || p.ExitCode == 0) return null;
+        Log.Warn($"shutdown.exe {args} failed: {p.ExitCode}");
+        return new Win32Exception(p.ExitCode).Message; // its exit code is a Windows error number
     }
 
     private static void EnableShutdownPrivilege()

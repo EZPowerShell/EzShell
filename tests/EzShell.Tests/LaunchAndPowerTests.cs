@@ -5,7 +5,7 @@ namespace EzShell.Tests;
 public static class LaunchAndPowerTests
 {
     // Offsets in Windows' SYSTEM_POWER_CAPABILITIES.
-    private const int S1 = 3, S3 = 5, S4 = 6, S5 = 7, HiberFile = 8, ModernStandby = 20, HiberFileType = 22;
+    private const int S1 = 3, S3 = 5, S4 = 6, S5 = 7, HiberFile = 8, Hiberboot = 18, ModernStandby = 20, HiberFileType = 22;
 
     private static PowerSupport Support(params int[] set)
     {
@@ -24,6 +24,7 @@ public static class LaunchAndPowerTests
         Check.Equal(new PowerSupport(Sleep: true, Hibernate: false, ModernStandby: false), Support(S3, S4, HiberFile, HiberFileType), "file only for Fast Startup");
         Check.Equal(new PowerSupport(Sleep: true, Hibernate: false, ModernStandby: false), Support(S3, ModernStandby), "S3 switched on in the firmware: use it");
         Check.Equal(new PowerSupport(Sleep: false, Hibernate: false, ModernStandby: false), Support(S5), "server");
+        Check.Equal(true, Support(S3, S4, HiberFile, Hiberboot).FastStartup, "Fast Startup");
     }
 
     [Test]
