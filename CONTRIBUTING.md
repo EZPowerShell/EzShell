@@ -34,7 +34,7 @@ Exit the installed copy first (tray icon → **Exit EzShell**): only one copy ru
 dotnet run --project tests/EzShell.Tests
 ```
 
-`tests/windows.ps1` installs EzShell, uses it with real key presses, updates and uninstalls it. GitHub runs it for every pull request. Don't run it on a PC you use: it removes EzShell and its settings.
+`tests/windows.ps1` installs EzShell, uses it with real key presses, updates and uninstalls it. GitHub runs it for every pull request. To repeat only some of its checks, run the **Build** workflow by hand with a part of their names. Don't run it on a PC you use: it removes EzShell and its settings.
 
 ## Making a change
 

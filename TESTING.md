@@ -41,7 +41,8 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] Press Win, type "no", **Enter** and Win very quickly on the first open: nothing lands in the program in front.
 - [ ] With a letter and Caps Lock → Ctrl remapped in PowerToys, press Win and type at once, including the remapped **Ctrl+V**: it all reaches the search box in order.
 - [ ] Filter Keys on, **Win+E** pressed slowly: File Explorer opens. Hold **Win+L**: after unlocking, no "l" was typed.
-- [ ] Remap a letter in PowerToys or AutoHotkey, then press **Win** and that key: the shortcut of the new letter runs. Try it with the tool started before and after EzShell.
+- [ ] Remap a letter in PowerToys, then press **Win** and that key: the shortcut of the new letter runs. Try it with PowerToys started before and after EzShell.
+- [ ] With an AutoHotkey hotkey such as `#e::Send text`, press **Win+E**: "text" is typed, and no Windows shortcut runs.
 - [ ] Leave EzShell idle for 10 minutes or more, then press Win: the classic menu opens.
 - [ ] Search `cmd`, `winword`, `7zip`, `vscode` (whatever you have installed): the right program appears. `uninstall` lists up to 12 uninstallers; the ones with the same name show their folder.
 - [ ] Search for the name of a file in Documents, then for a word inside it: it appears under **Files**, and opens. While files come in, the highlight stays where it is.
