@@ -177,4 +177,17 @@ public static class UpdaterTests
         var u = Updater.Choose(releases.Select(Release).ToList(), chosen, build, current);
         return u == null ? "-" : u.Version + (u.IsOlder ? " older" : "");
     }
+
+    [Test]
+    public static void The_checksum_is_the_one_of_exactly_this_installer()
+    {
+        const string name = "EzShell-Setup-0.2.0.exe";
+        string right = new('a', 64), other = new('b', 64);
+        string sums = $"{other}  EzShell-portable-0.2.0.zip\r\n{other}  old-{name}\r\n{other}  {name}.sig\r\n{right}  {name}\r\n";
+        Check.Equal(right, Updater.ExpectedHash(sums, name)?.ToLowerInvariant());
+        Check.Equal(right, Updater.ExpectedHash($"{right} *{name}\n", name)?.ToLowerInvariant(), "sha256sum's binary mark");
+        Check.Equal(null, Updater.ExpectedHash($"{other}  EzShell-Setup-0.2.1.exe\n", name), "another version");
+        Check.Equal(null, Updater.ExpectedHash("", name), "empty file");
+        Check.Equal(null, Updater.ExpectedHash("<html>Not found</html>", name), "an error page");
+    }
 }

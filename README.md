@@ -23,7 +23,7 @@ Later versions install from inside EzShell (**About → Updates**), so you only 
 
 A portable zip is attached to each release too. It doesn't update itself. Before you delete it, turn off **Advanced → Run at startup** and use **Restore all Windows defaults**.
 
-Windows SmartScreen will warn because the installer is unsigned: choose **More info → Run anyway**. Download EzShell only from this repository; to check a download, see [SECURITY.md](SECURITY.md#checking-a-download).
+Windows SmartScreen will warn because the installer is unsigned: choose **More info → Run anyway**. If **Smart App Control** is on, Windows may block the installer with no way past it. Download EzShell only from this repository; to check a download, see [SECURITY.md](SECURITY.md#checking-a-download).
 
 ## Features
 

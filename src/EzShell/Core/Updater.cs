@@ -353,7 +353,7 @@ public static class Updater
     }
 
     /// <summary>Finds "&lt;hash&gt;  &lt;name&gt;" (sha256sum format, optional '*' before the name).</summary>
-    private static string? ExpectedHash(string sums, string name)
+    internal static string? ExpectedHash(string sums, string name)
     {
         foreach (var raw in sums.Split('\n'))
         {
