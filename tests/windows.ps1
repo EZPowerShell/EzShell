@@ -364,7 +364,7 @@ function Assert-OldVersionWorks([int] $OldId, [int] $Files) {
     $replaced = @(App-Files | Where-Object LastWriteTimeUtc -ne $Mark | ForEach-Object Name)
     Assert ($replaced.Count -eq 0) "setup replaced: $($replaced -join ', ')"
     Assert (@(App-Files).Count -eq $Files) "$(@(App-Files).Count) files instead of $Files"
-    Assert (-not (Get-ChildItem $App -Directory)) "folder left behind: $((Get-ChildItem $App -Directory).Name)"
+    Assert (-not (Get-ChildItem $App -Directory)) 'the folder for the old version was left behind'
     WaitFor { $p = App-Process; $p -and $p.Id -ne $OldId } 20 'the old version to start again' | Out-Null
 }
 
