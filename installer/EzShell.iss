@@ -12,6 +12,8 @@
 #define MyAppExe "EzShell.exe"
 ; Holds the old version's files during an update. Inside {app}, so moving them there is only a rename.
 #define OldVersionFolder "EzShell previous version"
+; A file in there until the update is complete. If it's still there later, the update was cut off (a power cut).
+#define UpdatingMarker "Update in progress"
 
 [Setup]
 AppId={{6B0E8F4C-2E7B-4F1D-9C61-5A3D2E1F7A90}
@@ -39,8 +41,10 @@ UninstallDisplayIcon={app}\{#MyAppExe}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-CloseApplications=yes
-RestartApplications=no
+; SetOldVersionAside asks for that, before Setup would get to closing anything.
+CloseApplications=no
+; Two at once would take each other's files away.
+SetupMutex=EzShellSetup
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -51,11 +55,6 @@ Name: "{app}"; Flags: uninsalwaysuninstall
 
 [Files]
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-
-[InstallDelete]
-; Leftovers of the builds released as "ShellRevive" (same AppId, old folder and shortcut).
-Type: filesandordirs; Name: "{localappdata}\Programs\ShellRevive"
-Type: files; Name: "{userprograms}\ShellRevive Settings.lnk"
 
 [Icons]
 Name: "{userprograms}\{#MyAppName} Settings"; Filename: "{app}\{#MyAppExe}"; Parameters: "--settings"
@@ -168,7 +167,11 @@ begin
     for I := 0 to Files.Count - 1 do
       if (Result = '') and FileExists(Dir + Files[I]) then
       begin
-        ForceDirectories(OldVersionDir);
+        if SetAside.Count = 0 then
+        begin
+          ForceDirectories(OldVersionDir);
+          SaveStringToFile(OldVersionDir + '{#UpdatingMarker}', '', False);
+        end;
         if RenameFile(Dir + Files[I], OldVersionDir + Files[I]) then
           SetAside.Add(Files[I])
         else
@@ -188,7 +191,7 @@ var
   FindRec: TFindRec;
   InUse: String;
 begin
-  DelTree(OldVersionDir, True, True, True);
+  DelTree(OldVersionDir, True, True, True); // PrepareToInstall has put back what is still needed
   SetAside := TStringList.Create;
   Files := PayloadFiles;
   Files.AddStrings(OldFiles);
@@ -224,16 +227,46 @@ begin
     for I := SetAside.Count - 1 downto 0 do
     begin
       Path := ExpandConstant('{app}\') + SetAside[I];
-      if FileExists(Path) then DeleteFile(Path);
+      if FileExists(OldVersionDir + SetAside[I]) then DeleteFile(Path); // the new version's
       if RenameFile(OldVersionDir + SetAside[I], Path) then SetAside.Delete(I);
     end;
     if SetAside.Count = 0 then Break;
     Sleep(500);
   end;
   if SetAside.Count = 0 then
-    RemoveDir(OldVersionDir)
+  begin
+    DeleteFile(OldVersionDir + '{#UpdatingMarker}');
+    RemoveDir(OldVersionDir);
+  end
   else
     Log('Could not put back: ' + SetAside.CommaText);
+end;
+
+// An update that was cut off left parts of the new version, and the whole old one in OldVersionDir: puts that back.
+// Returns whether everything is in place.
+function UndoCutOffUpdate: Boolean;
+var
+  FindRec: TFindRec;
+  ResultCode: Integer;
+begin
+  Result := True;
+  if not FileExists(OldVersionDir + '{#UpdatingMarker}') then Exit;
+  Log('The last update was cut off');
+  // Only if it runs: a copy with files missing would show an error and wait.
+  if IsLocked(ExpandConstant('{app}\{#MyAppExe}')) then
+    Exec(ExpandConstant('{app}\{#MyAppExe}'), '--exit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  SetAside := TStringList.Create;
+  if FindFirst(OldVersionDir + '*', FindRec) then
+  begin
+    repeat
+      if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY = 0) and (FindRec.Name <> '{#UpdatingMarker}') then
+        SetAside.Add(FindRec.Name);
+    until not FindNext(FindRec);
+    FindClose(FindRec);
+  end;
+  PutOldVersionBack;
+  Result := SetAside.Count = 0;
+  SetAside := nil;
 end;
 
 // Another .NET program can have files with the same names as EzShell's. Installing would replace them, and
@@ -285,6 +318,12 @@ begin
     Result := OtherProgramMessage(Other);
     Exit;
   end;
+  if not UndoCutOffUpdate then
+  begin
+    Result := 'The last update of EzShell was cut off, and another program is using one of its files. ' +
+      'Please restart Windows and try again.';
+    Exit;
+  end;
   ExistingExe := ExpandConstant('{app}\{#MyAppExe}');
   if FileExists(ExistingExe) then
     Exec(ExistingExe, '--exit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
@@ -294,28 +333,44 @@ begin
   // Same for a copy installed under the old name.
   OldNameExe := AddBackslash(OldNameDir) + 'ShellRevive.exe';
   if FileExists(OldNameExe) then
+  begin
     Exec(OldNameExe, '--exit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    if ExistingExe = '' then ExistingExe := OldNameExe;
+  end;
   Result := '';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  Attempt: Integer;
+  Files: TStringList;
+  I, Attempt: Integer;
 begin
   if CurStep = ssInstall then SetOldVersionAside;
   if CurStep = ssPostInstall then
   begin
     Installed := True;
-    // What is still in use after five seconds goes with the next update, or when EzShell is uninstalled.
+    // If copying a file fails, Setup offers to skip it. The old one is better than none.
+    Files := PayloadFiles;
+    for I := 0 to Files.Count - 1 do
+      if not FileExists(ExpandConstant('{app}\') + Files[I]) then
+        RenameFile(OldVersionDir + Files[I], ExpandConstant('{app}\') + Files[I]);
+    Files.Free;
+    // Marker first. What is still in use after five seconds goes with the next update, or when uninstalling.
     for Attempt := 1 to 10 do
     begin
-      if not DirExists(OldVersionDir) or DelTree(OldVersionDir, True, True, True) then Break;
+      if not FileExists(OldVersionDir + '{#UpdatingMarker}') or DeleteFile(OldVersionDir + '{#UpdatingMarker}') then
+        DelTree(OldVersionDir, True, True, True);
+      if not DirExists(OldVersionDir) then Break;
       Sleep(500);
     end;
+    // Leftovers of the builds released as "ShellRevive" (same AppId, old folder and shortcut).
+    if CompareText(RemoveBackslashUnlessRoot(ExpandConstant('{app}')), OldNameDir) <> 0 then
+      DelTree(OldNameDir, True, True, True);
+    DeleteFile(ExpandConstant('{userprograms}\ShellRevive Settings.lnk'));
   end;
 end;
 
-// An update that failed or was canceled has closed the running copy: start it again, or the classic menu would be gone.
+// An update that failed or was canceled has closed the running copy: start it again, or the classic menu is gone.
 procedure DeinitializeSetup();
 var
   ResultCode: Integer;
