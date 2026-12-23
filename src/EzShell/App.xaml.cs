@@ -72,16 +72,17 @@ public partial class App : Application
         {
             SignalIfExists(ExitEventName);
             WaitForRunningInstanceToExit();
+            bool restored = false;
             try
             {
-                TweakEngine.RestoreAll();
+                restored = TweakEngine.RestoreAll().Complete;
                 StartupRegistration.Set(false);
             }
             catch (Exception ex)
             {
                 Log.Error("Restore failed", ex);
             }
-            Shutdown();
+            Shutdown(restored ? 0 : 1); // the uninstaller tells the user when it isn't 0
             return;
         }
 

@@ -37,6 +37,10 @@ public class SettingRow : ContentControl
     public static readonly DependencyProperty MayNotWorkProperty =
         DependencyProperty.Register(nameof(MayNotWork), typeof(bool), typeof(SettingRow), new PropertyMetadata(false));
 
+    public static readonly DependencyProperty MayNotWorkNoteProperty =
+        DependencyProperty.Register(nameof(MayNotWorkNote), typeof(string), typeof(SettingRow),
+            new PropertyMetadata("Might not work on every version of Windows."));
+
     public static readonly DependencyProperty IsHighlightedProperty =
         DependencyProperty.Register(nameof(IsHighlighted), typeof(bool), typeof(SettingRow), new PropertyMetadata(false));
 
@@ -83,5 +87,7 @@ public class SettingRow : ContentControl
     public bool NeedsRestart { get => (bool)GetValue(NeedsRestartProperty); set => SetValue(NeedsRestartProperty, value); }
     /// <summary>Windows may block or ignore this on some builds.</summary>
     public bool MayNotWork { get => (bool)GetValue(MayNotWorkProperty); set => SetValue(MayNotWorkProperty, value); }
+    /// <summary>What the note says, when there's more to tell than the default.</summary>
+    public string MayNotWorkNote { get => (string)GetValue(MayNotWorkNoteProperty); set => SetValue(MayNotWorkNoteProperty, value); }
     public bool IsHighlighted { get => (bool)GetValue(IsHighlightedProperty); set => SetValue(IsHighlightedProperty, value); }
 }

@@ -90,6 +90,10 @@ public partial class SettingsWindow : Window
     private static bool s_applyAgain;
     /// <summary>The live settings object the apply loop copies from (the app's single instance).</summary>
     private static AppSettings? s_live;
+    /// <summary>The Explorer page as Windows has it, as last read or written. Only switches that differ from this are written.</summary>
+    private static ExplorerSettings s_inWindows = new();
+    /// <summary>Tweaks that couldn't be written; tried again with the next change.</summary>
+    private static readonly HashSet<string> s_failedTweaks = new();
     /// <summary>The open window the apply loop reports to (null or closed: report nothing).</summary>
     private static SettingsWindow? s_owner;
     private static Task s_work = Task.CompletedTask;
@@ -141,7 +145,11 @@ public partial class SettingsWindow : Window
         // snapshots below, so this is not an edit (no undo step, no save, nothing applied). Skipped while an
         // earlier window's last change is still being applied (it would read the old value); the next
         // activation reads it then.
-        if (!s_applying) CaptureWindowsState(_settings);
+        if (!s_applying)
+        {
+            CaptureWindowsState(_settings);
+            SetInWindows(_settings.Explorer);
+        }
         _settings.Normalize();
 
         VersionText.Text = "Version " + AppVersion();
@@ -275,6 +283,14 @@ public partial class SettingsWindow : Window
         catch (Exception ex) { Log.Warn("Reading the current Windows values failed: " + ex.Message); return false; }
     }
 
+    /// <summary>Remembers what Windows has now, so a later change writes only what differs from it.</summary>
+    private static void SetInWindows(ExplorerSettings values)
+    {
+        s_inWindows = new ExplorerSettings();
+        CopyProps(s_inWindows, values);
+        s_failedTweaks.Clear();
+    }
+
     /// <summary>
     /// When the window is activated again (for example after using Folder Options or another tool), show what
     /// Windows uses now, so a later save never writes back a value that was changed elsewhere meanwhile.
@@ -301,6 +317,7 @@ public partial class SettingsWindow : Window
     /// </summary>
     private void AdoptWindowsState(ExplorerSettings fromWindows, bool save)
     {
+        SetInWindows(fromWindows);
         bool pending = Snap() != _lastSaved;
         CopyProps(_settings.Explorer, fromWindows);
         var now = Snap();
@@ -1251,8 +1268,11 @@ public partial class SettingsWindow : Window
                 var copy = CloneOf(s_live);
                 if (copy == null) break;
                 OpenOwner()?.SetStatus("Applying…");
-                // Writes only the Explorer page values that differ from what Windows has now.
-                var result = await Track(Task.Run(() => TweakEngine.ApplyAll(copy, restartExplorerIfNeeded: false)));
+                // Writes only the Explorer page switches that were changed here.
+                var ids = TweakEngine.Changed(s_inWindows, copy.Explorer).Union(s_failedTweaks).ToList();
+                SetInWindows(copy.Explorer);
+                var result = await Track(Task.Run(() => TweakEngine.Apply(copy, ids, restartExplorerIfNeeded: false)));
+                s_failedTweaks.UnionWith(result.Failures.Select(f => f.Id));
                 var w = OpenOwner();
                 if (w != null)
                 {
@@ -1427,7 +1447,7 @@ public partial class SettingsWindow : Window
     /// <summary>
     /// Closes without prompting. Used when the app is told to quit (tray Exit, installer update or uninstall).
     /// Changes are already saved as they are made; an edit still waiting for the save timer is saved now
-    /// (not applied: the next start applies it).
+    /// but not applied: the next start does that, except for the Explorer page, which then shows what Windows has.
     /// </summary>
     public void CloseDiscardingChanges()
     {
@@ -1549,7 +1569,7 @@ public partial class SettingsWindow : Window
             Commit();
             var scratch = CloneSettings();
             if (scratch == null) return;
-            int restored = 0;
+            var restored = new RestoreResult(0, 0);
             SetBusy(true);
             try
             {
@@ -1563,13 +1583,20 @@ public partial class SettingsWindow : Window
             finally { SetBusy(false); }
 
             AdoptWindowsState(scratch.Explorer, save: true);
-            _pendingRestart = false;
-            UpdateInfoBar();
-            SetStatus(restored == 0
-                ? "Nothing to reset: EzShell hasn't changed anything on this page."
-                : "Explorer page reset. EzShell's changes on that page have been undone.");
+            ShowRestored(restored,
+                nothing: "Nothing to reset: EzShell hasn't changed anything on this page.",
+                done: "Explorer page reset. EzShell's changes on that page have been undone.");
         }
         catch (Exception ex) { Log.Error("Reset page failed", ex); }
+    }
+
+    private void ShowRestored(RestoreResult result, string nothing, string done)
+    {
+        _pendingRestart = false;
+        _applyFailures.Clear();
+        if (result.Message != null) _applyFailures.Add(result.Message);
+        UpdateInfoBar();
+        SetStatus(result.Message != null ? "Not everything was put back (see above)." : result.Restored == 0 ? nothing : done);
     }
 
     // ---------- advanced ----------
@@ -1663,23 +1690,23 @@ public partial class SettingsWindow : Window
             Commit();
             var scratch = CloneSettings();
             if (scratch == null) return;
+            var restored = new RestoreResult(0, 0);
             SetBusy(true);
             try
             {
                 await WaitForApplyIdle();
                 await Track(Task.Run(() =>
                 {
-                    TweakEngine.RestoreAll();
+                    restored = TweakEngine.RestoreAll();
                     TweakEngine.CaptureCurrentState(scratch);
                 }));
             }
             finally { SetBusy(false); }
             // Show what Windows uses now; not an undo step, so Undo can't write the old values back.
             AdoptWindowsState(scratch.Explorer, save: true);
-            _pendingRestart = false;
-            _applyFailures.Clear();
-            UpdateInfoBar();
-            SetStatus("Windows settings restored to how they were before EzShell changed them.");
+            ShowRestored(restored,
+                nothing: "Nothing to restore: EzShell hasn't changed any Windows settings.",
+                done: "Windows settings restored to how they were before EzShell changed them.");
         }
         catch (Exception ex) { Log.Error("Restore failed", ex); }
     }

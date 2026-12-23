@@ -101,7 +101,7 @@
                                     <TextBlock x:Name="CompatNote" Visibility="Collapsed" Foreground="{DynamicResource SubtleBrush}"
                                                FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap">
                                         <Run Text="&#xE7BA;" FontFamily="{DynamicResource IconFont}"/>
-                                        <Run Text="Might not work on every version of Windows."/>
+                                        <Run Text="{Binding MayNotWorkNote, RelativeSource={RelativeSource TemplatedParent}, Mode=OneWay}"/>
                                     </TextBlock>
                                 </StackPanel>
                                 <ContentPresenter Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right"/>
@@ -706,7 +706,9 @@
                                    Text="Windows doesn't have its own switches for these. Each switch shows the current Windows setting. EzShell only changes a setting when you flip its switch here, and never changes it back on its own."/>
 
                         <TextBlock Text="File Explorer" Style="{StaticResource SectionHeader}"/>
-                        <local:SettingRow Title="Classic context menus" NeedsRestart="True" Description="Shows the full right-click menu straight away, without having to click Show more options.">
+                        <local:SettingRow Title="Classic context menus" NeedsRestart="True" MayNotWork="True"
+                                          MayNotWorkNote="Some Windows updates ignore this. If the menu stays the same after Explorer restarts, switch this off and on again."
+                                          Description="Shows the full right-click menu straight away, without having to click Show more options.">
                             <CheckBox IsChecked="{Binding Explorer.ClassicContextMenu}"/>
                         </local:SettingRow>
                         <local:SettingRow Title="Hide Home in the navigation pane" NeedsRestart="True" Description="Removes Home from the left pane of File Explorer.">
@@ -717,7 +719,9 @@
                         </local:SettingRow>
 
                         <TextBlock Text="Alt+Tab" Style="{StaticResource SectionHeader}"/>
-                        <local:SettingRow Title="Classic Alt+Tab (icon grid)" NeedsRestart="True" MayNotWork="True" Description="Shows a small Windows XP/7-style grid of icons instead of large window previews.">
+                        <local:SettingRow Title="Classic Alt+Tab (icon grid)" NeedsRestart="True" MayNotWork="True"
+                                          MayNotWorkNote="Windows 11 version 24H2 and later seem to ignore this."
+                                          Description="Shows a small Windows XP/7-style grid of icons instead of large window previews.">
                             <CheckBox IsChecked="{Binding Explorer.ClassicAltTab}"/>
                         </local:SettingRow>
 
