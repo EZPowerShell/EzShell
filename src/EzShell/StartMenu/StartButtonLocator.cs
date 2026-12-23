@@ -305,17 +305,12 @@ internal sealed class StartButtonLocator : IDisposable
         bool start = IsStartElement(el, pids);
         if (start != cachedInside)
         {
-            // While Search is open and for some seconds after, Windows shows an empty taskbar here. Then the button is
-            // where it was last seen.
-            if (!start && IsBlank(el, pids))
-            {
-                Log.Info($"TEMP blank: {el?.Current.ControlType.ProgrammaticName} {el?.Current.ClassName} {el?.Current.ProcessId}");
-                return true;
-            }
-            Log.Info($"TEMP start {start}, last {cachedInside}: {el?.Current.ControlType.ProgrammaticName} {el?.Current.ClassName} {el?.Current.ProcessId}");
             // The cached rectangle (or the cached UI Automation element behind it) is out of date.
             _dropCache = true;
             RefreshSoon();
+            // Or Windows shows us a taskbar without buttons, as it does while its Search or Start is open and for a while
+            // after. Then the last known place is the best answer.
+            if (!start && IsBlank(el, pids)) return true;
         }
         return start;
     }
