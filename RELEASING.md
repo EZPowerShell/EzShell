@@ -57,12 +57,20 @@ Fix in a private fork from the security advisory (**Security → Advisories → 
 
 ## Code signing
 
-Builds aren't signed yet, so SmartScreen warns on install. Two options used by similar projects:
+Builds aren't signed yet, so SmartScreen warns on install. The `build` job is prepared for **[SignPath Foundation](https://signpath.org)**, which signs open-source projects for free. It needs an OSI licence, builds on GitHub-hosted runners, two-factor sign-in for maintainers, a manual approval per release, and a "Code signing policy" section in the README. The signing steps have never run: try them with a `-beta` tag first.
 
-- **[SignPath Foundation](https://signpath.org)**: free for open-source projects (Open-Shell uses it). Needs an OSI licence, builds on GitHub-hosted runners, two-factor sign-in for maintainers, a manual approval per release, and a "Code signing policy" section in the README. Apply once EzShell has a public release.
-- **Azure Artifact Signing** (was Trusted Signing): paid monthly (ShareX and EarTrumpet use it). Individuals must be in the US or Canada.
+To turn it on:
 
-Either way: sign `EzShell.exe` before the installer is built and the installer after, in the `build` job, then remove the SmartScreen note from the README.
+1. Apply at [signpath.org](https://signpath.org) once EzShell has a public release.
+2. In SignPath, create the project `EzShell` with this repository as its source, the signing policy `release-signing`, and two artifact configurations:
+   - `app`: a zip with `EzShell.exe` and `EzShell.dll`, both Authenticode-signed.
+   - `installer`: a zip with `EzShell-Setup-*.exe`, Authenticode-signed.
+3. In this repository, add the variable `SIGNPATH_ORGANIZATION_ID` and the secret `SIGNPATH_API_TOKEN`. Check that the commit `build.yml` uses for `signpath/github-action-submit-signing-request` is the one of its release.
+4. Add the "Code signing policy" section to the README and remove its SmartScreen note.
+
+From then on every version tag is signed: the program first, then the installer that contains it. The build waits up to an hour for each approval on SignPath and fails if a file comes back unsigned. Without the variable the signing steps are skipped. Builds of `main` are never signed.
+
+The alternative is **Azure Artifact Signing** (was Trusted Signing): paid monthly, and individuals must be in the US or Canada.
 
 ## winget
 

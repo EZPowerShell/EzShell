@@ -11,6 +11,7 @@ namespace EzShell.Tests;
 public static class RegistryRoundTripTests
 {
     private const string Explorer = @"Software\Microsoft\Windows\CurrentVersion\Explorer";
+    private const string Advanced = Explorer + @"\Advanced";
     private const string Search = @"Software\Microsoft\Windows\CurrentVersion\Search";
     private const string Classes = @"Software\Classes\CLSID\";
     private const string NewMenu = Classes + "{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}";
@@ -21,7 +22,7 @@ public static class RegistryRoundTripTests
 
     // Everything a switch can write: single values in keys Windows also uses, and whole keys.
     private static readonly (string Key, string Name)[] Values =
-        { (Explorer, "AltTabSettings"), (Search, "BingSearchEnabled"), (Search, "CortanaConsent") };
+        { (Explorer, "AltTabSettings"), (Advanced, "LastActiveClick"), (Search, "BingSearchEnabled"), (Search, "CortanaConsent") };
     private static readonly string[] Trees = { NewMenu, NewMenu2, Home, Gallery };
 
     [Test]
@@ -76,6 +77,7 @@ public static class RegistryRoundTripTests
     public static void Switches_that_were_already_on_can_be_turned_off_and_are_restored() => OnRealRegistry(() =>
     {
         Set(Explorer, "AltTabSettings", 1);
+        Set(Advanced, "LastActiveClick", 1);
         Set(Search, "BingSearchEnabled", 0);
         Set(Search, "CortanaConsent", 0);
         Set(Home, Pinned, 0);
@@ -110,6 +112,7 @@ public static class RegistryRoundTripTests
     private static void SeedOtherTools()
     {
         Set(Explorer, "AltTabSettings", 3);
+        Set(Advanced, "LastActiveClick", 3);
         Set(Home, Pinned, 1); // explicitly shown
         Set(Home, "Other", new byte[] { 1, 2, 3 }, RegistryValueKind.Binary);
         Set(Search, "BingSearchEnabled", "1", RegistryValueKind.String);
