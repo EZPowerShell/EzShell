@@ -26,13 +26,22 @@ dotnet publish src/EzShell/EzShell.csproj -c Release -r win-x64 --self-contained
 
 Exit the installed copy first (tray icon → **Exit EzShell**): only one copy runs at a time.
 
+## Tests
+
+```powershell
+# Logic: versions, settings, search, registry backup. Takes seconds, runs on any system, changes nothing on your PC.
+dotnet run --project tests/EzShell.Tests
+```
+
+`tests/windows.ps1` installs EzShell, uses it with real key presses, updates and uninstalls it. GitHub runs it for every pull request. Don't run it on a PC you use: it removes EzShell and its settings.
+
 ## Making a change
 
 1. For anything larger than a small fix, open an issue first so the approach can be agreed before you write code.
 2. Fork the repository and create a branch from `main`.
 3. Keep the pull request to one change. Describe what it does and how you tested it, including your Windows build.
-4. Check the parts of [TESTING.md](TESTING.md) your change touches. If you add a feature or setting, add its checks to TESTING.md and its row to the README.
-5. Open the pull request. The build, CodeQL and dependency checks must pass, and a maintainer must approve it.
+4. Run the logic tests, and add one if you fix a bug they could have caught. Check the parts of [TESTING.md](TESTING.md) your change touches. If you add a feature or setting, add its checks to TESTING.md and its row to the README.
+5. Open the pull request. The build, test, CodeQL and dependency checks must pass, and a maintainer must approve it.
 
 Pull requests are squash-merged, so the pull request title becomes the commit message and the release note. Write it as a short description of the change for users, for example "Start menu: fix search caret offset".
 

@@ -1,10 +1,10 @@
 # EzShell test checklist
 
-EzShell has been built and reviewed, but never run on a real PC. Work through this list on Windows 11 and tick each item (`[x]`) as it passes. Note anything that fails, with your Windows version (**Settings → System → About**), and attach `%AppData%\EzShell\ezshell.log`.
+EzShell has been used and tested on a real Windows 11 PC, but this whole list hasn't been worked through since the large changes of December 2026. Every pull request also runs [`tests/windows.ps1`](tests/windows.ps1) on a Windows Server desktop, which covers installing, updating, uninstalling and opening the menu. It can't cover sleep, sound, several monitors, screen readers or how things look. Work through this list on Windows 11 and tick each item (`[x]`) as it passes. Note anything that fails, with your Windows version (**Settings → System → About**), and attach `%AppData%\EzShell\ezshell.log`.
 
 **Before you start**
 - [ ] Note your Windows version and build: ______
-- [ ] Create a restore point (**Start → "Create a restore point"**). EzShell only changes per-user settings and can undo them, but this is a first test.
+- [ ] Create a restore point (**Start → "Create a restore point"**). EzShell only changes per-user settings and can undo them, but bugs happen.
 - [ ] If anything goes badly wrong, right-click the EzShell tray icon → **Exit EzShell**. The Win key and Start button go back to Windows straight away.
 
 ## 1. Install, start and update
@@ -17,7 +17,10 @@ EzShell has been built and reviewed, but never run on a real PC. Work through th
 - [ ] Install a newer build over it: the old copy closes, the new one starts, and your settings are kept.
 - [ ] Upgrading from an older build keeps your Start menu settings and shows no error about the old settings file.
 - [ ] **In-app update** (installed copy, a newer build published): **About → Check now** finds it, and about a minute after EzShell starts a tray notification announces it once. **Install** downloads it, EzShell closes, and the new version starts by itself with your settings kept. **About** then shows the new version.
-- [ ] While the repository is private: without a token, **Check now** says to add one; with a read-only token it works. **Remove** deletes it, and **Export settings** never contains it.
+- [ ] Install an older version in a folder of your own that has other files in it, then update from inside EzShell: it stays in that folder and your files are still there. Uninstall: only EzShell's files go.
+- [ ] Update while another program keeps a file in the EzShell folder open: the old version starts again and says the update didn't work.
+- [ ] On a build of `main`, choose **Releases only** once a release exists: an older version is offered only with a text that says it's older.
+- [ ] Start EzShell without internet, then connect: it checks again after about 15 minutes.
 - [ ] Turning off **Check for updates automatically** stops the startup and daily checks; **Check now** still works.
 - [ ] The portable zip doesn't install updates itself: **Download** opens the release page.
 
@@ -29,17 +32,19 @@ EzShell has been built and reviewed, but never run on a real PC. Work through th
 - [ ] After **Win+L** and unlocking, typing normally doesn't trigger Win shortcuts (the Win key isn't stuck).
 - [ ] With an admin window in front (Task Manager, an admin terminal), Win shortcuts still work.
 - [ ] Open the menu and type straight away: search results appear, **Enter** launches the top one.
+- [ ] Search `cmd`, `winword`, `7zip`, `vscode` (whatever you have installed): the right program appears. `uninstall` lists every uninstaller with its folder name.
+- [ ] Open a program from the menu while another window is maximized: it comes to the front.
 - [ ] **All Programs** lists your apps with proper names ("Windows Tools", not raw file names); folders expand and collapse.
 - [ ] Right-click an app: **Open**, **Run as administrator**, **Open file location**, **Pin**/**Unpin**. Reorder pins with **Move up**/**Move down**.
 - [ ] Recent programs fill up as you launch apps; **Remove from this list** works.
 - [ ] Right column links open the right places (Documents, Pictures, This PC, Control Panel, Settings, Run…).
 - [ ] An item set to **Menu** shows a submenu on hover; hovering another item closes it.
-- [ ] Keyboard: arrow keys move through the left column; **Tab** or **Right** moves to the right column; **Esc** closes a submenu, then the menu.
+- [ ] Keyboard: arrow keys move through the left column; **Tab** or **Right** moves to the right column; **Esc** closes a submenu, then the menu. **Home**, **End**, **Page Up** and **Page Down** work, and **Up** from the first item on the right reaches the account picture.
 - [ ] Power button: Sleep, Restart, Sign out, Lock and Shut down each work (save your work first).
 - [ ] Dark mode, light mode and accent colour look right. With **Translucent background** on, the menu is see-through, not black.
 - [ ] Clicking outside the menu, or switching apps, closes it.
 - [ ] Two monitors (if you have them): the menu opens on the monitor you clicked, and icons are sharp on both.
-- [ ] Turn on taskbar auto-hide in Windows Settings: clicking Start still opens the classic menu, including when a maximized window is open.
+- [ ] Turn on taskbar auto-hide in Windows Settings: clicking Start still opens the classic menu, including when a maximized window is open. With the menu size **Large**, the Start button stays uncovered.
 - [ ] Full-screen video or game: clicking the bottom-left corner doesn't open the menu.
 
 ## 3. Start menu options (each on and off)
@@ -47,9 +52,11 @@ EzShell has been built and reviewed, but never run on a real PC. Work through th
 - [ ] With the search box hidden, typing after Win still searches.
 - [ ] Search including Settings pages can be turned off.
 - [ ] Size **Compact**, **Normal** and **Large** all look right.
-- [ ] Animations can be turned off.
+- [ ] Animations can be turned off. With **Animation effects** off in Windows Settings, the menu opens without fading too.
 - [ ] Large and small icons, number of recent programs, submenus on hover and accent colour all work.
 - [ ] **Custom folders:** add one (right-click a folder in All Programs, or **Add folder…** in settings), show it as a menu and as a link, move it, remove it.
+- [ ] Add a custom folder on a server and switch the server off: the menu opens at once. The submenu shows "Loading...", then "(Not available)", and works again once the server is back.
+- [ ] Turn off **Recent programs** and open something: `%AppData%\EzShell\recent.json` doesn't change.
 - [ ] Turning off **Use the classic Start menu** gives Windows its own Start back immediately.
 
 ## 4. Taskbar
@@ -59,10 +66,11 @@ EzShell has been built and reviewed, but never run on a real PC. Work through th
 - [ ] **Open Windows taskbar settings** opens the Windows taskbar page.
 
 ## 5. Explorer and right-click menus
-- [ ] **Classic context menus:** right-clicking a file shows the full old menu right away (after the Explorer restart).
+- [ ] **Classic context menus:** right-clicking a file shows the full old menu right away (after the Explorer restart). Try it on a PC with Windows update KB5132061 and one without, and note the build and whether it works.
 - [ ] Hide Home and hide Gallery in the left pane.
 - [ ] **Classic Alt+Tab** shows the icon grid after an Explorer restart. Note your Windows version if it doesn't.
 - [ ] No web results in Windows search, when that option is on.
+- [ ] Change one of these values with another tool (for example set `AltTabSettings` to 3), then change an unrelated EzShell setting: the value is still 3.
 - [ ] Change one of these five switches in EzShell, then change the same thing back outside EzShell (for example delete the registry value, or use **Restore**). Restart EzShell: it must not apply the switch again, and the settings window must show the current Windows state.
 - [ ] **Open File Explorer options** opens the Windows folder options.
 
@@ -79,14 +87,23 @@ EzShell has been built and reviewed, but never run on a real PC. Work through th
 - [ ] The Start menu preview on the Start menu page follows your show/hide, size and theme choices.
 - [ ] The **Classic** and **Plain Windows 11** presets each apply cleanly, and change only EzShell's own features, not other Windows settings.
 - [ ] Each **Open Windows ... settings** link (Start menu, Taskbar, Advanced) opens the matching Windows page.
-- [ ] Export settings, change something, import: it comes back. Importing a random `.json` is refused politely.
+- [ ] Export settings, change something, import: it comes back. Importing a random `.json` is refused politely. **Undo** also brings back the pins you had. Items on network paths are left out, and a message says how many.
 - [ ] **Restore all Windows defaults** puts everything back the way it was before EzShell.
+- [ ] Put one wrong value in `settings.json` and start EzShell: only that setting resets.
+- [ ] Type `#12` as the tint, change another option and close: the option is saved and the tint is unchanged.
+- [ ] Delete `settings-window.json` and open Settings at 150 to 200% scaling: the whole window is on screen.
 - [ ] **Restore all Windows defaults** also undoes changes made by an older build of EzShell.
 - [ ] Close and reopen: the window remembers its size, position and last page. Unplug a second monitor: it still opens on screen.
 - [ ] Keyboard: **Tab** and the arrow keys move through the page list, **Ctrl+1** to **Ctrl+6** switch pages, **Esc** closes.
 - [ ] **About**: version and Windows build are shown; **Copy diagnostic info** copies text you can paste into a bug report.
 
-## 7. Lightweight
+## 7. Accessibility
+- [ ] Narrator (**Ctrl+Win+Enter**): press Win, then the arrow keys. Each row is read with its position, and folders say collapsed or expanded. Typing reads the top result.
+- [ ] Narrator in Settings: Undo and the **Restart Explorer now** bar are read out.
+- [ ] Turn a contrast theme on and off (**Left Alt+Left Shift+Print Screen**) with the menu open, then with Settings open: both change at once and everything is readable.
+- [ ] Settings in dark mode, using **Tab**: the focused control always has a clear outline. Move one of your own folders up twice using only the keyboard.
+
+## 8. Lightweight
 - [ ] In Task Manager (**Details** tab, EzShell.exe): note memory after start ______ MB, after opening the menu a few times ______ MB, and after ~5 idle minutes ______ MB.
 - [ ] CPU shows 0% when you're not using the menu (watch for a minute), including with a taskbar appearance option on.
 - [ ] With **Trim memory when idle** on (Advanced), memory drops a couple of minutes after you close the menu; turning it off keeps it steady.
@@ -95,7 +112,7 @@ EzShell has been built and reviewed, but never run on a real PC. Work through th
 - [ ] Opening the menu feels instant, including the first time after it's been idle.
 - [ ] Battery/laptop: no noticeable extra battery drain over a day.
 
-## 8. Uninstall
+## 9. Uninstall
 - [ ] **Settings → Apps → Installed apps → EzShell → Uninstall**: every Windows setting goes back to how it was, Explorer restarts, and the Win key and Start button are back to normal.
 - [ ] The uninstaller asks whether to delete settings and logs; both answers work.
 - [ ] Nothing EzShell-related starts at the next sign-in.

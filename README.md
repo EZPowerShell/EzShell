@@ -29,10 +29,10 @@ Windows SmartScreen will warn because the installer is unsigned: choose **More i
 
 | Area | What you get |
 |---|---|
-| Start menu | Windows 7-style two-column menu: pinned and recent programs, All Programs tree, instant search, right-column folders and system links (as link, cascading menu or hidden), plus your own folders as links or cascading menus, power button with Sleep, Restart, Sign out, Lock and others. Opens from the Win key and the taskbar Start button. **Shift+Win** or **Shift+click** opens the normal Windows Start. |
+| Start menu | Windows 7-style two-column menu: pinned and recent programs, All Programs tree, instant search (by name or file name, such as `cmd` or `winword`), right-column folders and system links (as link, cascading menu or hidden), plus your own folders as links or cascading menus, power button with Sleep, Restart, Sign out, Lock and others. Opens from the Win key and the taskbar Start button. **Shift+Win** or **Shift+click** opens the normal Windows Start. Works with Narrator and contrast themes. |
 | Taskbar | Scroll the mouse wheel over the taskbar (or just the clock and tray area) to change the volume; middle-click the clock area to mute; transparent, acrylic or blur appearance (experimental). All of these are off until you turn them on; muting needs volume scrolling on. |
-| Explorer | Classic (full) right-click menus, hide Home or Gallery in the left pane, no web results in search. |
-| Alt+Tab | Classic icon-grid Alt+Tab. |
+| Explorer | Classic (full) right-click menus (some Windows versions ignore this), hide Home or Gallery in the left pane, no web results in search. |
+| Alt+Tab | Classic icon-grid Alt+Tab (some Windows versions ignore this). |
 | Settings | Each feature has its own switch. Changes apply as you make them, with Undo, Revert all, Reset page, search (Ctrl+F) and a live Start menu preview. Links open the matching Windows Settings page for related options Windows controls. Open it from the tray icon, the Start menu's **EzShell settings** link or the **EzShell Settings** shortcut. |
 | Lightweight | No timers or polling when idle unless a feature needs them. No Windows setting is changed at startup; EzShell only renews its own start-at-sign-in entry. The Start menu is built on first use and frees its memory after a few idle minutes (**Advanced → Trim memory when idle**). |
 | Safety | EzShell records the original value before changing it. **Advanced → Restore all Windows defaults** or uninstalling puts it back. |
@@ -53,7 +53,7 @@ Taskbar labels and icon sizes, Windows 7 tray, restyled Explorer command bar and
 
 ## Privacy and security
 
-- The only thing EzShell connects to is GitHub, to check for and download updates of itself (at startup and once a day; turn it off in **About → Check for updates automatically**). No telemetry, no account. Updates are checked against the release's published SHA-256 checksums before they install.
+- The only thing EzShell connects to is GitHub, to check for and download updates of itself (shortly after it starts and once a day; turn it off in **About → Check for updates automatically**). No telemetry, no account. Updates are checked against the release's published SHA-256 checksums before they install.
 - It runs as you, never asks for admin rights, and writes to the registry only under `HKEY_CURRENT_USER`.
 - It uses global keyboard and mouse hooks to catch the Win key, Start button clicks and the wheel over the taskbar. Key presses aren't recorded.
 - Some tweaks restart Explorer to take effect.

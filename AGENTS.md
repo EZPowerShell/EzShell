@@ -6,8 +6,9 @@ EzShell is a Windows 11 tray app (C#, .NET 10, WPF, plus WinForms for the tray i
 
 - You need the .NET 10 SDK. `dotnet build src/EzShell` compiles on Windows, Linux and macOS.
 - Running it needs Windows 11: `dotnet run --project src/EzShell`. Exit any installed copy first (tray icon → Exit EzShell); only one instance runs.
-- If you aren't on Windows, you can't run it. Say so in the pull request; CI (`.github/workflows/build.yml`) builds every pull request and uses the result on a real Windows desktop.
-- There are no automated tests. Verification is manual, against [TESTING.md](TESTING.md). List the sections you checked, or say you couldn't run it.
+- `dotnet run --project tests/EzShell.Tests` runs the logic tests on any system. Add a test when you fix a bug they could have caught. No test framework: `Program.cs` finds methods marked `[Test]`.
+- If you aren't on Windows, you can't run the app. Say so in the pull request; CI (`.github/workflows/build.yml`) builds every pull request and uses the result on a Windows desktop with `tests/windows.ps1`. Don't run that script on a PC someone uses.
+- The rest is checked by hand, against [TESTING.md](TESTING.md). List the sections you checked, or say you couldn't run it.
 - Nullable is enabled. Fix warnings; don't suppress them.
 
 ## Layout
@@ -16,11 +17,14 @@ EzShell is a Windows 11 tray app (C#, .NET 10, WPF, plus WinForms for the tray i
 |---|---|
 | `App.xaml.cs` | Entry point, single instance, tray icon, command-line switches (`--settings`, `--exit`, `--restore`). |
 | `Core/AppSettings.cs` | All settings, saved as JSON in `%AppData%\EzShell\settings.json`. `Normalize()` repairs bad or old files. |
+| `Core/SafeFile.cs` | Reads and writes files that another program may have locked. |
+| `Core/SettingsImport.cs` | Checks imported settings files. |
 | `Core/Updater.cs` | The only network code (GitHub releases). |
 | `Settings/` | Settings window. `SettingsWindow.xaml` holds every page and `SettingRow` (title, description, control). Changes save automatically after a short debounce. |
 | `StartMenu/` | The classic Start menu window (built in code, not XAML), app index, icons, and the low-level keyboard/mouse hooks. |
 | `Tweaks/TweakEngine.cs` | The few Windows registry values EzShell changes (Explorer page). Each is a `Tweak` with `Ops` and `Capture`. |
 | `Tweaks/RegistryBackup.cs` | Records the original value before the first change, so it can be restored. |
+| `/tests` | `EzShell.Tests` (logic) and `windows.ps1` (installs and uses EzShell on a throwaway Windows machine). |
 | `/branding` | The logo. Change `make_icons.py` and run it; it writes the SVG, the PNG and `Assets/EzShell.ico`. |
 
 ## Adding or changing a setting

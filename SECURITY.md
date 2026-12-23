@@ -25,14 +25,14 @@ This is what a reviewer or a security product will see. All of it is by design.
 | Behaviour | Detail |
 |---|---|
 | Runs as you | Never asks for admin rights. The installer is per-user (`%LocalAppData%\Programs\EzShell`). |
-| Network access: updates only | EzShell asks `api.github.com` for its own releases at startup and once a day (**About → Check for updates automatically** turns this off), and downloads an installer only when you choose **Install**. The installer must match the release's `SHA256SUMS.txt` before it runs silently as you. No telemetry. An optional GitHub token for a private repository is stored DPAPI-encrypted in `%AppData%\EzShell\update-token.bin`, is sent only to `api.github.com`, and is never exported. Downloads go to `%LocalAppData%\EzShell\Updates`. |
+| Network access: updates only | EzShell asks `api.github.com` for its own releases about a minute after it starts and once a day, and sooner again after a failed check (**About → Check for updates automatically** turns this off). It downloads an installer from `github.com` (GitHub's file storage) only when you choose **Install**, and the installer must match the release's `SHA256SUMS.txt` before it runs silently as you. No telemetry. Downloads go to `%LocalAppData%\EzShell\Updates`. |
 | No code injection | EzShell doesn't inject into or patch Explorer or any other process. |
 | Global keyboard and mouse hooks | Low-level hooks (`WH_KEYBOARD_LL`, `WH_MOUSE_LL`) watch for the Win key, clicks on the Start button, and the wheel and middle button over the taskbar. Key presses aren't recorded or logged. |
 | Sends key presses | Replays Win key shortcuts it held back, and sends volume keys. |
-| Registry | Writes only under `HKEY_CURRENT_USER`, including the per-user `Run` key for start at sign-in. It changes Windows settings only when you flip a switch, never at startup. Every original value is saved first and restored by **Restore all Windows defaults** or uninstalling. |
+| Registry | Writes only under `HKEY_CURRENT_USER`, including the per-user `Run` key for start at sign-in. It changes Windows settings only when you flip a switch, never at startup. Every original value is saved first (in `backup.json`, with a second copy in `backup.copy.json`) and restored by **Restore all Windows defaults** or uninstalling. |
 | Restarts Explorer | Some Explorer switches only take effect after Explorer restarts. EzShell ends and restarts `explorer.exe` when you apply them. |
 | Power and launch actions | Shut down, restart, sleep, sign out and lock from the Start menu, and **Run as administrator** (Windows shows its normal prompt). |
-| Local files | Settings, the registry backup and a log in `%AppData%\EzShell`. The log records your Windows version and what EzShell did; it is never sent anywhere. |
+| Local files | In `%AppData%\EzShell`: your settings, the registry backup, the position of the settings window, the programs you opened from the menu and how often (`recent.json`, only while **Recent programs** is on), and a log. The log records your Windows version and what EzShell did; it is never sent anywhere. |
 
 **Respond to automated input** (off by default) lets other programs' simulated key presses and clicks open the menu. Leave it off unless you need it for automation or remote-control tools.
 
@@ -51,7 +51,7 @@ This is what a reviewer or a security product will see. All of it is by design.
 
 ## Checking a download
 
-Each release lists a `SHA256SUMS.txt` file and has a build provenance attestation, which proves the files were built by this repository's GitHub Actions workflow from a specific commit.
+Each release has a `SHA256SUMS.txt` file. Releases built since the repository became public also have a build provenance attestation, which proves the files were built by this repository's GitHub Actions workflow from a specific commit.
 
 ```powershell
 # Compare with the line in SHA256SUMS.txt
@@ -60,5 +60,7 @@ Get-FileHash .\EzShell-Setup-<version>.exe -Algorithm SHA256
 # Verify the attestation (needs the GitHub CLI)
 gh attestation verify .\EzShell-Setup-<version>.exe --repo EZPowerShell/EzShell
 ```
+
+The checksum catches damaged or incomplete downloads. It doesn't prove who made the installer, because `SHA256SUMS.txt` comes from the same release. The attestation does. EzShell's own updater checks the checksum but not the attestation.
 
 Only download EzShell from this repository's Releases page.
