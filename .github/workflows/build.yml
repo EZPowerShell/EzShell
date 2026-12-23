@@ -152,9 +152,19 @@ jobs:
           name: EzShell-${{ needs.build.outputs.version }}
           path: dist
 
+      - name: Get the published version, to update from it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          gh release download latest --repo $env:GITHUB_REPOSITORY --pattern 'EzShell-Setup-*.exe' --dir previous
+          if ($LASTEXITCODE -ne 0) { Write-Host '::warning::No published version found: updating from it is not tested'; exit 0 }
+
       - name: Install, use, update and uninstall EzShell
         shell: pwsh
-        run: ./tests/windows.ps1 -Setup (Get-Item dist/EzShell-Setup-*.exe).FullName -Out test-results
+        run: |
+          $previous = Get-Item previous/EzShell-Setup-*.exe -ErrorAction SilentlyContinue
+          ./tests/windows.ps1 -Setup (Get-Item dist/EzShell-Setup-*.exe).FullName -Previous "$previous" -Out test-results
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

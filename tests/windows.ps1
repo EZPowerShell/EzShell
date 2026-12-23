@@ -8,6 +8,8 @@
 #>
 param(
     [Parameter(Mandatory)] [string] $Setup,
+    # Installer of the version people have now, to test updating from it.
+    [string] $Previous,
     [string] $Out = 'test-results',
     [switch] $IUnderstand
 )
@@ -17,6 +19,7 @@ Set-StrictMode -Version Latest
 if (-not $env:CI -and -not $IUnderstand) { throw 'This changes your Windows settings and installs EzShell. Pass -IUnderstand to run it anyway.' }
 
 $Setup = (Resolve-Path $Setup).Path
+if ($Previous) { $Previous = (Resolve-Path $Previous).Path }
 New-Item -ItemType Directory -Force $Out | Out-Null
 $Out = (Resolve-Path $Out).Path
 $App = "$env:LOCALAPPDATA\Programs\EzShell"
@@ -251,6 +254,31 @@ Check 'A folder with other files survives uninstalling' {
     $gone = try { WaitFor { -not (Test-Path "$dir\EzShell.exe") -and -not (Test-Path "$dir\unins000.exe") } 60 'x' } catch { $false }
     Assert ((Test-Path "$dir\notes.txt") -and (Test-Path "$dir\Photos\holiday.txt")) "the user's own files were deleted"
     Assert $gone "left behind: $((Get-ChildItem $dir).Name -join ', ')"
+}
+
+if ($Previous) {
+    Check 'Updates the published version in its own folder, next to other files' {
+        $dir = "$env:TEMP\Old Tools"
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        'keep me' | Set-Content "$dir\notes.txt"
+        Assert ((Run-Setup $Previous 'previous-install.log' @("/DIR=`"$dir`"")) -eq 0) 'the published setup reported an error'
+        $old = WaitFor { App-Process } 20 'the published version to start'
+        $oldVersion = (Get-Item "$dir\EzShell.exe").VersionInfo.ProductVersion
+        Start-Sleep 6 # published versions up to 0.1.20 miss --exit while they start
+        # As the updater runs it: no folder given.
+        Assert ((Run-Setup $Setup 'previous-update.log') -eq 0) 'setup reported an error'
+        $new = WaitFor { App-Process | Where-Object Id -ne $old.Id } 20 'the new version to start'
+        $newVersion = (Get-Item "$dir\EzShell.exe").VersionInfo.ProductVersion
+        Write-Host "      $oldVersion -> $newVersion in $($new.Path)"
+        Assert ($newVersion -ne $oldVersion) "still $oldVersion"
+        Assert ($new.Path -eq "$dir\EzShell.exe") "started from $($new.Path)"
+        Assert (-not (Test-Path $Exe)) 'a second copy was installed in the default folder'
+        Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+        $gone = try { WaitFor { -not (Test-Path "$dir\EzShell.exe") -and -not (Test-Path "$dir\unins000.exe") } 60 'x' } catch { $false }
+        Assert (Test-Path "$dir\notes.txt") "the user's own file was deleted"
+        Assert $gone "left behind: $((Get-ChildItem $dir).Name -join ', ')"
+        Assert (@(Get-ChildItem $dir).Count -eq 1) "left behind: $((Get-ChildItem $dir).Name -join ', ')"
+    }
 }
 
 Check 'No errors in the EzShell log' {
