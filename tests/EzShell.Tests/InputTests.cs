@@ -7,6 +7,15 @@ namespace EzShell.Tests;
 public static class InputTests
 {
     [Test]
+    public static void Virtual_machine_and_remote_programs_keep_the_Win_key()
+    {
+        foreach (var path in new[] { @"C:\Windows\System32\vmconnect.exe", @"C:\Program Files\Oracle\VirtualBox\VirtualBoxVM.exe", "parsecd.exe" })
+            Check.Equal(true, InputHooks.IsGuestProgram(path), path);
+        foreach (var path in new[] { null, "", @"C:\Program Files\Oracle\VirtualBox\VirtualBox.exe", @"C:\vmconnect.exe\notepad.exe" })
+            Check.Equal(false, InputHooks.IsGuestProgram(path), path ?? "unknown");
+    }
+
+    [Test]
     public static void After_Win_plus_key_Windows_knows_whether_Win_is_still_down()
     {
         Check.Equal(false, InputHooks.WinUpWasLost(comboInjected: true, winDownInWindows: true, silentMs: 60_000, silenceLimitMs: 650));

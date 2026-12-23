@@ -26,6 +26,7 @@ internal sealed class InputHooks : IDisposable
     /// </summary>
     public static readonly IntPtr Marker = new(0x53525632);
 
+    private const long GuestCacheMs = 2000;
     private const long StaleWinMs = 1500;     // no Win event for this long while "pending" => assume we lost the key-up
     private const long StaleWinNoRepeatMs = 8000; // same, when keys don't auto-repeat (Filter Keys, Sticky Keys)
     private const long RepeatSlackMs = 400;   // an auto-repeat may come this much later than the keyboard settings say
@@ -110,6 +111,9 @@ internal sealed class InputHooks : IDisposable
     private bool _opening;         // the last toggle request opens the menu (false: it closes it)
     private int _togglesPending;   // open/close requests the UI has not handled yet (Interlocked)
     private bool _winRepeats;      // this keyboard auto-repeats a held Win key (seen at least once)
+    private uint _guestPid;        // cache for ForegroundWantsWinKey
+    private bool _guestResult;
+    private long _guestTick;
     private uint _elevatedPid;     // cache for ForegroundIsElevated
     private bool _elevatedResult;
     private long _elevatedTick;
@@ -1292,14 +1296,28 @@ internal sealed class InputHooks : IDisposable
         catch (Exception ex) { if (_errorCount++ < 20) LogLater("Posting hook request failed", ex); }
     }
 
-    /// <summary>Remote desktop / VM windows forward the Win key to the guest: leave it alone.</summary>
-    private static bool ForegroundWantsWinKey()
+    /// <summary>
+    /// Remote desktop and virtual machine windows send the Win key to the other PC: leave it alone. Known by window
+    /// class (Remote Desktop, VMware), else by program: Hyper-V, a VirtualBox machine (not its manager), Citrix
+    /// desktops (not single published apps, which use this PC's Win key) and Parsec.
+    /// </summary>
+    private bool ForegroundWantsWinKey()
     {
         IntPtr fg = GetForegroundWindow();
         if (fg == IntPtr.Zero) return false;
-        string cls = GetClassName(fg);
-        return cls == "TscShellContainerClass" || cls == "VMUIFrame" || cls == "VMwareUnityHostWndClass";
+        if (GetClassName(fg) is "TscShellContainerClass" or "VMUIFrame" or "VMwareUnityHostWndClass") return true;
+        GetWindowThreadProcessId(fg, out uint pid);
+        if (pid == 0 || pid == (uint)Environment.ProcessId) return false;
+        long now = Environment.TickCount64;
+        if (pid == _guestPid && now - _guestTick < GuestCacheMs) return _guestResult;
+        _guestResult = IsGuestProgram(GetProcessPath(pid));
+        _guestPid = pid;
+        _guestTick = now;
+        return _guestResult;
     }
+
+    internal static bool IsGuestProgram(string? path) =>
+        path?[(path.LastIndexOf('\\') + 1)..].ToLowerInvariant() is "vmconnect.exe" or "virtualboxvm.exe" or "cdviewer.exe" or "parsecd.exe";
 
     /// <summary>
     /// SendInput into a higher-integrity window is silently dropped (UIPI), so Win+key replays would be lost.
