@@ -167,6 +167,9 @@ public partial class SettingsWindow : Window
         // Any edit anywhere in the window restarts the save timer; Commit() compares against the last saved
         // state, so events that change nothing (navigation, search typing) cost one cheap serialization.
         AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((_, _) => ScheduleSave()));
+        // Voice Access and other accessibility tools flip a switch without a click.
+        AddHandler(ToggleButton.CheckedEvent, new RoutedEventHandler(Switch_Toggled));
+        AddHandler(ToggleButton.UncheckedEvent, new RoutedEventHandler(Switch_Toggled));
         AddHandler(Selector.SelectionChangedEvent, new SelectionChangedEventHandler((_, _) => ScheduleSave()));
         AddHandler(RangeBase.ValueChangedEvent, new RoutedPropertyChangedEventHandler<double>((_, _) => ScheduleSave()));
         AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, _) => ScheduleSave()));
@@ -1172,6 +1175,12 @@ public partial class SettingsWindow : Window
     }
 
     // ---------- save + apply ----------
+
+    private void Switch_Toggled(object sender, RoutedEventArgs e)
+    {
+        // Later: the setting behind the switch may not have the new value yet.
+        if (_ready && !_suppress && !_closed) Dispatcher.BeginInvoke(ScheduleSave);
+    }
 
     private void ScheduleSave()
     {

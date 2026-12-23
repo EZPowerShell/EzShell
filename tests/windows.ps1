@@ -29,7 +29,7 @@ $RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $ExplorerKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer'
 $SearchKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Search'
 # Something only that page shows, in page order (Ctrl+1 to Ctrl+6).
-$SettingsPages = 'Classic preset', 'Use the classic Start menu', 'Taskbar style', 'Classic context menus', 'Trim memory when idle', 'Source code and bug reports'
+$SettingsPages = 'Classic preset', 'Use the classic Start menu', 'Taskbar style', 'Classic context menus', 'Trim memory when idle', 'Open GitHub'
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
 Add-Type @'
