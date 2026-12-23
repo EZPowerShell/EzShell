@@ -20,6 +20,7 @@ namespace EzShell;
 ///   --settings    open the settings window (in the running instance if there is one)
 ///   --exit        ask a running instance to quit (used by the installer)
 ///   --restore     undo every tweak EzShell made and remove autostart, then quit (used by the uninstaller)
+///   --after-failure  (internal) started by a copy that lost its graphics connection and is closing
 /// Exit code of --exit and --restore: 0 = done, anything else = not done (for example, still running).
 /// </summary>
 public partial class App : Application
@@ -28,6 +29,7 @@ public partial class App : Application
     private const string ShowSettingsEventName = @"Local\EzShell.ShowSettings";
     private const string ExitEventName = @"Local\EzShell.Exit";
     private const string HandoverEventName = @"Local\EzShell.Handover";
+    private const string AfterFailureArg = "--after-failure";
 
     /// <summary>How long exiting waits for work that must not be cut in half (applying settings, restarting Explorer).</summary>
     private static readonly TimeSpan WorkWait = TimeSpan.FromSeconds(15);
@@ -51,6 +53,8 @@ public partial class App : Application
     private RegisteredWaitHandle? _showWait, _exitWait;
     private Task _explorerRestart = Task.CompletedTask;
     private bool _exiting;
+    private bool _startedAfterFailure;
+    private readonly long _startTick = Environment.TickCount64;
     private volatile bool _settingsOpen;
     private bool _lastRunAtStartup;
     private DispatcherTimer? _updateTimer;
@@ -94,7 +98,10 @@ public partial class App : Application
             return;
         }
 
-        if (!args.Contains("--restore") && HandOverToNormalCopy(args.Contains("--settings")))
+        // Not after a failure: the copy before this one has been through it, and the new one would not know that it may
+        // not restart again.
+        _startedAfterFailure = args.Contains(AfterFailureArg);
+        if (!args.Contains("--restore") && !_startedAfterFailure && HandOverToNormalCopy(args.Contains("--settings")))
         {
             EndProcess(0);
             return;
@@ -631,5 +638,50 @@ public partial class App : Application
     {
         Log.Error("Unhandled UI exception", e.Exception);
         e.Handled = true; // stay alive: the hooks must keep running or be cleanly removed
+        if (IsRenderThreadFailure(e.Exception)) RestartAfterRenderFailure();
+    }
+
+    /// <summary>
+    /// WPF's render thread has died (graphics driver crash, out of video memory). That is final for the process: its
+    /// windows stay blank, and the Win key would open a menu nobody can see. WPF reports it once from
+    /// NotifyPartitionIsZombie, with a different exception type for each cause; later calls fail with
+    /// UCEERR_RENDERTHREADFAILURE.
+    /// </summary>
+    internal static bool IsRenderThreadFailure(Exception? ex)
+    {
+        for (; ex != null; ex = ex.InnerException)
+            if (ex.HResult == unchecked((int)0x88980406) || ex.StackTrace?.Contains("NotifyPartitionIsZombie") == true) return true;
+        return false;
+    }
+
+    /// <summary>One restart, then only if this copy has worked for a while: a driver that keeps failing must not cause a loop.</summary>
+    internal static bool MayRestartAfterFailure(bool startedAfterFailure, TimeSpan uptime) =>
+        !startedAfterFailure || uptime > TimeSpan.FromMinutes(10);
+
+    private void RestartAfterRenderFailure()
+    {
+        if (_exiting) return;
+        _exiting = true;
+        bool restart = MayRestartAfterFailure(_startedAfterFailure, TimeSpan.FromMilliseconds(Environment.TickCount64 - _startTick));
+        Log.Warn("The graphics connection is lost for good; " + (restart ? "restarting EzShell" : "closing EzShell (it was restarted for this only recently)"));
+        void Try(Action action)
+        {
+            try { action(); } catch (Exception ex) { Log.Error("Cleaning up failed", ex); }
+        }
+        // The hooks first: from here on Windows' own Start works, whatever happens below.
+        Try(() => _startMenu?.Dispose());
+        Try(() => _taskbarStyler?.Dispose());
+        Try(() => _tray?.Dispose());
+        Try(WaitForWork);
+        Try(() => _settingsWindow?.CloseDiscardingChanges()); // saves an edit still waiting for the save timer
+        // The new copy must find neither the mutex nor a listener.
+        Try(() => { _showWait?.Unregister(null); _exitWait?.Unregister(null); });
+        Try(() => { _mutex?.Dispose(); _mutex = null; });
+        if (restart)
+            Try(() => { using (Process.Start(new ProcessStartInfo(Environment.ProcessPath!, AfterFailureArg) { UseShellExecute = false })) { } });
+        else
+            Try(() => Native.MessageBox(IntPtr.Zero, "EzShell closed because Windows reported a problem with the graphics driver twice in a short time.\n\n"
+                + "The Windows Start menu works as usual. You can start EzShell again from there.", "EzShell", Native.MB_ICONWARNING | Native.MB_SETFOREGROUND));
+        Environment.Exit(1); // not Shutdown(): it would work through WPF windows that can no longer draw
     }
 }

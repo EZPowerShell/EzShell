@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Windows.Threading;
 using EzShell.Core;
 
@@ -232,6 +233,9 @@ public sealed class StartMenuController : IDisposable
                 // Do not leave the user without any Start menu.
                 InputHooks.SendWindowsStartPress();
             }
+            // The app restarts itself after this one (see App.OnDispatcherUnhandledException): pass it on.
+            if (App.IsRenderThreadFailure(ex))
+                _dispatcher.BeginInvoke(new Action(() => ExceptionDispatchInfo.Throw(ex)));
         }
     }
 
