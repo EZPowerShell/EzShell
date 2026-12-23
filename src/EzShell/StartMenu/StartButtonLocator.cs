@@ -301,14 +301,33 @@ internal sealed class StartButtonLocator : IDisposable
             foreach (var h in FindTaskbarWindows())
                 if (GetWindowThreadProcessId(h, out uint pid) != 0) pids.Add((int)pid);
 
-        bool start = IsStartElement(AutomationElement.FromPoint(new System.Windows.Point(pt.X, pt.Y)), pids);
+        var el = AutomationElement.FromPoint(new System.Windows.Point(pt.X, pt.Y));
+        bool start = IsStartElement(el, pids);
         if (start != cachedInside)
         {
+            // While Search is open and for some seconds after, Windows shows an empty taskbar here. Then the button is
+            // where it was last seen.
+            if (!start && IsBlank(el, pids))
+            {
+                Log.Info($"TEMP blank: {el?.Current.ControlType.ProgrammaticName} {el?.Current.ClassName} {el?.Current.ProcessId}");
+                return true;
+            }
+            Log.Info($"TEMP start {start}, last {cachedInside}: {el?.Current.ControlType.ProgrammaticName} {el?.Current.ClassName} {el?.Current.ProcessId}");
             // The cached rectangle (or the cached UI Automation element behind it) is out of date.
             _dropCache = true;
             RefreshSoon();
         }
         return start;
+    }
+
+    /// <summary>No control at all: the taskbar's own surface, or that of Search, which covers the screen unseen.</summary>
+    private static bool IsBlank(AutomationElement? el, HashSet<int> taskbarPids)
+    {
+        if (el == null) return true;
+        var cur = el.Current;
+        var type = cur.ControlType;
+        return (type == ControlType.Pane || type == ControlType.Window || type == ControlType.Group || type == ControlType.Custom)
+            && (taskbarPids.Contains(cur.ProcessId) || IsShellSurface(cur.ClassName));
     }
 
     /// <summary>The element, or one of its few nearest ancestors, is a taskbar's Start button.</summary>
