@@ -19,7 +19,8 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] Upgrading from an older build keeps your Start menu settings and shows no error about the old settings file.
 - [ ] **In-app update** (installed copy, a newer build published): **About → Check now** finds it, and about a minute after EzShell starts a tray notification announces it once. **Install** downloads it, EzShell closes, and the new version starts by itself with your settings kept. **About** then shows the new version.
 - [ ] Install an older version in a folder of your own that has other files in it, then update from inside EzShell: it stays in that folder and your files are still there. Uninstall: only EzShell's files go.
-- [ ] Update while another program keeps a file in the EzShell folder open: the old version starts again and says the update didn't work.
+- [ ] Update from inside EzShell while another program keeps a file in its folder open, for example `createdump.exe`: the old version starts again, still works and says the update didn't work.
+- [ ] Choose the folder of another .NET program in Setup: it asks for another folder.
 - [ ] On a build of `main`, choose **Releases only** once a release exists: an older version is offered only with a text that says it's older.
 - [ ] Start EzShell without internet, then connect: it checks again after about 15 minutes.
 - [ ] Turning off **Check for updates automatically** stops the startup and daily checks; **Check now** still works.
@@ -98,7 +99,7 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] The Start menu preview on the Start menu page follows your show/hide, size and theme choices.
 - [ ] The **Classic** and **Plain Windows 11** presets each apply cleanly, and change only EzShell's own features, not other Windows settings.
 - [ ] Each **Open Windows ... settings** link (Start menu, Taskbar, Advanced) opens the matching Windows page.
-- [ ] Export settings, change something, import: it comes back. Importing a random `.json` is refused politely. **Undo** also brings back the pins you had. Items on network paths are left out, and a message says how many.
+- [ ] Export settings, change something, import: it comes back. Importing a random `.json` is refused politely. **Undo** also brings back the pins you had. Items on network paths are left out, and a message says how many. While another program has `settings.json` open, a message says nothing was imported, and your pins are still there after the next change.
 - [ ] **Restore all Windows defaults** puts everything back the way it was before EzShell.
 - [ ] Put one wrong value in `settings.json` and start EzShell: only that setting resets.
 - [ ] Type `#12` as the tint, change another option and close: the option is saved and the tint is unchanged.

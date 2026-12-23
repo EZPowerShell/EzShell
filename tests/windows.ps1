@@ -245,6 +245,25 @@ Check 'Update over a running copy keeps settings and restarts' {
     Assert (@(App-Process).Count -eq 1) 'two copies are running'
 }
 
+Check 'An update that finds a file in use leaves the old version working' {
+    Start-Sleep 2
+    $old = (App-Process).Id
+    $before = (Get-FileHash "$App\coreclr.dll").Hash, (Get-Item "$App\coreclr.dll").LastWriteTimeUtc -join ' '
+    $file = [IO.File]::Open("$App\createdump.exe", 'Open', 'Read', 'None')
+    try { $code = Run-Setup $Setup 'update-locked.log' } finally { $file.Dispose() }
+    Assert ($code -ne 0) 'setup reported success'
+    Assert ($before -eq ((Get-FileHash "$App\coreclr.dll").Hash, (Get-Item "$App\coreclr.dll").LastWriteTimeUtc -join ' ')) 'setup replaced some of the files'
+    WaitFor { $p = App-Process; $p -and $p.Id -ne $old } 20 'the old version to start again' | Out-Null
+}
+
+Check 'Setup refuses the folder of another .NET program' {
+    $dir = "$env:TEMP\Other Program"
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    'not ours' | Set-Content "$dir\coreclr.dll"
+    Assert ((Run-Setup $Setup 'other-program.log' @("/DIR=`"$dir`"")) -ne 0) 'setup reported success'
+    Assert (@(Get-ChildItem $dir).Count -eq 1 -and (Get-Content "$dir\coreclr.dll") -eq 'not ours') 'the other program was changed'
+}
+
 Check 'Exits on request' {
     Start-Sleep 5
     Assert ((Run-App '--exit') -eq 0) 'the request reported a failure'
