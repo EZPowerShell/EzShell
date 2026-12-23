@@ -889,10 +889,18 @@ internal sealed class InputHooks : IDisposable
             return;
         }
         // Replay it (marked, so this hook lets it through). The button-up, if it has not come yet, passes normally.
+        // The hook gets the button after "swap left and right" was applied, SendInput the one before it: ask for the
+        // physical button, or left-handed users would get a right click. And the click belongs where it was made: if
+        // the pointer has moved on meanwhile, go back for it and return (also right for a drag that has started).
         try
         {
-            var inputs = new List<INPUT>(2) { MakeMouse(MOUSEEVENTF_LEFTDOWN) };
-            if (_heldUp) inputs.Add(MakeMouse(MOUSEEVENTF_LEFTUP));
+            bool swapped = GetSystemMetrics(SM_SWAPBUTTON) != 0;
+            bool moved = GetCursorPos(out var cur) && (cur.X != _heldPt.X || cur.Y != _heldPt.Y);
+            var inputs = new List<INPUT>(4);
+            if (moved) inputs.Add(MakeMouseMove(_heldPt));
+            inputs.Add(MakeMouse(swapped ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_LEFTDOWN));
+            if (_heldUp) inputs.Add(MakeMouse(swapped ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_LEFTUP));
+            if (moved) inputs.Add(MakeMouseMove(cur));
             uint sent = SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<INPUT>());
             if (sent != inputs.Count && _injectErrors++ < 10)
                 LogLater($"SendInput(click) sent {sent} of {inputs.Count} events: {Marshal.GetLastWin32Error()}");
@@ -914,6 +922,22 @@ internal sealed class InputHooks : IDisposable
         type = INPUT_MOUSE,
         U = new InputUnion { mi = new MOUSEINPUT { dwFlags = flags, dwExtraInfo = Marker } },
     };
+
+    /// <summary>Moves the pointer to a screen position (physical pixels, any monitor).</summary>
+    private static INPUT MakeMouseMove(POINT pt)
+    {
+        var i = MakeMouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK);
+        i.U.mi.dx = ToAbsolute(pt.X, GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN));
+        i.U.mi.dy = ToAbsolute(pt.Y, GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        return i;
+    }
+
+    /// <summary>
+    /// A pixel as SendInput's absolute coordinate (0..65535 across the virtual screen). Rounded up, because Windows
+    /// rounds down when it converts back.
+    /// </summary>
+    internal static int ToAbsolute(int pixel, int origin, int size) =>
+        size <= 0 ? 0 : (int)(((long)(pixel - origin) * 65536 + size - 1) / size);
 
     /// <summary>
     /// Watchdog tick (every few seconds, hook thread): runs the hooks' decision code once with an input nobody
