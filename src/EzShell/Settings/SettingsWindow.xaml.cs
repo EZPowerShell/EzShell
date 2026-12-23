@@ -52,10 +52,14 @@ public partial class SettingsWindow : Window
         new(RightItemMode.Link, "Link"), new(RightItemMode.Menu, "Menu"), new(RightItemMode.Hidden, "Hidden"),
     };
 
+    /// <summary>For items with nothing to list: the Start menu shows them as a link even when set to Menu.</summary>
+    private static readonly Choice[] ItemModesWithoutMenu =
+        ItemModes.Where(c => !Equals(c.Value, RightItemMode.Menu)).ToArray();
+
     private static readonly (string Id, string Label)[] RightItems =
     {
         ("UserFolder", "Personal folder"), ("Documents", "Documents"), ("Pictures", "Pictures"), ("Music", "Music"),
-        ("Videos", "Videos"), ("Downloads", "Downloads"), ("Computer", "Computer"), ("Network", "Network"),
+        ("Videos", "Videos"), ("Downloads", "Downloads"), ("Computer", "This PC"), ("Network", "Network"),
         ("ControlPanel", "Control Panel"), ("Settings", "Settings"), ("DevicesAndPrinters", "Devices and Printers"),
         ("DefaultPrograms", "Default Programs"), ("Run", "Run"),
     };
@@ -340,7 +344,7 @@ public partial class SettingsWindow : Window
                 string id = RightItems[i++].Id;
                 if (child is SettingRow { Content: ComboBox { IsDropDownOpen: false } cb })
                 {
-                    var mode = _settings.StartMenu.RightColumn.TryGetValue(id, out var m) ? m : RightItemMode.Hidden;
+                    var mode = ShownMode(id);
                     if (!Equals(cb.SelectedValue, mode)) cb.SelectedValue = mode;
                 }
             }
@@ -774,7 +778,6 @@ public partial class SettingsWindow : Window
             StartOffNote.Visibility = sm.Enabled ? Visibility.Collapsed : Visibility.Visible;
             RowRecentCount.IsEnabled = sm.ShowRecentPrograms;
             RowFoldersFirst.IsEnabled = sm.ShowAllPrograms;
-            RowSearchSettings.IsEnabled = sm.ShowSearchBox;
             RowPowerAction.IsEnabled = sm.ShowPowerButton;
             RowMiddleMute.IsEnabled = tb.WheelVolume != WheelVolumeMode.Off;
             RowTint.IsEnabled = tb.Appearance != TaskbarAppearance.Default;
@@ -809,16 +812,23 @@ public partial class SettingsWindow : Window
 
     // ---------- right column ----------
 
+    private RightItemMode ShownMode(string id)
+    {
+        var mode = _settings.StartMenu.RightColumn.TryGetValue(id, out var m) ? m : RightItemMode.Hidden;
+        return mode == RightItemMode.Menu && !CanBeMenu(id) ? RightItemMode.Link : mode;
+    }
+
+    private static bool CanBeMenu(string id) => RightColumnItems.All.Any(d => d.Id == id && d.SupportsMenu);
+
     private void BuildRightColumn()
     {
         RightColumnList.Children.Clear();
         foreach (var (id, label) in RightItems)
         {
-            var mode = _settings.StartMenu.RightColumn.TryGetValue(id, out var m) ? m : RightItemMode.Hidden;
             var cb = new ComboBox
             {
-                MinWidth = 130, ItemsSource = ItemModes, SelectedValuePath = "Value", DisplayMemberPath = "Label",
-                SelectedValue = mode,
+                MinWidth = 130, ItemsSource = CanBeMenu(id) ? ItemModes : ItemModesWithoutMenu,
+                SelectedValuePath = "Value", DisplayMemberPath = "Label", SelectedValue = ShownMode(id),
             };
             string key = id;
             cb.SelectionChanged += (_, _) =>
@@ -930,15 +940,13 @@ public partial class SettingsWindow : Window
         {
             if (PageStart.Visibility != Visibility.Visible && PreviewHost.Child != null) return; // refreshed when shown
             var sm = _settings.StartMenu;
-            bool dark = sm.Theme == MenuThemeMode.Dark || (sm.Theme == MenuThemeMode.Auto && IsDarkTheme());
             double k = sm.Size switch { MenuSize.Compact => 0.85, MenuSize.Large => 1.15, _ => 1.0 };
-            var accent = AccentColor();
-            Color bg = dark ? Color.FromRgb(0x20, 0x20, 0x20) : Color.FromRgb(0xF7, 0xF7, 0xF7);
-            Color right = dark ? Color.FromRgb(0x2D, 0x2D, 0x2D) : Color.FromRgb(0xE6, 0xEA, 0xF0);
-            if (sm.UseAccentColor) right = Blend(right, accent, dark ? 0.35 : 0.25);
-            var text = Brush(dark ? Colors.White : Color.FromRgb(0x1A, 0x1A, 0x1A));
-            var subtle = Brush(dark ? Color.FromRgb(0xA0, 0xA0, 0xA0) : Color.FromRgb(0x66, 0x66, 0x66));
-            var line = Brush(dark ? Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x20, 0, 0, 0));
+            // The menu's own colours, so the preview can't show something the menu doesn't do.
+            var look = MenuTheme.Create(sm, translucent: false);
+            var accent = look.HighContrast ? look.Accent : AccentColor();
+            var text = look.Foreground;
+            var subtle = look.SecondaryForeground;
+            var line = look.Separator;
             double font = 11 * k, icon = (sm.LargeIcons ? 18 : 12) * k;
 
             TextBlock Txt(string s, System.Windows.Media.Brush fg, double size, bool bold = false) => new()
@@ -966,9 +974,9 @@ public partial class SettingsWindow : Window
             {
                 var search = new Border
                 {
-                    BorderBrush = line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4),
-                    Background = Brush(dark ? Color.FromRgb(0x2B, 0x2B, 0x2B) : Colors.White), Padding = new Thickness(6 * k, 3 * k, 6 * k, 3 * k),
-                    Child = Txt("Search programs and files", subtle, font), Margin = new Thickness(0, 4 * k, 0, 0),
+                    BorderBrush = look.SearchBorder, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4),
+                    Background = look.SearchBackground, Padding = new Thickness(6 * k, 3 * k, 6 * k, 3 * k),
+                    Child = Txt(sm.SearchIncludesSettings ? "Search programs and settings" : "Search programs", subtle, font), Margin = new Thickness(0, 4 * k, 0, 0),
                 };
                 DockPanel.SetDock(search, Dock.Bottom);
                 left.Children.Add(search);
@@ -988,7 +996,19 @@ public partial class SettingsWindow : Window
             if (sm.ShowPinned && recent > 0) list.Children.Add(Separator());
             var names = new[] { "Notepad", "Calculator", "Paint", "Photos", "Terminal" };
             for (int i = 0; i < recent; i++) list.Children.Add(Item(names[i]));
-            if (list.Children.Count == 0) list.Children.Add(Txt("(empty)", subtle, font));
+            if (list.Children.Count > 0)
+            {
+                // One selected item, which is where the accent colour goes.
+                var first = list.Children[0];
+                list.Children.RemoveAt(0);
+                if (first is Panel { Children: [.., TextBlock label] } && look.HoverForeground is { } on) label.Foreground = on;
+                list.Children.Insert(0, new Border
+                {
+                    Background = look.Hover, BorderBrush = look.HoverOutline, BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(3), Margin = new Thickness(-4, 0, -4, 0), Padding = new Thickness(3, 0, 3, 0), Child = first,
+                });
+            }
+            else list.Children.Add(Txt("(empty)", subtle, font));
             DockPanel.SetDock(list, Dock.Top);
             left.Children.Add(list);
 
@@ -1000,6 +1020,7 @@ public partial class SettingsWindow : Window
                 var btn = new Border
                 {
                     BorderBrush = line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4),
+                    Background = look.PowerBackground,
                     Padding = new Thickness(8 * k, 3 * k, 8 * k, 3 * k), HorizontalAlignment = HorizontalAlignment.Right,
                     Child = Txt(power + "  ▸", text, font), Margin = new Thickness(0, 4 * k, 0, 0),
                 };
@@ -1041,7 +1062,7 @@ public partial class SettingsWindow : Window
             var grid = new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.25, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var rightBorder = new Border { Background = Brush(right), CornerRadius = new CornerRadius(0, 7, 7, 0), Child = rightPanel };
+            var rightBorder = new Border { Background = look.RightBackground, CornerRadius = new CornerRadius(0, 7, 7, 0), Child = rightPanel };
             Grid.SetColumn(rightBorder, 1);
             grid.Children.Add(left);
             grid.Children.Add(rightBorder);
@@ -1049,7 +1070,7 @@ public partial class SettingsWindow : Window
             PreviewHost.Child = new Border
             {
                 Width = 320 * k, Height = 330 * k, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
-                BorderBrush = line, Background = Brush(bg), Opacity = sm.UseTranslucency ? 0.93 : 1.0, Child = grid,
+                BorderBrush = line, Background = look.LeftBackground, Opacity = sm.UseTranslucency && !look.HighContrast ? 0.93 : 1.0, Child = grid,
                 ClipToBounds = true,
             };
         }
