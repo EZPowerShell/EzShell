@@ -119,7 +119,8 @@ function CloseMenu {
 $VK = @{ Win = 0x5B; Esc = 0x1B; Down = 0x28; Enter = 0x0D; E = 0x45 }
 
 # ---------- a value some other tool set, which EzShell must never touch unasked ----------
-New-Item -Force $ExplorerKey | Out-Null
+# Not New-Item -Force: that empties a registry key that is already there.
+if (-not (Test-Path $ExplorerKey)) { New-Item $ExplorerKey | Out-Null }
 Set-ItemProperty $ExplorerKey AltTabSettings 3 -Type DWord
 
 Check 'Desktop is usable for testing' {
