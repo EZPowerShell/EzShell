@@ -341,14 +341,8 @@ internal static class Native
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
 
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    public static extern bool IsZoomed(IntPtr hWnd);
-
-    public const int GWL_STYLE = -16;
     public const int GWL_EXSTYLE = -20;
     public const long WS_EX_LAYOUTRTL = 0x00400000;
-    public const long WS_CAPTION = 0x00C00000;
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
     public static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
@@ -366,10 +360,8 @@ internal static class Native
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool IsIconic(IntPtr hWnd);
 
-    // SHQueryUserNotificationState results (QUERY_USER_NOTIFICATION_STATE).
-    public const int QUNS_BUSY = 2;                    // a full-screen app is in front (or presentation settings)
-    public const int QUNS_RUNNING_D3D_FULL_SCREEN = 3; // exclusive-mode Direct3D full screen
-    public const int QUNS_PRESENTATION_MODE = 4;
+    // SHQueryUserNotificationState result (QUERY_USER_NOTIFICATION_STATE): exclusive-mode Direct3D full screen.
+    public const int QUNS_RUNNING_D3D_FULL_SCREEN = 3;
 
     [DllImport("shell32.dll")]
     public static extern int SHQueryUserNotificationState(out int pquns);

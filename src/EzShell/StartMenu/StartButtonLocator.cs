@@ -619,49 +619,37 @@ internal sealed class StartButtonLocator : IDisposable
     /// <summary>
     /// True when a full-screen window (game, video, presentation) covers the monitor that contains
     /// <paramref name="pt"/>, so a click there belongs to it and not to the taskbar under it. Window manager
-    /// reads only (no window messages, no shell calls), so it is safe in the low-level mouse hook. Three signals:
+    /// reads only (no window messages, no shell calls), so it is safe in the low-level mouse hook. Two signals:
     /// <list type="number">
     /// <item>Z-order: a window that covers the whole monitor sits above <paramref name="taskbar"/>. Windows lowers
     /// the taskbar under a full-screen window, so this works whichever window has focus (video on a second monitor
-    /// while you work on the first, a browser's full-screen video) and needs no foreground or style guessing.
-    /// A maximized window with an auto-hide taskbar stays below the topmost taskbar, so it does not count.</item>
+    /// while you work on the first, a browser's full-screen video). A window that covers the monitor but is below
+    /// the taskbar doesn't count, whatever it looks like: an auto-hide taskbar slides in over a maximized window,
+    /// title bar or not, and the click lands on the taskbar.</item>
     /// <item>Windows' own verdict (SHQueryUserNotificationState, refreshed when the pointer reaches a taskbar):
-    /// busy / exclusive Direct3D / presentation, for the foreground window on this monitor.</item>
-    /// <item>The foreground window covers the monitor and has no caption (borderless players and games).</item>
+    /// exclusive Direct3D for the foreground window on this monitor.</item>
     /// </list>
     /// </summary>
     internal static bool IsFullScreenOver(POINT pt, IntPtr taskbar)
     {
         IntPtr mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
         if (!TryGetMonitorInfo(mon, out var mi)) return false;
-        var m = mi.rcMonitor;
-
-        if (taskbar != IntPtr.Zero && IsCoveredInZOrder(taskbar, m)) return true;
 
         IntPtr fg = GetForegroundWindow();
-        if (fg == IntPtr.Zero || fg == taskbar || IsShellSurface(GetClassName(fg))) return false;
-        if (MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST) != mon) return false;
-        int quns = RecentNotificationState();
-        if (quns == QUNS_RUNNING_D3D_FULL_SCREEN) return true;
-        if (!GetWindowRect(fg, out var r) || !Covers(r, m)) return false;
-        if (quns is QUNS_BUSY or QUNS_PRESENTATION_MODE) return true;
-        // A maximized window with a caption covers the whole monitor when the taskbar auto-hides; not full screen.
-        // Captionless maximized windows are how many players and games go full screen: keep treating those as such.
-        if (IsZoomed(fg) && (GetWindowLongPtr(fg, GWL_STYLE).ToInt64() & WS_CAPTION) == WS_CAPTION) return false;
-        return true;
+        if (IsCoveredInZOrder(taskbar, mi.rcMonitor, fg)) return true;
+        return fg != IntPtr.Zero && fg != taskbar && RecentNotificationState() == QUNS_RUNNING_D3D_FULL_SCREEN
+            && !IsShellSurface(GetClassName(fg)) && MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST) == mon;
     }
 
     /// <summary>
     /// The taskbar at <paramref name="pt"/> is hidden (cloaked) or below a window that covers its whole monitor.
-    /// The z-order part of <see cref="IsFullScreenOver"/> only, for input aimed at a taskbar that is shown (wheel
-    /// volume): the foreground guesses there would also count a maximized caption-less window (many modern apps)
-    /// with an auto-hide taskbar slid in over it, although the pointer is plainly on the taskbar.
+    /// For input that doesn't need the window in front to be judged more strictly (wheel volume).
     /// </summary>
     internal static bool IsTaskbarCovered(POINT pt, IntPtr taskbar)
     {
         if (IsCloaked(taskbar)) return true;
         IntPtr mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
-        return TryGetMonitorInfo(mon, out var mi) && IsCoveredInZOrder(taskbar, mi.rcMonitor);
+        return TryGetMonitorInfo(mon, out var mi) && IsCoveredInZOrder(taskbar, mi.rcMonitor, IntPtr.Zero);
     }
 
     private static bool Covers(RECT r, RECT m) =>
@@ -677,9 +665,10 @@ internal sealed class StartButtonLocator : IDisposable
     /// Walks the windows above the taskbar in z-order (bounded) and looks for one that covers the whole monitor
     /// and takes clicks. Skipped: hidden, minimized and cloaked windows, click-through and layered overlays (FPS
     /// counters, recording/game-bar overlays), non-activatable windows, and Explorer's and EzShell's own windows,
-    /// so shell surfaces that span the screen can never disable the Start button.
+    /// so shell surfaces that span the screen can never disable the Start button. Of those, only EzShell's windows
+    /// and the desktop are skipped for <paramref name="foreground"/>: a layered game that has the focus is in use.
     /// </summary>
-    private static bool IsCoveredInZOrder(IntPtr taskbar, RECT m)
+    private static bool IsCoveredInZOrder(IntPtr taskbar, RECT m, IntPtr foreground)
     {
         GetWindowThreadProcessId(taskbar, out uint explorerPid);
         IntPtr h = GetWindow(taskbar, GW_HWNDPREV);
@@ -687,11 +676,12 @@ internal sealed class StartButtonLocator : IDisposable
         {
             if (!IsWindowVisible(h) || IsIconic(h)) continue;
             if (!GetWindowRect(h, out var r) || !Covers(r, m)) continue;
+            GetWindowThreadProcessId(h, out uint pid);
+            if (pid == s_ownPid || IsShellSurface(GetClassName(h))) continue;
+            if (h == foreground) return true;
             long ex = GetWindowLongPtr(h, GWL_EXSTYLE).ToInt64();
             if ((ex & (WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE)) != 0) continue;
-            GetWindowThreadProcessId(h, out uint pid);
-            if (pid == explorerPid || pid == s_ownPid) continue;
-            if (IsShellSurface(GetClassName(h))) continue;
+            if (pid == explorerPid) continue;
             if (IsCloaked(h)) continue;
             return true;
         }

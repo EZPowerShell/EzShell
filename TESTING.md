@@ -53,7 +53,7 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] Dark mode, light mode and accent colour look right. With **Translucent background** on, the menu is see-through, not black.
 - [ ] Clicking outside the menu, or switching apps, closes it.
 - [ ] Two monitors (if you have them): the menu opens on the monitor you clicked, and icons are sharp on both.
-- [ ] Turn on taskbar auto-hide in Windows Settings: clicking Start still opens the classic menu, including when a maximized window is open. With the menu size **Large**, the Start button stays uncovered.
+- [ ] Turn on taskbar auto-hide in Windows Settings: clicking Start still opens the classic menu, including over a maximized window, with and without a normal title bar. With the menu size **Large**, the Start button stays uncovered.
 - [ ] Swap the mouse buttons in Windows Settings: clicking Search and the first app next to Start still works, also when you move away quickly.
 - [ ] Restart the graphics driver (**Win+Ctrl+Shift+B**) and reconnect over Remote Desktop: the menu still draws.
 - [ ] Tray icon → **Restart Explorer**: the menu and tray icon keep working. Do it again and choose **Exit EzShell** at once: Win opens Windows' own Start straight away.
