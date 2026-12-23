@@ -511,13 +511,17 @@ public partial class App : Application
     private static bool HandOverToNormalCopy(bool showSettings)
     {
         if (!IsElevatedThroughUac() || IsInstanceRunning()) return false;
-        if (Native.FindWindow("Shell_TrayWnd", null) == IntPtr.Zero) return false; // no Explorer to ask: this would start one as administrator
+        IntPtr taskbar = Native.FindWindow("Shell_TrayWnd", null);
+        if (taskbar == IntPtr.Zero) return false; // no Explorer to ask: this would start one as administrator
+        if (IsElevated(taskbar) == true) return false; // Explorer has administrator rights itself: it can't give lower ones
         using var handover = CreateEvent(HandoverEventName, out bool first);
-        if (!first) return false; // started by a copy that is handing over: Explorer has administrator rights itself
         try
         {
+            // Only the first of several copies asks Explorer; the others wait for the same new copy. One of them can be
+            // that new copy, when Explorer's rights couldn't be read and it has administrator rights after all: then
+            // the first copy stops waiting before this one does, and carries on.
             string explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-            using (Process.Start(new ProcessStartInfo(explorer, $"\"{Environment.ProcessPath}\"") { UseShellExecute = false })) { }
+            if (first) using (Process.Start(new ProcessStartInfo(explorer, $"\"{Environment.ProcessPath}\"") { UseShellExecute = false })) { }
             for (long start = Environment.TickCount64; Environment.TickCount64 - start < StartWait.TotalMilliseconds;)
             {
                 Thread.Sleep(100);
@@ -532,14 +536,23 @@ public partial class App : Application
         return false;
     }
 
-    private static bool IsElevatedThroughUac()
+    private static bool IsElevatedThroughUac() =>
+        ReadToken(Native.GetCurrentProcess(), Native.TokenElevationType) == Native.TokenElevationTypeFull;
+
+    /// <summary>Whether the program a window belongs to runs as administrator; null when that can't be read.</summary>
+    private static bool? IsElevated(IntPtr window)
     {
-        if (!Native.OpenProcessToken(Native.GetCurrentProcess(), Native.TOKEN_QUERY, out IntPtr token)) return false;
-        try
-        {
-            return Native.GetTokenInformation(token, Native.TokenElevationType, out int type, sizeof(int), out _)
-                && type == Native.TokenElevationTypeFull;
-        }
+        Native.GetWindowThreadProcessId(window, out uint pid);
+        IntPtr process = Native.OpenProcess(Native.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (process == IntPtr.Zero) return null;
+        try { return ReadToken(process, Native.TokenElevation) is { } elevated ? elevated != 0 : null; }
+        finally { Native.CloseHandle(process); }
+    }
+
+    private static int? ReadToken(IntPtr process, int what)
+    {
+        if (!Native.OpenProcessToken(process, Native.TOKEN_QUERY, out IntPtr token)) return null;
+        try { return Native.GetTokenInformation(token, what, out int value, sizeof(int), out _) ? value : null; }
         finally { Native.CloseHandle(token); }
     }
 
