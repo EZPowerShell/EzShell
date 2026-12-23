@@ -302,7 +302,7 @@ public partial class App : Application
         var menu = new WinForms.ContextMenuStrip();
         menu.Items.Add("Open Start menu", null, (_, _) => _startMenu?.Toggle());
         menu.Items.Add("Settings…", null, (_, _) => ShowSettings());
-        menu.Items.Add("Restart Explorer", null, (_, _) => RestartExplorer());
+        menu.Items.Add("Restart Explorer", null, (_, _) => AskToRestartExplorer());
         _updateMenuItem = new WinForms.ToolStripMenuItem("Install update", null, (_, _) => _ = InstallUpdateAsync()) { Visible = false };
         menu.Items.Add(_updateMenuItem);
         menu.Items.Add(new WinForms.ToolStripSeparator());
@@ -388,10 +388,25 @@ public partial class App : Application
         _trayIconTimer?.Stop();
     }
 
+    private bool _askingToRestartExplorer;
+
+    private void AskToRestartExplorer()
+    {
+        // The tray menu still works while the question is open or Explorer is restarting: ignore a second click.
+        if (_askingToRestartExplorer || !_explorerRestart.IsCompleted) return;
+        _askingToRestartExplorer = true;
+        try
+        {
+            var answer = MessageBox.Show("Restart Explorer now?\n\nThe taskbar disappears for a moment, and open File Explorer windows will close.",
+                "EzShell", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (answer == MessageBoxResult.Yes) RestartExplorer();
+        }
+        finally { _askingToRestartExplorer = false; }
+    }
+
     /// <summary>Not on the UI thread: it takes seconds, and the menu and the tray icon would freeze meanwhile.</summary>
     private void RestartExplorer()
     {
-        if (!_explorerRestart.IsCompleted) return;
         _explorerRestart = Task.Run(() =>
         {
             ShellEnvironment.Refresh(); // Explorer may be started from here and then passes our variables on
