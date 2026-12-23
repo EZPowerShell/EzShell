@@ -324,11 +324,12 @@ function Click-StartOver([string] $Kind) {
         [Taskbar]::Focus($w)
         Start-Sleep 2
         Write-Host "      $Kind, pointer away: $([Taskbar]::State($w)); foreground: $([Input]::Foreground())"
-        $x = (StartButton).X; $y = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height - 1
+        # To the bottom edge first, so an auto-hide taskbar slides in. Windows hides the button from us before that.
+        $x = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width - 300; $y = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height - 1
         foreach ($i in 40, 20, 8, 3, 1, 0) { [Input]::Move($x, $y - $i); Start-Sleep -Milliseconds 30 }
         Start-Sleep -Milliseconds 1200
-        $at = StartButton
-        $at.Y = [Math]::Min($at.Y, $y - 23) # below the screen while the taskbar is hidden
+        $at = if ([Taskbar]::Shown -gt 20) { StartButton } else { $LastStart } # it stayed hidden: a full-screen window
+        $script:LastStart = $at
         [Input]::Move($at.X, $at.Y)
         Start-Sleep -Milliseconds 300
         Write-Host "      $Kind, pointer on Start at $($at.X),$($at.Y): $([Taskbar]::State($w)); foreground: $([Input]::Foreground())"
@@ -437,8 +438,9 @@ Check 'An update that is blocked halfway puts the old version back' {
         # The last file Setup has to write.
         $file = [IO.File]::Open("$App\wpfgfx_cor3.dll", 'CreateNew', 'ReadWrite', 'None')
         $script:second = Run-Setup $Setup 'update-second.log'
-        Start-Sleep 12
-        $file.Dispose()
+        # Hold it until Setup gives up. How long copying takes before that differs a lot.
+        try { WaitFor { (Get-Content "$Out\update-halfway.log" -Raw) -match 'Rolling back changes' } 90 'setup to give up' | Out-Null }
+        finally { $file.Dispose() }
     }
     Assert ($code -ne 0) 'setup reported success'
     Assert ($second -ne 0) 'a second setup ran at the same time'
