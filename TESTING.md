@@ -14,6 +14,7 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] After installing and after every restart of EzShell or Windows, no Windows setting has changed by itself.
 - [ ] Sign out and back in: EzShell starts by itself (tray icon is there).
 - [ ] Start EzShell again from the Start menu shortcut while it's already running: the settings window opens, and there's no second tray icon.
+- [ ] Run EzShell as administrator: it restarts with normal rights, and programs opened from the menu don't run as administrator.
 - [ ] Install a newer build over it: the old copy closes, the new one starts, and your settings are kept.
 - [ ] Upgrading from an older build keeps your Start menu settings and shows no error about the old settings file.
 - [ ] **In-app update** (installed copy, a newer build published): **About → Check now** finds it, and about a minute after EzShell starts a tray notification announces it once. **Install** downloads it, EzShell closes, and the new version starts by itself with your settings kept. **About** then shows the new version.
@@ -31,7 +32,10 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] Win key shortcuts still work: **Win+E**, **Win+R**, **Win+D**, **Win+L**, **Win+Tab**, **Win+Shift+S**, **Win+Arrow** keys.
 - [ ] After **Win+L** and unlocking, typing normally doesn't trigger Win shortcuts (the Win key isn't stuck).
 - [ ] With an admin window in front (Task Manager, an admin terminal), Win shortcuts still work.
-- [ ] Open the menu and type straight away: search results appear, **Enter** launches the top one.
+- [ ] Press Win and type a program's name at once, without waiting for the menu: every letter reaches the search box, on the first open after EzShell starts and on later ones. **Enter** launches the top result.
+- [ ] Close the menu with Win, press Win again at once and type: it opens again. Press Win twice quickly: it ends up closed.
+- [ ] Filter Keys on, **Win+E** pressed slowly: File Explorer opens. Hold **Win+L**: after unlocking, no "l" was typed.
+- [ ] Leave EzShell idle for 10 minutes or more, then press Win: the classic menu opens.
 - [ ] Search `cmd`, `winword`, `7zip`, `vscode` (whatever you have installed): the right program appears. `uninstall` lists every uninstaller with its folder name.
 - [ ] Open a program from the menu while another window is maximized: it comes to the front.
 - [ ] **All Programs** lists your apps with proper names ("Windows Tools", not raw file names); folders expand and collapse.
@@ -40,11 +44,16 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] Right column links open the right places (Documents, Pictures, This PC, Control Panel, Settings, Run…).
 - [ ] An item set to **Menu** shows a submenu on hover; hovering another item closes it.
 - [ ] Keyboard: arrow keys move through the left column; **Tab** or **Right** moves to the right column; **Esc** closes a submenu, then the menu. **Home**, **End**, **Page Up** and **Page Down** work, and **Up** from the first item on the right reaches the account picture.
-- [ ] Power button: Sleep, Restart, Sign out, Lock and Shut down each work (save your work first).
+- [ ] Power button: Sleep, Restart, Sign out, Lock and Shut down each work (save your work first). Try Sleep on a laptop with Modern Standby and on an older PC. With hibernation turned off, **Hibernate** isn't listed.
+- [ ] Open a shortcut whose program is gone: a message appears and the menu still works.
+- [ ] Add a folder to your PATH, then open a terminal from the menu: it knows the folder.
 - [ ] Dark mode, light mode and accent colour look right. With **Translucent background** on, the menu is see-through, not black.
 - [ ] Clicking outside the menu, or switching apps, closes it.
 - [ ] Two monitors (if you have them): the menu opens on the monitor you clicked, and icons are sharp on both.
 - [ ] Turn on taskbar auto-hide in Windows Settings: clicking Start still opens the classic menu, including when a maximized window is open. With the menu size **Large**, the Start button stays uncovered.
+- [ ] Swap the mouse buttons in Windows Settings: clicking Search and the first app next to Start still works, also when you move away quickly.
+- [ ] Restart the graphics driver (**Win+Ctrl+Shift+B**) and reconnect over Remote Desktop: the menu still draws.
+- [ ] Tray icon → **Restart Explorer**: the menu and tray icon keep working.
 - [ ] Full-screen video or game: clicking the bottom-left corner doesn't open the menu.
 
 ## 3. Start menu options (each on and off)
@@ -114,5 +123,6 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 
 ## 9. Uninstall
 - [ ] **Settings → Apps → Installed apps → EzShell → Uninstall**: every Windows setting goes back to how it was, Explorer restarts, and the Win key and Start button are back to normal.
+- [ ] Uninstalling right after EzShell started works too: no copy keeps running.
 - [ ] The uninstaller asks whether to delete settings and logs; both answers work.
 - [ ] Nothing EzShell-related starts at the next sign-in.

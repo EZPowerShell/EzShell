@@ -1,3 +1,4 @@
+using EzShell.Core;
 using System.Globalization;
 using System.Windows.Controls;
 
@@ -10,5 +11,5 @@ namespace EzShell.Settings;
 public sealed class TintRule : ValidationRule
 {
     public override ValidationResult Validate(object? value, CultureInfo cultureInfo) =>
-        SettingsWindow.IsValidTint(value as string) ? ValidationResult.ValidResult : new ValidationResult(false, null);
+        TaskbarSettings.IsValidTint(value as string) ? ValidationResult.ValidResult : new ValidationResult(false, null);
 }

@@ -1121,7 +1121,7 @@ public partial class SettingsWindow : Window
     /// <summary>Leaving the box with a half-typed colour shows the one in use again (<see cref="TintRule"/> kept it).</summary>
     private void TintBox_LostFocus(object sender, RoutedEventArgs e)
     {
-        if (IsValidTint(TintBox.Text)) return;
+        if (TaskbarSettings.IsValidTint(TintBox.Text)) return;
         TintBox.GetBindingExpression(TextBox.TextProperty)?.UpdateTarget();
         ScreenReader.Say(this, "That wasn't a complete color. The tint color is still " + TintBox.Text + ".", "Tint");
     }
@@ -1130,7 +1130,7 @@ public partial class SettingsWindow : Window
     {
         try
         {
-            if (!IsValidTint(TintBox.Text))
+            if (!TaskbarSettings.IsValidTint(TintBox.Text))
             {
                 // ParseColor silently falls back to a default colour; show "invalid" instead of a misleading swatch.
                 TintSwatch.Background = Brushes.Transparent;
@@ -1145,9 +1145,6 @@ public partial class SettingsWindow : Window
         }
         catch { }
     }
-
-    internal static bool IsValidTint(string? text) =>
-        text != null && System.Text.RegularExpressions.Regex.IsMatch(text.Trim(), "^#?([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$");
 
     /// <summary>Returns a user-facing problem with the settings, or null when they are safe to save and apply.</summary>
     private static string? Validate(AppSettings s)
@@ -1168,7 +1165,7 @@ public partial class SettingsWindow : Window
             return "The pinned programs list is missing.";
         if (sm.RightColumn == null || sm.RightColumn.Values.Any(v => !Enum.IsDefined(v)))
             return "The Start menu right column has invalid entries.";
-        if (!IsValidTint(tb.TintColor))
+        if (!TaskbarSettings.IsValidTint(tb.TintColor))
             return "The taskbar tint color must look like #AARRGGBB (or #RRGGBB).";
         return null;
     }

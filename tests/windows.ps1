@@ -90,7 +90,7 @@ function Run-Setup([string] $File, [string] $Log, [string[]] $More = @()) {
     Assert ($p.WaitForExit(180000)) 'setup did not finish in 3 minutes'
     $p.ExitCode
 }
-function Run-App([string] $Arguments, [int] $Seconds = 25) {
+function Run-App([string] $Arguments, [int] $Seconds = 45) {
     $p = Start-Process $Exe -ArgumentList $Arguments -PassThru
     if (-not $p.WaitForExit($Seconds * 1000)) { $p.Kill(); throw "EzShell.exe $Arguments did not exit in $Seconds s" }
     $p.ExitCode

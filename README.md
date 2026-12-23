@@ -48,6 +48,9 @@ Taskbar labels and icon sizes, Windows 7 tray, restyled Explorer command bar and
 ## Troubleshooting
 
 - The log is at `%AppData%\EzShell\ezshell.log` (**About → Open log folder**).
+- Windows' own Start still opens when you tap Start with touch or a pen, use the Win key on the on-screen keyboard, or press Win while a program running as administrator is in front.
+- **Sleep** and **Hibernate** appear only if your PC supports them. If your power button is set to one it can't do, it shows **Shut down**.
+- If you start EzShell as administrator, it restarts itself with normal rights.
 - If the Win key or Start button stops opening the menu, right-click the tray icon and choose **Exit EzShell**: Windows' own Start comes back at once.
 - To uninstall, go to **Settings → Apps → Installed apps → EzShell → Uninstall**.
 

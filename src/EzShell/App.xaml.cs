@@ -112,8 +112,7 @@ public partial class App : Application
 
         if (args.Contains("--restore"))
         {
-            SignalIfExists(ExitEventName);
-            WaitForRunningInstanceToExit();
+            bool stopped = WaitForRunningInstanceToExit();
             bool restored = false;
             try
             {
@@ -124,7 +123,7 @@ public partial class App : Application
             {
                 Log.Error("Restore failed", ex);
             }
-            Shutdown(restored ? 0 : 1); // the uninstaller tells the user when it isn't 0
+            EndProcess(stopped && restored ? 0 : 1); // the uninstaller tells the user when it isn't 0
             return;
         }
 
