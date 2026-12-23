@@ -18,13 +18,7 @@ public static class LegacyMigration
         {
             var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             var oldDir = Path.Combine(appData, OldName);
-            if (Directory.Exists(oldDir) && !Directory.Exists(AppSettings.DataDir))
-            {
-                Directory.Move(oldDir, AppSettings.DataDir);
-                var oldLog = Path.Combine(AppSettings.DataDir, "shellrevive.log");
-                if (File.Exists(oldLog)) File.Move(oldLog, Path.Combine(AppSettings.DataDir, "ezshell.log"), overwrite: true);
-                Log.Info($"Migrated data from {oldDir}");
-            }
+            if (MoveData(oldDir, AppSettings.DataDir)) Log.Info($"Migrated data from {oldDir}");
         }
         catch (Exception ex)
         {
@@ -56,5 +50,30 @@ public static class LegacyMigration
         {
             Log.Error("Removing the old ShellRevive autostart entry failed", ex);
         }
+    }
+
+    /// <summary>
+    /// Moves every file that EzShell doesn't have yet. Whether its folder exists says nothing: it does as soon as one
+    /// line was written to the log. Returns true when something was moved.
+    /// </summary>
+    internal static bool MoveData(string oldDir, string newDir)
+    {
+        if (!Directory.Exists(oldDir)) return false;
+        Directory.CreateDirectory(newDir);
+        bool moved = false;
+        foreach (var file in Directory.GetFiles(oldDir))
+        {
+            string name = Path.GetFileName(file);
+            var target = Path.Combine(newDir, name == "shellrevive.log" ? "ezshell.log.old" : name);
+            if (File.Exists(target)) continue;
+            try
+            {
+                SafeFile.Retry(1, () => { File.Move(file, target); return true; });
+                moved = true;
+            }
+            catch (Exception ex) { Log.Error($"Moving {file} failed", ex); }
+        }
+        if (!Directory.EnumerateFileSystemEntries(oldDir).Any()) Directory.Delete(oldDir);
+        return moved;
     }
 }
