@@ -516,7 +516,7 @@ function Open-MenuAfter([string] $Flyout, $At, [switch] $StillOpen, [string] $Ke
     Start-Sleep 1
     $stays = [Input]::Foreground() -like 'EzShell|*'
     Shot "05-$name"
-    Write-Host "      ${name}: menu opened $opened, stays $stays; foreground before: $before, after: $([Input]::Foreground())"
+    Write-Host "      ${name}: menu opened $opened, stays $stays, visible $([bool](Window 'Start*')); foreground before: $before, after: $([Input]::Foreground())"
     [Input]::Tap($VK.Esc); Start-Sleep -Milliseconds 500
     [Input]::Move(300, 200)
     try { CloseMenu } catch { [Input]::Click(); Start-Sleep 1 }
@@ -545,14 +545,15 @@ Check 'Shift opens the Start menu of Windows' {
 
 Check 'The menu opens after and over Windows Search and Start' {
     $at = StartButton # once: Windows hides it from us while Search is open and for a while after
-    $wrong = @(
+    $wrong = @(foreach ($round in 1..$(if ($Only) { 5 } else { 1 })) { # what happens depends on timing
         foreach ($s in 0, 1, 3) { if (-not (Open-MenuAfter 'Search' $at -After $s)) { "a click $s s after Search was closed" } }
         if (-not (Open-MenuAfter 'Search' $at -StillOpen)) { 'a click while Search is open' }
         if (-not (Open-MenuAfter 'Search' $at -StillOpen -Key 'Win')) { 'the Win key while Search is open' }
         if (-not (Open-MenuAfter 'Search' $at -StillOpen -Key 'Ctrl+Esc')) { 'Ctrl+Esc while Search is open' }
         if (-not (Open-MenuAfter 'Start' $at -StillOpen)) { "a click while Windows' Start is open" }
         if (-not (Open-MenuAfter 'Start' $at -StillOpen -Key 'Win')) { "the Win key while Windows' Start is open" }
-    )
+    })
+    (Log-Text) -split "`r?`n" | Where-Object { $_ -match 'focus|foreground|took too long' } | ForEach-Object { Write-Host "      | $_" }
     Assert (-not $wrong) "no menu that can be typed in after: $($wrong -join '; ')"
 }
 

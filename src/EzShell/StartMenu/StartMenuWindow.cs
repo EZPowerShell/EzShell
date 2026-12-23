@@ -261,6 +261,28 @@ internal sealed class StartMenuWindow : Window
         _shownInput = LastInputTime();
         _regrabs = 0;
         _visibilityChanged(IsVisible);
+        KeepFocus();
+    }
+
+    /// <summary>
+    /// Windows can move the focus on while the menu is opening, mostly because its Search or Start has just closed.
+    /// OnDeactivated ignores that phase, so look a few times shortly after: a menu without the focus can't be typed in,
+    /// and Esc doesn't close it.
+    /// </summary>
+    private async void KeepFocus()
+    {
+        long opened = _shownTick;
+        foreach (int ms in new[] { 1, 100, 250 })
+        {
+            await Task.Delay(ms);
+            if (!IsVisible || _hiding || _shownTick != opened) return;
+            if (GetForegroundWindow() == _hwnd) continue;
+            Log.Info("Another window has the focus right after the Start menu opened; taking it back");
+            bool taken = ForceForeground();
+            _shownInput = LastInputTime(); // the keys ForceForeground pressed are not user input
+            if (!taken) return;
+            FocusSearch();
+        }
     }
 
     /// <summary>
@@ -709,17 +731,17 @@ internal sealed class StartMenuWindow : Window
     }
 
     /// <summary>Makes the menu the foreground window so it receives typing.</summary>
-    private void ForceForeground()
+    private bool ForceForeground()
     {
-        if (_hwnd == IntPtr.Zero) return;
+        if (_hwnd == IntPtr.Zero) return false;
         try
         {
-            if (TakeForeground()) return;
+            if (TakeForeground()) return true;
             // Windows needs a moment after one of its own menus closed before it lets another window in front.
             if (CloseWindowsFlyout())
                 for (int i = 0; i < 8; i++)
                 {
-                    if (TakeForeground()) return;
+                    if (TakeForeground()) return true;
                     Thread.Sleep(50);
                 }
             Log.Warn("Could not bring the Start menu to the foreground");
@@ -728,6 +750,7 @@ internal sealed class StartMenuWindow : Window
         {
             Log.Error("ForceForeground failed", ex);
         }
+        return false;
     }
 
     private bool TakeForeground()
@@ -767,8 +790,8 @@ internal sealed class StartMenuWindow : Window
     /// </summary>
     private static bool CloseWindowsFlyout()
     {
-        IntPtr flyout = GetForegroundWindow();
-        if (flyout == IntPtr.Zero || GetClassName(flyout) != "Windows.UI.Core.CoreWindow") return false;
+        static bool IsOpen() => GetForegroundWindow() is var fg && fg != IntPtr.Zero && GetClassName(fg) == "Windows.UI.Core.CoreWindow";
+        if (!IsOpen()) return false;
         // Not with one of these still held, say from opening the menu with Ctrl+Esc: that would be another shortcut.
         bool Held() => IsKeyDown(VK_CONTROL) || IsKeyDown(VK_SHIFT) || IsKeyDown(VK_MENU) || IsKeyDown(VK_LWIN) || IsKeyDown(VK_RWIN);
         for (int i = 0; i < 25 && Held(); i++) Thread.Sleep(15);
@@ -778,7 +801,7 @@ internal sealed class StartMenuWindow : Window
             InputHooks.SendEscape();
             for (int i = 0; i < 25; i++)
             {
-                if (GetForegroundWindow() != flyout) return true;
+                if (!IsOpen()) return true;
                 Thread.Sleep(15);
             }
         }
