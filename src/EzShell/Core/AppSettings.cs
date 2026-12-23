@@ -119,6 +119,11 @@ public sealed class TaskbarSettings
     public WheelVolumeMode WheelVolume { get; set; } = WheelVolumeMode.Off;
     /// <summary>Middle-click on the taskbar's tray/clock area toggles mute. Only when WheelVolume is not Off.</summary>
     public bool MiddleClickMute { get; set; } = false;
+    /// <summary>
+    /// Hides the taskbar only while a window is maximized, by switching Windows' own auto-hide option on and off (the
+    /// one Windows value EzShell changes without a click, see TaskbarAutoHide).
+    /// </summary>
+    public bool AutoHideWhenMaximized { get; set; } = false;
 }
 
 /// <summary>

@@ -273,6 +273,7 @@ internal static class Native
     public const uint MONITOR_DEFAULTTONULL = 0;
     public const int MDT_EFFECTIVE_DPI = 0;
     public const uint GA_ROOT = 2;
+    public const uint GA_ROOTOWNER = 3;
 
     public static readonly IntPtr HWND_TOPMOST = new(-1);
     public const uint SWP_NOSIZE = 0x0001;
@@ -359,6 +360,10 @@ internal static class Native
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool IsIconic(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsZoomed(IntPtr hWnd);
 
     // SHQueryUserNotificationState result (QUERY_USER_NOTIFICATION_STATE): exclusive-mode Direct3D full screen.
     public const int QUNS_RUNNING_D3D_FULL_SCREEN = 3;

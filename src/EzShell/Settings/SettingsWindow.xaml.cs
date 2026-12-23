@@ -1559,6 +1559,7 @@ public partial class SettingsWindow : Window
             sm.Enabled = false;
             tb.WheelVolume = WheelVolumeMode.Off;
             tb.MiddleClickMute = false;
+            tb.AutoHideWhenMaximized = false;
             tb.Appearance = TaskbarAppearance.Default;
             return;
         }
@@ -1733,7 +1734,7 @@ public partial class SettingsWindow : Window
         {
             var ok = MessageBox.Show(this,
                 "This puts back every Windows value EzShell ever changed and restarts Explorer, which closes open File Explorer windows. " +
-                "EzShell's own features (the classic Start menu, taskbar volume and style) stay as they are.\n\nContinue?",
+                "EzShell's own features (the classic Start menu, and the options on the Taskbar page) stay as they are.\n\nContinue?",
                 "Restore all Windows defaults", MessageBoxButton.YesNo, MessageBoxImage.Warning);
             if (ok != MessageBoxResult.Yes || _busy) return;
             Commit();
@@ -1857,7 +1858,7 @@ public partial class SettingsWindow : Window
         sb.AppendLine($"Windows: {windows}");
         sb.AppendLine($".NET: {Environment.Version}");
         sb.AppendLine($"Classic Start menu: {On(sm.Enabled)} (Windows key opens: {Label(CbWinKey, sm.WinKeyOpens)}, Start button opens: {Label(CbStartBtn, sm.StartButtonOpens)}, colors: {Label(CbSkin, sm.Skin)}, theme: {Label(CbTheme, sm.Theme)}, size: {Label(CbSize, sm.Size)}, animations {On(sm.Animations)}, translucency {On(sm.UseTranslucency)}, search in files {On(sm.SearchIncludesFiles)}, commands {On(sm.SearchRunsCommands)}, recent files {On(sm.ShowRecentFiles)}, highlight new programs {On(sm.HighlightNewPrograms)})");
-        sb.AppendLine($"Taskbar style: {Label(CbAppearance, tb.Appearance)}, scroll for volume: {Label(CbWheel, tb.WheelVolume)}, middle-click mute: {On(tb.MiddleClickMute)}");
+        sb.AppendLine($"Taskbar style: {Label(CbAppearance, tb.Appearance)}, scroll for volume: {Label(CbWheel, tb.WheelVolume)}, middle-click mute: {On(tb.MiddleClickMute)}, hide for maximized windows: {On(tb.AutoHideWhenMaximized)}");
         sb.AppendLine($"Explorer page: classic context menu {Tri(ex.ClassicContextMenu)}, hide Home {Tri(ex.HideHomeInNavPane)}, hide Gallery {Tri(ex.HideGalleryInNavPane)}, no web search {Tri(ex.DisableWebSearchInStart)}, classic Alt+Tab {Tri(ex.ClassicAltTab)}, last used window {Tri(ex.LastActiveClick)}{(TweakEngine.ClassicMenuIncomplete() ? "; classic context menu: first class only" : "")}");
         sb.AppendLine($"Run at startup: {On(g.RunAtStartup)}, tray icon: {On(g.ShowTrayIcon)}, trim memory: {On(g.TrimMemoryWhenIdle)}");
         sb.AppendLine($"Respond to automated input: {On(g.AcceptAutomatedInput)}");

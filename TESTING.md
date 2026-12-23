@@ -82,6 +82,9 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] **Appearance** (experimental): transparent, acrylic, blur and opaque. Does it flicker? Does it survive Explorer restarting?
 - [ ] **Volume:** scrolling over the clock/tray (or anywhere, depending on the option) changes the volume and shows the Windows volume pop-up.
 - [ ] Middle-click on the clock area mutes. Middle-clicking an app button still opens a new window.
+- [ ] **Hide the taskbar while a window is maximized:** maximize, restore, minimize, switch with Alt+Tab and open Start. The taskbar hides and comes back without flickering. Also with two monitors.
+- [ ] With it hidden: turn the option off, exit EzShell, sign out and in, restart Explorer, and end EzShell in Task Manager and start it again. Each time, auto-hide in Windows Settings ends up off as before.
+- [ ] With Windows' own auto-hide already on, that option changes nothing.
 - [ ] **Open Windows taskbar settings** opens the Windows taskbar page.
 
 ## 5. Explorer and right-click menus

@@ -416,12 +416,18 @@ function StartButton {
     $r = $b.Current.BoundingRectangle
     [System.Drawing.Point]::new($r.X + $r.Width / 2, $r.Y + $r.Height / 2)
 }
+function Start-TestWindow([string] $Kind) {
+    $TestWindow | Set-Content "$env:TEMP\test-window.ps1"
+    Start-Process pwsh -ArgumentList '-NoProfile', '-WindowStyle', 'Hidden', '-File', "$env:TEMP\test-window.ps1", $Kind -PassThru
+}
+function Wait-TestWindow([string] $Kind) {
+    WaitFor { $h = [Taskbar]::FindWindow([NullString]::Value, "EzShell test: $Kind"); if ($h -ne [IntPtr]::Zero) { $h } } 20 'the test window'
+}
 function Click-StartOver([string] $Kind) {
     # Clicks where the Start button is, with such a window in front. Returns whether EzShell's menu opened.
-    $TestWindow | Set-Content "$env:TEMP\test-window.ps1"
-    $p = Start-Process pwsh -ArgumentList '-NoProfile', '-WindowStyle', 'Hidden', '-File', "$env:TEMP\test-window.ps1", $Kind -PassThru
+    $p = Start-TestWindow $Kind
     try {
-        $w = WaitFor { $h = [Taskbar]::FindWindow([NullString]::Value, "EzShell test: $Kind"); if ($h -ne [IntPtr]::Zero) { $h } } 20 'the test window'
+        $w = Wait-TestWindow $Kind
         Start-Sleep 1
         [Taskbar]::Focus($w)
         Start-Sleep 2
@@ -513,6 +519,42 @@ Check 'A switch changes only its own Windows setting' {
     Assert ((Flip 'No web results in Start search') -eq 'On') 'the web results switch did not turn on'
     WaitFor { (RegValue $SearchKey 'BingSearchEnabled') -eq 0 } 10 'BingSearchEnabled to become 0' | Out-Null
     Shot '04-switches'
+}
+
+Check 'The taskbar hides only while a window is maximized' {
+    $title = 'Hide the taskbar while a window is maximized'
+    $shown = { [Taskbar]::Shown -gt 20 }; $hidden = { [Taskbar]::Shown -le 20 }
+    [Input]::Move(300, 200)
+    $p = Start-TestWindow 'ordinary'
+    try {
+        [Taskbar]::Focus((Wait-TestWindow 'ordinary')); Start-Sleep 2
+        Assert (& $shown) 'it hid without being asked to'
+        Start-Process $Exe -ArgumentList '--settings'; Start-Sleep 2
+        [Input]::Down(0x11); [Input]::Tap(0x33); [Input]::Up(0x11) # Ctrl+3: Taskbar
+        Start-Sleep 1
+        Assert ((Flip $title) -eq 'On') 'the switch did not turn on'
+        Start-Sleep 2
+        Assert (& $shown) 'it hid with the settings window in front'
+        [Taskbar]::Focus((Wait-TestWindow 'ordinary'))
+        WaitFor $hidden 6 'the taskbar to hide' | Out-Null
+        Shot '05-taskbar-hidden'
+        [Input]::Tap($VK.Win); WaitFor { Window 'Start*' } 8 'the menu' | Out-Null; Start-Sleep 1
+        CloseMenu
+    } finally { $p.Kill(); $p.WaitForExit() }
+    WaitFor $shown 6 'the taskbar to come back' | Out-Null
+    # A crash while it is hidden: the next start puts Windows' option back.
+    $p = Start-TestWindow 'ordinary'
+    try {
+        [Taskbar]::Focus((Wait-TestWindow 'ordinary'))
+        WaitFor $hidden 6 'the taskbar to hide again' | Out-Null
+        App-Process | Stop-Process -Force
+    } finally { $p.Kill(); $p.WaitForExit() }
+    Start-Sleep 2
+    Assert (& $hidden) 'something else than EzShell brought the taskbar back'
+    (Get-Content "$Data\settings.json" -Raw) -replace '"AutoHideWhenMaximized": true', '"AutoHideWhenMaximized": false' | Set-Content "$Data\settings.json"
+    Start-Process $Exe; WaitFor { App-Process } 20 'EzShell to start' | Out-Null
+    WaitFor $shown 15 'the taskbar to come back after a crash' | Out-Null
+    Assert (-not (Test-Path "$Data\taskbar-autohide.restore")) 'the marker file was left behind'
 }
 
 Check 'Update over a running copy keeps settings and restarts' {

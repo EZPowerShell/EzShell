@@ -23,6 +23,7 @@ EzShell is a Windows 11 tray app (C#, .NET 10, WPF, plus WinForms for the tray i
 | `Settings/` | Settings window. `SettingsWindow.xaml` holds every page and `SettingRow` (title, description, control). Changes save automatically after a short debounce. |
 | `StartMenu/` | The classic Start menu window (built in code, not XAML), app index, icons, and the low-level keyboard/mouse hooks. |
 | `Tweaks/TweakEngine.cs` | The few Windows registry values EzShell changes (Explorer page). Each is a `Tweak` with `Ops` and `Capture`. |
+| `Tweaks/TaskbarAutoHide.cs` | Switches Windows' auto-hide option while a window is maximized: the only Windows value changed without a click. |
 | `Tweaks/RegistryBackup.cs` | Records the original value before the first change, so it can be restored. |
 | `/tests` | `EzShell.Tests` (logic) and `windows.ps1` (installs and uses EzShell on a throwaway Windows machine). |
 | `/branding` | The logo. Change `make_icons.py` and run it; it writes the SVG, the PNG and `Assets/EzShell.ico`. |

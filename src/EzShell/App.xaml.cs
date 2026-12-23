@@ -44,6 +44,7 @@ public partial class App : Application
     private AppSettings _settings = null!;
     private StartMenuController? _startMenu;
     private TaskbarStyler? _taskbarStyler;
+    private TaskbarAutoHide? _taskbarAutoHide;
     private WinForms.NotifyIcon? _tray;
     private System.Drawing.Icon? _trayIcon;   // the frame we loaded for _tray (null while it shows the fallback)
     private int _trayIconSize;
@@ -116,6 +117,7 @@ public partial class App : Application
             bool restored = false;
             try
             {
+                TaskbarAutoHide.RestoreIfNeeded(); // first: RestoreAll may restart Explorer, which reads this option
                 restored = TweakEngine.RestoreAll().Complete;
                 StartupRegistration.Set(false);
             }
@@ -195,6 +197,13 @@ public partial class App : Application
             _taskbarStyler.Start();
         }
         catch (Exception ex) { Log.Error("TaskbarStyler failed to start", ex); }
+
+        try
+        {
+            _taskbarAutoHide = new TaskbarAutoHide(_settings);
+            _taskbarAutoHide.Start(); // also puts the taskbar back after a crash, whatever the setting is now
+        }
+        catch (Exception ex) { Log.Error("TaskbarAutoHide failed to start", ex); }
 
         try
         {
@@ -621,6 +630,7 @@ public partial class App : Application
             _updateTimer?.Stop();
             _trimmer?.Dispose();
             _taskbarStyler?.Dispose();
+            _taskbarAutoHide?.Dispose();
             StopTrayIconUpdates();
             if (_tray != null) { _tray.Visible = false; _tray.Dispose(); }
         }
@@ -674,6 +684,7 @@ public partial class App : Application
     {
         _startMenu?.Dispose();
         _taskbarStyler?.Dispose();
+        _taskbarAutoHide?.Dispose();
         StopTrayIconUpdates();
         _tray?.Dispose();
         _trayIcon?.Dispose();
@@ -717,6 +728,7 @@ public partial class App : Application
         }
         RemoveHooks(); // first: Windows' own Start works again, whatever happens below
         Try(() => _taskbarStyler?.Dispose());
+        Try(() => _taskbarAutoHide?.Dispose());
         Try(() => _tray?.Dispose());
         Try(WaitForWork);
         Try(() => _settingsWindow?.CloseDiscardingChanges()); // saves an edit still waiting for the save timer

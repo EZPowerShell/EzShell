@@ -737,6 +737,11 @@
                             <CheckBox IsChecked="{Binding Taskbar.MiddleClickMute}"/>
                         </local:SettingRow>
 
+                        <TextBlock Text="Hiding" Style="{StaticResource SectionHeader}"/>
+                        <local:SettingRow Title="Hide the taskbar while a window is maximized" Description="The taskbar slides away when you maximize a window, on every screen, and comes back when you don't have one in front. To hide it always, use Windows' own option below.">
+                            <CheckBox IsChecked="{Binding Taskbar.AutoHideWhenMaximized}"/>
+                        </local:SettingRow>
+
                         <TextBlock Text="Appearance (experimental)" Style="{StaticResource SectionHeader}"/>
                         <local:SettingRow Title="Taskbar style" MayNotWork="True" Description="Uses an undocumented Windows feature, so it may flicker or stop working after a Windows update.">
                             <ComboBox x:Name="CbAppearance" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding Taskbar.Appearance}"/>
