@@ -623,16 +623,26 @@
                         <local:SettingRow Title="Taskbar style" MayNotWork="True" Description="Uses an undocumented Windows feature, so it may flicker or stop working after a Windows update.">
                             <ComboBox x:Name="CbAppearance" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding Taskbar.Appearance}"/>
                         </local:SettingRow>
-                        <TextBlock x:Name="AppearanceStatus" Style="{StaticResource OffNote}" AutomationProperties.LiveSetting="Polite"/>
-                        <local:SettingRow x:Name="RowTint" Title="Tint color" Description="Used by the Transparent, Acrylic and Opaque styles. Enter it as #AARRGGBB, for example #99202020.">
+                        <TextBlock x:Name="AppearanceStatus" Style="{StaticResource OffNote}"/>
+                        <local:SettingRow x:Name="RowTint" Title="Tint color" Description="For the Transparent, Acrylic and Opaque styles. Enter #RRGGBB, or #AARRGGBB with AA from 00 (clear) to FF (solid).">
                             <StackPanel Orientation="Horizontal">
                                 <Border x:Name="TintSwatch" Width="28" Height="28" CornerRadius="4" BorderThickness="1"
                                         BorderBrush="{DynamicResource ControlBorderBrush}" Margin="0,0,8,0"/>
                                 <TextBox x:Name="TintBox" Width="110" VerticalContentAlignment="Center"
-                                         Text="{Binding Taskbar.TintColor, UpdateSourceTrigger=PropertyChanged}"
-                                         TextChanged="TintBox_TextChanged" AutomationProperties.Name="Tint color"/>
+                                         TextChanged="TintBox_TextChanged" LostFocus="TintBox_LostFocus" AutomationProperties.Name="Tint color"
+                                         AutomationProperties.HelpText="{Binding Description, ElementName=RowTint}">
+                                    <TextBox.Text>
+                                        <Binding Path="Taskbar.TintColor" UpdateSourceTrigger="PropertyChanged">
+                                            <Binding.ValidationRules>
+                                                <local:TintRule/>
+                                            </Binding.ValidationRules>
+                                        </Binding>
+                                    </TextBox.Text>
+                                </TextBox>
                             </StackPanel>
                         </local:SettingRow>
+                        <TextBlock x:Name="TintNote" Style="{StaticResource OffNote}"
+                                   Text="That isn't a complete color yet, so the taskbar keeps the last one."/>
 
                         <TextBlock Text="Windows taskbar" Style="{StaticResource SectionHeader}"/>
                         <local:SettingRow Title="Open Windows taskbar settings" Description="Alignment, buttons, auto-hide, the clock and other taskbar options are managed in Windows Settings.">

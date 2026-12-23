@@ -1053,6 +1053,14 @@ public partial class SettingsWindow : Window
 
     private void TintBox_TextChanged(object sender, TextChangedEventArgs e) => UpdateSwatch();
 
+    /// <summary>Leaving the box with a half-typed colour shows the one in use again (<see cref="TintRule"/> kept it).</summary>
+    private void TintBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (IsValidTint(TintBox.Text)) return;
+        TintBox.GetBindingExpression(TextBox.TextProperty)?.UpdateTarget();
+        ScreenReader.Say(this, "That wasn't a complete color. The tint color is still " + TintBox.Text + ".", "Tint");
+    }
+
     private void UpdateSwatch()
     {
         try
@@ -1062,8 +1070,10 @@ public partial class SettingsWindow : Window
                 // ParseColor silently falls back to a default colour; show "invalid" instead of a misleading swatch.
                 TintSwatch.Background = Brushes.Transparent;
                 TintSwatch.BorderBrush = Brushes.Red;
+                TintNote.Visibility = Visibility.Visible;
                 return;
             }
+            TintNote.Visibility = Visibility.Collapsed;
             TintSwatch.SetResourceReference(Border.BorderBrushProperty, "ControlBorderBrush");
             TaskbarStyler.ParseColor(TintBox.Text, out byte a, out byte r, out byte g, out byte b);
             TintSwatch.Background = new SolidColorBrush(Color.FromArgb(a, r, g, b));
@@ -1071,7 +1081,7 @@ public partial class SettingsWindow : Window
         catch { }
     }
 
-    private static bool IsValidTint(string? text) =>
+    internal static bool IsValidTint(string? text) =>
         text != null && System.Text.RegularExpressions.Regex.IsMatch(text.Trim(), "^#?([0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$");
 
     /// <summary>Returns a user-facing problem with the settings, or null when they are safe to save and apply.</summary>
