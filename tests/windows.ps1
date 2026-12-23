@@ -245,11 +245,18 @@ Check 'Win+E still opens File Explorer' {
     foreach ($w in @((New-Object -ComObject Shell.Application).Windows())) { try { $w.Quit() } catch {} }
 }
 
-# A window without a title bar that covers the screen: maximized like many modern apps, or full screen like a game.
+# Windows without a title bar that cover the screen. "maximized" has a border to resize it, like apps that draw their
+# own title bar: an auto-hide taskbar slides in over it. "fullscreen" is like a game or a video: the taskbar stays under it.
 $BareWindow = @'
 param([string] $Kind)
 Add-Type -AssemblyName System.Windows.Forms
-$f = [System.Windows.Forms.Form]::new()
+Add-Type -ReferencedAssemblies System.Windows.Forms, System.Windows.Forms.Primitives, System.ComponentModel.Primitives "
+public class Bare : System.Windows.Forms.Form {
+    public static bool Border;
+    protected override System.Windows.Forms.CreateParams CreateParams { get { var p = base.CreateParams; if (Border) p.Style |= 0x40000; return p; } }
+}"
+[Bare]::Border = $Kind -eq 'maximized'
+$f = [Bare]::new()
 $f.Text = "EzShell test: $Kind"; $f.BackColor = 'DarkGreen'; $f.FormBorderStyle = 'None'
 if ($Kind -eq 'maximized') { $f.WindowState = 'Maximized' }
 else { $f.StartPosition = 'Manual'; $f.Bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds }
@@ -270,7 +277,7 @@ function Click-StartOver([string] $Kind) {
         Start-Sleep -Milliseconds 1200
         [Input]::Move($x, $StartAt.Y)
         Start-Sleep -Milliseconds 300
-        Write-Host "      $Kind, pointer on Start: $([Taskbar]::State($w))"
+        Write-Host "      $Kind, pointer on Start: $([Taskbar]::State($w)); foreground: $([Input]::Foreground())"
         Shot "05-start-over-$Kind"
         [Input]::Click()
         $opened = try { [bool](WaitFor { Window 'Start*' } 3 'x') } catch { $false }
