@@ -157,8 +157,8 @@ public partial class App : Application
         catch (Exception ex)
         {
             Log.Error("Fatal error during startup", ex);
-            MessageBox.Show($"EzShell could not start:\n\n{ex.Message}\n\nDetails are in {AppSettings.DataDir}\\ezshell.log",
-                "EzShell", MessageBoxButton.OK, MessageBoxImage.Error);
+            RemoveHooks();
+            ShowLastMessage($"EzShell could not start:\n\n{ex.Message}\n\nDetails are in {AppSettings.DataDir}\\ezshell.log");
             ExitApp(1);
             return;
         }
@@ -470,10 +470,12 @@ public partial class App : Application
         while (true)
         {
             long waited = Environment.TickCount64 - start;
+            // Every time: a copy that has only just started may not have had its exit event yet. Also without a mutex:
+            // a copy that closes after a graphics failure has released it and may still show a message.
+            bool signalled = SignalIfExists(ExitEventName);
             if (IsInstanceRunning())
             {
-                // Every time: a copy that has only just started may not have had its exit event yet.
-                if (!SignalIfExists(ExitEventName)) return false;
+                if (!signalled) return false;
                 if (waited > ExitWait.TotalMilliseconds)
                 {
                     Log.Warn($"Running instance did not exit within {ExitWait.TotalSeconds:0} s");
@@ -584,18 +586,36 @@ public partial class App : Application
         Log.Info("Exiting");
         try
         {
+            RemoveHooks(); // first: WaitForWork can block this thread for half a minute, and the Win key would do nothing
             WaitForWork();
             try { _settingsWindow?.CloseDiscardingChanges(); } catch (Exception ex) { Log.Error("Closing settings failed", ex); }
             _showWait?.Unregister(null);
             _updateTimer?.Stop();
             _trimmer?.Dispose();
-            _startMenu?.Dispose();
             _taskbarStyler?.Dispose();
             StopTrayIconUpdates();
             if (_tray != null) { _tray.Visible = false; _tray.Dispose(); }
         }
         catch (Exception ex) { Log.Error("Cleaning up failed", ex); }
         EndProcess(exitCode);
+    }
+
+    /// <summary>From here on the Win key and the Start button open Windows' own Start.</summary>
+    private void RemoveHooks()
+    {
+        try { _startMenu?.Dispose(); } catch (Exception ex) { Log.Error("Closing the Start menu failed", ex); }
+    }
+
+    /// <summary>
+    /// A message before the process ends. --exit ends it without waiting for a click on OK: the installer can't
+    /// replace or remove the program while it runs.
+    /// </summary>
+    private void ShowLastMessage(string text)
+    {
+        _exitWait?.Unregister(null);
+        if (_exitEvent != null)
+            _exitWait = ThreadPool.RegisterWaitForSingleObject(_exitEvent, (_, _) => Environment.Exit(1), null, Timeout.Infinite, executeOnlyOnce: true);
+        Native.MessageBox(IntPtr.Zero, text, "EzShell", Native.MB_ICONWARNING | Native.MB_SETFOREGROUND);
     }
 
     /// <summary>
@@ -667,8 +687,7 @@ public partial class App : Application
         {
             try { action(); } catch (Exception ex) { Log.Error("Cleaning up failed", ex); }
         }
-        // The hooks first: from here on Windows' own Start works, whatever happens below.
-        Try(() => _startMenu?.Dispose());
+        RemoveHooks(); // first: Windows' own Start works again, whatever happens below
         Try(() => _taskbarStyler?.Dispose());
         Try(() => _tray?.Dispose());
         Try(WaitForWork);
@@ -679,8 +698,8 @@ public partial class App : Application
         if (restart)
             Try(() => { using (Process.Start(new ProcessStartInfo(Environment.ProcessPath!, AfterFailureArg) { UseShellExecute = false })) { } });
         else
-            Try(() => Native.MessageBox(IntPtr.Zero, "EzShell closed because Windows reported a problem with the graphics driver twice in a short time.\n\n"
-                + "The Windows Start menu works as usual. You can start EzShell again from there.", "EzShell", Native.MB_ICONWARNING | Native.MB_SETFOREGROUND));
+            Try(() => ShowLastMessage("EzShell closed because Windows reported a problem with the graphics driver twice in a short time.\n\n"
+                + "The Windows Start menu works as usual. You can start EzShell again from there."));
         Environment.Exit(1); // not Shutdown(): it would work through WPF windows that can no longer draw
     }
 }
