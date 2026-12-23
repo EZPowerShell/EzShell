@@ -518,6 +518,41 @@ function Open-MenuAfter([string] $Flyout, $At, [switch] $StillOpen, [string] $Ke
     $opened -and $stays
 }
 
+Check 'TEMP sliding Start button' {
+    $n = 0
+    function Lines { @((Log-Text) -split "`r?`n" | Where-Object { $_ -match 'TEMP|WARN' }) }
+    function Rect { $is = [System.Windows.Automation.AutomationElement]
+        $b = $is::FromHandle([Taskbar]::Bar).FindFirst('Descendants', [System.Windows.Automation.PropertyCondition]::new($is::AutomationIdProperty, 'StartButton'))
+        if ($b) { $r = $b.Current.BoundingRectangle; "$($r.Left)..$($r.Right)" } else { 'none' } }
+    function Quick-Explorer {
+        [Input]::Down($VK.Win); [Input]::Tap($VK.E); [Input]::Up($VK.Win)
+        WaitFor { @((New-Object -ComObject Shell.Application).Windows()).Count } 15 'an Explorer window' | Out-Null
+        foreach ($w in @((New-Object -ComObject Shell.Application).Windows())) { try { $w.Quit() } catch {} }
+    }
+    foreach ($round in 1..5) {
+        $before = (Lines).Count
+        Quick-Explorer
+        $at = StartButton; $r1 = Rect
+        $ok = Open-MenuAfter 'Search' $at
+        Write-Host "      TEMP round ${round}: ok $ok, clicked $($at.X), Start then $r1, now $(Rect)"
+        Lines | Select-Object -Skip $before | ForEach-Object { Write-Host "      TEMP | $_" }
+    }
+    # The edges of the button, right after it moved and at rest.
+    foreach ($moved in $true, $false) {
+        foreach ($d in -2, -1, 0, 1, 3) {
+            $before = (Lines).Count
+            if ($moved) { Quick-Explorer; Start-Sleep -Milliseconds 700 } else { Start-Sleep 3 }
+            $r = Rect; $x = [int]($r -split '\.\.')[0] + $d
+            [Input]::Move($x, 744); Start-Sleep -Milliseconds 100; [Input]::Click()
+            $opened = try { [bool](WaitFor { Window 'Start*' } 3 'x') } catch { $false }
+            Write-Host "      TEMP edge ${d}, moved ${moved}: menu $opened, foreground $([Input]::Foreground()), Start then $r, now $(Rect)"
+            Lines | Select-Object -Skip $before | ForEach-Object { Write-Host "      TEMP | $_" }
+            foreach ($i in 1..3) { if (Windows-Flyout) { [Input]::Tap($VK.Esc); Start-Sleep -Milliseconds 400 } }
+            CloseMenu; [Input]::Move(300, 200); Start-Sleep -Milliseconds 300
+        }
+    }
+}
+
 Check 'Shift opens the Start menu of Windows' {
     $at = StartButton
     $missing = foreach ($how in 'Shift+Win', 'Shift+click') {
