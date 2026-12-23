@@ -39,6 +39,27 @@ public static class SearchTests
     }
 
     [Test]
+    public static void A_programs_whole_file_name_beats_similar_names()
+    {
+        var snap = Index(
+            Link("Git CMD", @"C:\Program Files\Git\git-cmd.exe", "--cd-to-home"),
+            Link("Command Prompt", @"%windir%\system32\cmd.exe"),
+            Link("Windows Tools", @"%windir%\system32\control.exe", "/name Microsoft.AdministrativeTools"),
+            Store("Terminal", "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"));
+        Check.List(new[] { "Command Prompt", "Git CMD" }, Find(snap, "cmd"));
+        Check.List(new[] { "Terminal", "Windows Tools" }, Find(snap, "wt"));
+    }
+
+    [Test]
+    public static void Only_accents_are_ignored_not_marks_that_make_another_letter()
+    {
+        var snap = Index(Link("\u30D0\u30B9", @"C:\a\x.exe"), Link("Caf\u00E9", @"C:\a\y.exe")); // basu
+        Check.List(new[] { "\u30D0\u30B9" }, Find(snap, "\u30D0\u30B9"));
+        Check.List(Array.Empty<string>(), Find(snap, "\u30D1\u30B9")); // pasu
+        Check.List(new[] { "Caf\u00E9" }, Find(snap, "cafe"));
+    }
+
+    [Test]
     public static void Text_that_only_looks_close_finds_nothing()
     {
         foreach (var query in new[] { "vcode", "zip7", "exe", "", "   ", "firefox" })

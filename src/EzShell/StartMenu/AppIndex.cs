@@ -31,7 +31,8 @@ internal sealed class AppEntry
 
     /// <summary>
     /// Lowercases and strips diacritics so "cafe" finds "Caf\u00e9". Turkish has two letters i (dotted and
-    /// dotless, each with its own capital); all four become a plain i.
+    /// dotless, each with its own capital); all four become a plain i. Marks of other scripts stay: in Japanese, for
+    /// example, they make another letter.
     /// </summary>
     public static string Fold(string s)
     {
@@ -43,7 +44,7 @@ internal sealed class AppEntry
         {
             var sb = new System.Text.StringBuilder(s.Length);
             foreach (char c in s.Normalize(System.Text.NormalizationForm.FormD))
-                if (System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.NonSpacingMark)
+                if (c is < '\u0300' or > '\u036F') // the accents of Latin, Greek and Cyrillic letters
                     // Lowercase again: \u0130 (capital dotted I) has no invariant lowercase until its dot is gone.
                     sb.Append(c == '\u0131' ? 'i' : char.ToLowerInvariant(c));
             return sb.ToString().Normalize(System.Text.NormalizationForm.FormC);
