@@ -148,7 +148,15 @@ Check 'Win key opens and closes the menu' {
     Assert ([Input]::GetAsyncKeyState(0x5B) -ge 0) 'the Win key is stuck down'
 }
 
-Check 'Typing after Win searches' {
+Check 'Win key opens the menu again right after closing it' {
+    [Input]::Tap($VK.Win); WaitFor { Window 'Start*' } 8 'the menu' | Out-Null
+    [Input]::Tap($VK.Win); WaitFor { -not (Window 'Start*') } 5 'the menu to close' | Out-Null
+    [Input]::Tap($VK.Win); WaitFor { Window 'Start*' } 5 'the menu the second time' | Out-Null
+    CloseMenu
+}
+
+Check 'Typing right after Win searches' {
+    Start-Sleep 2
     # No pause after Win: the first letters must not end up in the window that had the focus before.
     [Input]::Tap($VK.Win)
     foreach ($c in 'NOTEPAD'.ToCharArray()) { [Input]::Tap([byte]$c) }
