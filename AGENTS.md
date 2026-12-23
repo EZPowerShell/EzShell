@@ -20,6 +20,7 @@ EzShell is a Windows 11 tray app (C#, .NET 8, WPF, plus WinForms for the tray ic
 | `StartMenu/` | The classic Start menu window (built in code, not XAML), app index, icons, and the low-level keyboard/mouse hooks. |
 | `Tweaks/TweakEngine.cs` | The few Windows registry values EzShell changes (Explorer page). Each is a `Tweak` with `Ops` and `Capture`. |
 | `Tweaks/RegistryBackup.cs` | Records the original value before the first change, so it can be restored. |
+| `/branding` | The logo. Change `make_icons.py` and run it; it writes the SVG, the PNG and `Assets/EzShell.ico`. |
 
 ## Adding or changing a setting
 

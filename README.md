@@ -1,3 +1,5 @@
+<img src="branding/ezshell.svg" alt="" width="80" height="80">
+
 # EzShell
 
 [![Build](https://github.com/EZPowerShell/EzShell/actions/workflows/build.yml/badge.svg)](https://github.com/EZPowerShell/EzShell/actions/workflows/build.yml)
