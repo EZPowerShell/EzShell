@@ -1,3 +1,7 @@
+using System.Diagnostics;
+using System.IO;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
@@ -16,12 +20,20 @@ namespace EzShell;
 ///   --settings    open the settings window (in the running instance if there is one)
 ///   --exit        ask a running instance to quit (used by the installer)
 ///   --restore     undo every tweak EzShell made and remove autostart, then quit (used by the uninstaller)
+/// Exit code of --exit and --restore: 0 = done, anything else = not done (for example, still running).
 /// </summary>
 public partial class App : Application
 {
     private const string MutexName = @"Local\EzShell.SingleInstance";
     private const string ShowSettingsEventName = @"Local\EzShell.ShowSettings";
     private const string ExitEventName = @"Local\EzShell.Exit";
+
+    /// <summary>How long exiting waits for work that must not be cut in half (applying settings, restarting Explorer).</summary>
+    private static readonly TimeSpan WorkWait = TimeSpan.FromSeconds(15);
+    /// <summary>How long --exit and --restore wait for the running copy: both waits above plus removing the hooks.</summary>
+    private static readonly TimeSpan ExitWait = 2 * WorkWait + TimeSpan.FromSeconds(10);
+    /// <summary>How long a copy may take from its start until it is known to be running.</summary>
+    private static readonly TimeSpan StartWait = TimeSpan.FromSeconds(10);
 
     private Mutex? _mutex;
     private EventWaitHandle? _showSettingsEvent;
@@ -36,6 +48,8 @@ public partial class App : Application
     private SettingsWindow? _settingsWindow;
     private MemoryTrimmer? _trimmer;
     private RegisteredWaitHandle? _showWait, _exitWait;
+    private Task _explorerRestart = Task.CompletedTask;
+    private bool _exiting;
     private volatile bool _settingsOpen;
     private bool _lastRunAtStartup;
     private DispatcherTimer? _updateTimer;
@@ -55,8 +69,18 @@ public partial class App : Application
         DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += (_, a) => Log.Error("Unhandled exception", a.ExceptionObject as Exception);
 
-        var args = e.Args.Select(a => a.ToLowerInvariant()).ToArray();
+        // An exception that leaves this method is swallowed by OnDispatcherUnhandledException, and the process would
+        // stay behind with nothing to see: end it instead.
+        try { Start(e.Args.Select(a => a.ToLowerInvariant()).ToArray()); }
+        catch (Exception ex)
+        {
+            Log.Error("Startup failed", ex);
+            EndProcess(1);
+        }
+    }
 
+    private void Start(string[] args)
+    {
         // Programs started from the menu inherit both. The install folder as current directory would keep an update
         // or uninstall from removing it for as long as such a program runs.
         try { Environment.CurrentDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile); }
@@ -65,14 +89,9 @@ public partial class App : Application
 
         if (args.Contains("--exit"))
         {
-            SignalIfExists(ExitEventName);
-            WaitForRunningInstanceToExit();
-            Shutdown();
+            EndProcess(WaitForRunningInstanceToExit() ? 0 : 1);
             return;
         }
-
-        // Before anything reads %AppData%\EzShell (including --restore, which needs the tweak backup).
-        LegacyMigration.Run();
 
         if (args.Contains("--restore"))
         {
@@ -92,12 +111,25 @@ public partial class App : Application
             return;
         }
 
-        _mutex = new Mutex(true, MutexName, out bool createdNew);
+        bool createdNew;
+        try
+        {
+            // The events first: whoever sees the mutex can then signal this copy, even while it is still starting.
+            _showSettingsEvent = CreateEvent(ShowSettingsEventName, out _);
+            _exitEvent = CreateEvent(ExitEventName, out _);
+            _mutex = CreateMutex(out createdNew);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            createdNew = false; // they belong to a copy with other rights
+        }
         if (!createdNew)
         {
             // Another instance is running: ask it to show settings and leave.
-            SignalIfExists(ShowSettingsEventName);
-            Shutdown();
+            if (!SignalIfExists(ShowSettingsEventName))
+                MessageBox.Show("EzShell is already running as administrator. To open its settings, click its icon next to the clock.",
+                    "EzShell", MessageBoxButton.OK, MessageBoxImage.Information);
+            EndProcess(0);
             return;
         }
 
@@ -108,12 +140,10 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            // Without this, an exception here is swallowed by OnDispatcherUnhandledException and leaves an
-            // invisible process (no tray icon) that holds the single-instance mutex until logoff.
             Log.Error("Fatal error during startup", ex);
             MessageBox.Show($"EzShell could not start:\n\n{ex.Message}\n\nDetails are in {AppSettings.DataDir}\\ezshell.log",
                 "EzShell", MessageBoxButton.OK, MessageBoxImage.Error);
-            ExitApp();
+            ExitApp(1);
             return;
         }
         // Outside the try: a broken settings window must not take the Start menu and tray down with it.
@@ -256,11 +286,11 @@ public partial class App : Application
         var menu = new WinForms.ContextMenuStrip();
         menu.Items.Add("Open Start menu", null, (_, _) => _startMenu?.Toggle());
         menu.Items.Add("Settings…", null, (_, _) => ShowSettings());
-        menu.Items.Add("Restart Explorer", null, (_, _) => ExplorerRestart.Restart());
+        menu.Items.Add("Restart Explorer", null, (_, _) => RestartExplorer());
         _updateMenuItem = new WinForms.ToolStripMenuItem("Install update", null, (_, _) => _ = InstallUpdateAsync()) { Visible = false };
         menu.Items.Add(_updateMenuItem);
         menu.Items.Add(new WinForms.ToolStripSeparator());
-        menu.Items.Add("Exit EzShell", null, (_, _) => ExitApp());
+        menu.Items.Add("Exit EzShell", null, (_, _) => ExitApp(0));
 
         _tray = new WinForms.NotifyIcon
         {
@@ -342,41 +372,116 @@ public partial class App : Application
         _trayIconTimer?.Stop();
     }
 
-    private void ListenForSignals()
+    /// <summary>Not on the UI thread: it takes seconds, and the menu and the tray icon would freeze meanwhile.</summary>
+    private void RestartExplorer()
     {
-        _showSettingsEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowSettingsEventName);
-        _exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ExitEventName);
-        // Thread-pool waits instead of a dedicated blocked thread (no extra thread stack, zero CPU while idle).
-        _showWait = ThreadPool.RegisterWaitForSingleObject(_showSettingsEvent,
-            (_, _) => Dispatcher.BeginInvoke(() => ShowSettings()), null, Timeout.Infinite, executeOnlyOnce: false);
-        _exitWait = ThreadPool.RegisterWaitForSingleObject(_exitEvent,
-            (_, _) => Dispatcher.BeginInvoke(ExitApp), null, Timeout.Infinite, executeOnlyOnce: true);
+        if (!_explorerRestart.IsCompleted) return;
+        _explorerRestart = Task.Run(() =>
+        {
+            ShellEnvironment.Refresh(); // Explorer may be started from here and then passes our variables on
+            ExplorerRestart.Restart();
+        });
     }
 
-    private static void SignalIfExists(string name)
+    /// <summary>Acts on signals from other copies, including one that came while this copy was starting.</summary>
+    private void ListenForSignals()
     {
-        if (EventWaitHandle.TryOpenExisting(name, out var ev))
+        // Thread-pool waits instead of a dedicated blocked thread (no extra thread stack, zero CPU while idle).
+        _showWait = ThreadPool.RegisterWaitForSingleObject(_showSettingsEvent!,
+            (_, _) => Dispatcher.BeginInvoke(() => ShowSettings()), null, Timeout.Infinite, executeOnlyOnce: false);
+        _exitWait = ThreadPool.RegisterWaitForSingleObject(_exitEvent!,
+            (_, _) => Dispatcher.BeginInvoke(() => ExitApp(0)), null, Timeout.Infinite, executeOnlyOnce: true);
+    }
+
+    // By default only programs with the same rights could signal a copy that runs as administrator. Any program the
+    // user signed in at this PC runs may: all it can do is open the settings window or quit EzShell.
+    private static readonly SecurityIdentifier SignedInUsers = new(WellKnownSidType.InteractiveSid, null);
+
+    private static EventWaitHandle CreateEvent(string name, out bool createdNew)
+    {
+        var security = new EventWaitHandleSecurity();
+        security.AddAccessRule(new(WindowsIdentity.GetCurrent().User!, EventWaitHandleRights.FullControl, AccessControlType.Allow));
+        security.AddAccessRule(new(SignedInUsers, EventWaitHandleRights.Modify | EventWaitHandleRights.Synchronize, AccessControlType.Allow));
+        return EventWaitHandleAcl.Create(false, EventResetMode.AutoReset, name, out createdNew, security);
+    }
+
+    private static Mutex CreateMutex(out bool createdNew)
+    {
+        var security = new MutexSecurity();
+        security.AddAccessRule(new(WindowsIdentity.GetCurrent().User!, MutexRights.FullControl, AccessControlType.Allow));
+        security.AddAccessRule(new(SignedInUsers, MutexRights.Modify | MutexRights.Synchronize, AccessControlType.Allow));
+        return MutexAcl.Create(true, MutexName, out createdNew, security);
+    }
+
+    /// <summary>Signals a running copy, if there is one. False when it has other rights and doesn't let us.</summary>
+    private static bool SignalIfExists(string name)
+    {
+        try
         {
-            ev.Set();
-            ev.Dispose();
+            if (EventWaitHandle.TryOpenExisting(name, out var ev))
+            {
+                ev.Set();
+                ev.Dispose();
+            }
+            return true;
         }
+        catch (UnauthorizedAccessException)
+        {
+            Log.Warn("The running copy has other rights (run as administrator?) and can't be signalled");
+            return false;
+        }
+    }
+
+    private static bool IsInstanceRunning()
+    {
+        try
+        {
+            if (!Mutex.TryOpenExisting(MutexName, out var m)) return false;
+            m.Dispose();
+            return true;
+        }
+        catch (UnauthorizedAccessException) { return true; }
     }
 
     /// <summary>
-    /// Waits (up to 8 s) until the running instance has really quit: its single-instance mutex disappears
-    /// when the process exits. The installer and uninstaller rely on this so the exe isn't locked and the
-    /// tweaks aren't restored while the old instance could still re-apply them.
+    /// Waits (up to <see cref="ExitWait"/>) until the running instance has really quit: its single-instance mutex
+    /// disappears when the process exits. The installer and uninstaller rely on this so the exe isn't locked and the
+    /// tweaks aren't restored while the old instance could still re-apply them. False when it is still running.
     /// </summary>
-    private static void WaitForRunningInstanceToExit()
+    private static bool WaitForRunningInstanceToExit()
     {
-        var deadline = Environment.TickCount64 + 8000;
-        while (Environment.TickCount64 < deadline)
+        long start = Environment.TickCount64;
+        while (true)
         {
-            if (!Mutex.TryOpenExisting(MutexName, out var m)) return;
-            m.Dispose();
+            long waited = Environment.TickCount64 - start;
+            if (IsInstanceRunning())
+            {
+                // Every time: a copy that has only just started may not have had its exit event yet.
+                if (!SignalIfExists(ExitEventName)) return false;
+                if (waited > ExitWait.TotalMilliseconds)
+                {
+                    Log.Warn($"Running instance did not exit within {ExitWait.TotalSeconds:0} s");
+                    return false;
+                }
+            }
+            // No mutex, but another process: one that is about to take it, or one that is just ending. Not for long,
+            // because it can also be a second --exit that waits for us.
+            else if (waited > StartWait.TotalMilliseconds || !OtherCopyExists()) return true;
             Thread.Sleep(100);
         }
-        Log.Warn("Running instance did not exit within 8 s");
+    }
+
+    private static bool OtherCopyExists()
+    {
+        bool found = false;
+        using var me = Process.GetCurrentProcess();
+        foreach (var p in Process.GetProcessesByName(me.ProcessName))
+        {
+            try { found |= p.Id != me.Id && p.SessionId == me.SessionId; }
+            catch { } // gone meanwhile
+            finally { p.Dispose(); }
+        }
+        return found;
     }
 
     /// <summary>Opens (or brings forward) the settings window, optionally on <paramref name="page"/>.</summary>
@@ -415,21 +520,49 @@ public partial class App : Application
         }
     }
 
-    private void ExitApp()
+    private void ExitApp(int exitCode)
     {
+        if (_exiting) return;
+        _exiting = true;
         Log.Info("Exiting");
-        // Let an apply / restore / Explorer restart started from the settings window finish first: its worker
-        // is a background thread that Shutdown() would kill mid-way (half-written registry, no shell).
-        try { SettingsWindow.WaitForWork(TimeSpan.FromSeconds(15)); } catch { }
-        try { _settingsWindow?.CloseDiscardingChanges(); } catch (Exception ex) { Log.Error("Closing settings failed", ex); }
-        _showWait?.Unregister(null);
-        _updateTimer?.Stop();
-        _trimmer?.Dispose();
-        _startMenu?.Dispose();
-        _taskbarStyler?.Dispose();
-        StopTrayIconUpdates();
-        if (_tray != null) { _tray.Visible = false; _tray.Dispose(); }
-        Shutdown();
+        try
+        {
+            WaitForWork();
+            try { _settingsWindow?.CloseDiscardingChanges(); } catch (Exception ex) { Log.Error("Closing settings failed", ex); }
+            _showWait?.Unregister(null);
+            _updateTimer?.Stop();
+            _trimmer?.Dispose();
+            _startMenu?.Dispose();
+            _taskbarStyler?.Dispose();
+            StopTrayIconUpdates();
+            if (_tray != null) { _tray.Visible = false; _tray.Dispose(); }
+        }
+        catch (Exception ex) { Log.Error("Cleaning up failed", ex); }
+        EndProcess(exitCode);
+    }
+
+    /// <summary>
+    /// Shutdown() can throw before it does anything (WPF loads more of itself there, which fails when the program's
+    /// files are already gone); the process would then stay behind with nothing to see.
+    /// </summary>
+    private void EndProcess(int exitCode)
+    {
+        try { Shutdown(exitCode); }
+        catch (Exception ex)
+        {
+            Log.Error("Normal shutdown failed", ex);
+            Environment.Exit(exitCode);
+        }
+    }
+
+    /// <summary>
+    /// Lets an apply / restore / Explorer restart finish: its worker is a background thread that the end of the
+    /// process would kill mid-way (half-written registry, no shell).
+    /// </summary>
+    private void WaitForWork()
+    {
+        try { SettingsWindow.WaitForWork(WorkWait); } catch { }
+        try { _explorerRestart.Wait(WorkWait); } catch { }
     }
 
     protected override void OnExit(ExitEventArgs e)
