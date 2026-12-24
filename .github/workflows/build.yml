@@ -216,6 +216,9 @@ jobs:
           name: EzShell-${{ steps.ver.outputs.version }}
           path: installer/Output/*
           if-no-files-found: error
+          # About 150 MB, and a private repository's free storage is 500 MB. The clean-up job deletes it when the run
+          # ends; this is for runs where that can't. Tags get longer: their publishing may wait for an approval.
+          retention-days: ${{ github.ref_type == 'tag' && 7 || 1 }}
 
   # Installs the build on a real Windows desktop and uses it: see tests/windows.ps1.
   test:
@@ -261,7 +264,7 @@ jobs:
         with:
           name: test-results
           path: test-results
-          retention-days: 14
+          retention-days: 3
 
   # Rolling pre-release of main, replaced on every push.
   publish-latest:
@@ -345,3 +348,26 @@ jobs:
           flags=(--draft --verify-tag --generate-notes --title "EzShell $VERSION")
           if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" dist/* "${flags[@]}"
+
+  # The installer is only stored to hand it from one job to the next, so it goes once they're done, also after a failure.
+  # To repeat a run after that, choose "Re-run all jobs": "Re-run failed jobs" wouldn't find the installer.
+  clean-up:
+    if: always() && needs.build.result != 'skipped'
+    needs: [build, test, publish-latest, publish-release]
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      actions: write # to delete this run's stored files
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Delete the stored installer
+        run: |
+          # Pull requests from forks can't delete anything: theirs expire after a day.
+          ids="$(gh api --paginate "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/artifacts" \
+            --jq '.artifacts[] | select(.name | startswith("EzShell-")) | .id')"
+          for id in $ids; do
+            gh api --method DELETE "repos/$GH_REPO/actions/artifacts/$id" ||
+              echo "::warning::Stored file $id was not deleted. It expires by itself."
+          done
