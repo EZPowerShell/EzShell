@@ -10,7 +10,7 @@ For maintainers. Everything is built by [`.github/workflows/build.yml`](.github/
 | Preview | Tag `vX.Y.Z-beta.N` (or `-rc.N`) | `X.Y.Z-beta.N` | A pre-release |
 | Stable | Tag `vX.Y.Z` | `X.Y.Z` | A normal release, shown as **Latest** |
 
-`<next>` is the highest `vX.Y.Z` tag with its last part raised by one, or `0.2.0` before the first one, so there is no version number to edit. Builds of pull requests are `<next>-ci.pr<number>.<run number>` and are only attached to the workflow run. In the version order they come below the builds of `main`, and those come below the release itself. Copies people build themselves say `0.0.0-local`.
+`<next>` is the highest `vX.Y.Z` tag with its last part raised by one, or `0.2.0` before the first one, so there is no version number to edit. Builds of pull requests are `<next>-ci.pr<number>.<run number>` and are never published: the workflow run stores them only until its checks are done. In the version order they come below the builds of `main`, and those come below the release itself. Copies people build themselves say `0.0.0-local`.
 
 Each build records its channel (`-p:EzShellChannel=latest|preview|stable`). The in-app updater offers releases from the same channel unless the user picks another in **About → Which versions to get**:
 
