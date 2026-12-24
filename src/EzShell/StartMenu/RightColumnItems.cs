@@ -31,18 +31,74 @@ internal sealed class RightItemDef
     public bool SupportsMenu => Folder != null || IsComputer;
 }
 
+/// <summary>What can be said about a path without waiting for a server.</summary>
+internal static class PathCheck
+{
+    /// <summary>
+    /// True for network locations: any file access there can take half a minute when the server doesn't answer, so
+    /// it must not happen on the UI thread. Reading the drive type is local and quick.
+    /// </summary>
+    public static bool MayBlock(string? path) => !string.IsNullOrEmpty(path) && MayBlock(path, TypeOf);
+
+    /// <summary>
+    /// True when a file or folder is certainly gone. Network locations and drives that are not connected now (a
+    /// server away from the office, an unplugged disk) count as present: they come back.
+    /// </summary>
+    public static bool IsMissing(string path) => IsMissing(path, TypeOf, p => Directory.Exists(p) || File.Exists(p));
+
+    public static bool MayBlock(string path, Func<string, DriveType> driveType)
+    {
+        if (path.StartsWith(@"\\", StringComparison.Ordinal)) return true;
+        return DriveRoot(path) is { } root && driveType(root) is DriveType.Network or DriveType.Unknown;
+    }
+
+    public static bool IsMissing(string path, Func<string, DriveType> driveType, Func<string, bool> exists)
+    {
+        if (MayBlock(path, driveType)) return false;
+        if (DriveRoot(path) is not { } root) return true;
+        return driveType(root) != DriveType.NoRootDirectory && !exists(path);
+    }
+
+    /// <summary>"C:\" for "C:\folder" and "C:", null for anything without a drive letter.</summary>
+    private static string? DriveRoot(string path) =>
+        path.Length >= 2 && path[1] == ':' && char.IsAsciiLetter(path[0]) && (path.Length == 2 || path[2] is '\\' or '/') ? path[..2] + '\\' : null;
+
+    private static DriveType TypeOf(string root)
+    {
+        try { return new DriveInfo(root).DriveType; }
+        catch { return DriveType.Unknown; }
+    }
+}
+
 /// <summary>Definitions of the right column items and user information.</summary>
 internal static class RightColumnItems
 {
     private static readonly Guid FolderDownloads = new("374DE290-123F-4565-9164-39C4925E467B");
 
-    public static string? DownloadsPath() =>
-        Native.GetKnownFolderPath(FolderDownloads)
-        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+    // DoNotVerify / KF_FLAG_DONT_VERIFY: these folders are often redirected to a server. By default Windows checks
+    // that the folder is there, which takes the UI thread half a minute when the server doesn't answer.
+    private const uint KF_FLAG_DONT_VERIFY = 0x4000;
+
+    private static string? DownloadsPath()
+    {
+        IntPtr p = IntPtr.Zero;
+        try
+        {
+            var id = FolderDownloads;
+            if (Native.SHGetKnownFolderPath(ref id, KF_FLAG_DONT_VERIFY, IntPtr.Zero, out p) == 0
+                && System.Runtime.InteropServices.Marshal.PtrToStringUni(p) is { Length: > 0 } path) return path;
+        }
+        catch { }
+        finally
+        {
+            if (p != IntPtr.Zero) System.Runtime.InteropServices.Marshal.FreeCoTaskMem(p);
+        }
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+    }
 
     private static Func<string?> Special(Environment.SpecialFolder f) => () =>
     {
-        var p = Environment.GetFolderPath(f);
+        var p = Environment.GetFolderPath(f, Environment.SpecialFolderOption.DoNotVerify);
         return string.IsNullOrEmpty(p) ? null : p;
     };
 
@@ -67,20 +123,20 @@ internal static class RightColumnItems
         return new[]
         {
             new RightItemDef("UserFolder", UserInfo.DisplayNameOrUser, 0, OpenFolder(user), user),
-            new RightItemDef("Documents", "Documents", 0, OpenFolder(docs), docs),
-            new RightItemDef("Pictures", "Pictures", 0, OpenFolder(pics), pics),
-            new RightItemDef("Music", "Music", 0, OpenFolder(music), music),
-            new RightItemDef("Videos", "Videos", 0, OpenFolder(videos), videos),
-            new RightItemDef("Downloads", "Downloads", 0, OpenFolder(downloads), downloads),
-            new RightItemDef("Computer", "This PC", 1, () => Launcher.Explorer("shell:MyComputerFolder")),
-            new RightItemDef("Network", "Network", 1, () => Launcher.Explorer("shell:NetworkPlacesFolder")),
-            new RightItemDef("ControlPanel", "Control Panel", 2, () => Launcher.Launch(System.IO.Path.Combine(Environment.SystemDirectory, "control.exe"))),
-            new RightItemDef("Settings", "Settings", 2, () => Launcher.Launch("ms-settings:")),
-            new RightItemDef("DevicesAndPrinters", "Devices and Printers", 2,
+            new RightItemDef("Documents", L.T("Documents"), 0, OpenFolder(docs), docs),
+            new RightItemDef("Pictures", L.T("Pictures"), 0, OpenFolder(pics), pics),
+            new RightItemDef("Music", L.T("Music"), 0, OpenFolder(music), music),
+            new RightItemDef("Videos", L.T("Videos"), 0, OpenFolder(videos), videos),
+            new RightItemDef("Downloads", L.T("Downloads"), 0, OpenFolder(downloads), downloads),
+            new RightItemDef("Computer", L.T("This PC"), 1, () => Launcher.Explorer("shell:MyComputerFolder")),
+            new RightItemDef("Network", L.T("Network"), 1, () => Launcher.Explorer("shell:NetworkPlacesFolder")),
+            new RightItemDef("ControlPanel", L.T("Control Panel"), 2, () => Launcher.Launch(System.IO.Path.Combine(Environment.SystemDirectory, "control.exe"))),
+            new RightItemDef("Settings", L.T("Settings"), 2, () => Launcher.Launch("ms-settings:")),
+            new RightItemDef("DevicesAndPrinters", L.T("Devices and Printers"), 2,
                 () => Launcher.Explorer("shell:::{A8A91A66-3A7D-4424-8D24-04E180695C7A}")),
-            new RightItemDef("DefaultPrograms", "Default Programs", 2,
+            new RightItemDef("DefaultPrograms", L.T("Default Programs"), 2,
                 () => Launcher.Launch(System.IO.Path.Combine(Environment.SystemDirectory, "control.exe"), "/name Microsoft.DefaultPrograms")),
-            new RightItemDef("Run", "Run...", 3, () => Launcher.Explorer("shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}")),
+            new RightItemDef("Run", L.T("Run..."), 3, () => Launcher.Explorer("shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}")),
         };
     }
 

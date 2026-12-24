@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
@@ -9,12 +9,15 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <NoWarn>$(NoWarn);WFAC010</NoWarn>
+    <!-- WFO0003 (WFAC010 before .NET 9) asks for DPI awareness to be set the WinForms way. This is a WPF app that
+         only borrows the tray icon from WinForms, and WPF reads it from app.manifest. -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
     <RootNamespace>EzShell</RootNamespace>
     <AssemblyName>EzShell</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\EzShell.ico</ApplicationIcon>
-    <Version>0.1.0</Version>
+    <!-- CI sets the real version (see RELEASING.md), so this marks copies people build themselves. -->
+    <Version>0.0.0-local</Version>
     <Product>EzShell</Product>
     <Company>EzShell</Company>
     <Description>Classic Start menu, taskbar and Explorer tweaks for Windows 11</Description>
@@ -50,6 +53,11 @@
     <AssemblyMetadata Include="UpdateChannel" Value="$(EzShellChannel)" Condition="'$(EzShellChannel)' != ''" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="EzShell.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <Resource Include="Assets\EzShell.ico" />
+    <!-- Part of EzShell.dll, not satellite assemblies: they are small, and one file per language is easy to add. -->
+    <EmbeddedResource Include="Languages\*.json" LogicalName="EzShell.Languages.%(Filename)%(Extension)" WithCulture="false" />
   </ItemGroup>
 </Project>

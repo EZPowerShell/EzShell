@@ -15,7 +15,7 @@ internal sealed class RecentItem
 
 /// <summary>
 /// Tracks launches made through the menu in %AppData%\EzShell\recent.json.
-/// Used from the UI thread; saving happens on the thread pool.
+/// Safe from any thread (a program on a server is started off the UI thread); saving happens on the thread pool.
 /// </summary>
 internal sealed class RecentPrograms
 {
@@ -29,7 +29,7 @@ internal sealed class RecentPrograms
         try
         {
             if (File.Exists(FilePath))
-                loaded = JsonSerializer.Deserialize<List<RecentItem>>(File.ReadAllText(FilePath)) ?? new();
+                loaded = JsonSerializer.Deserialize<List<RecentItem>>(SafeFile.Read(FilePath)) ?? new();
         }
         catch (Exception ex)
         {
@@ -66,7 +66,7 @@ internal sealed class RecentPrograms
 
     public void Record(AppEntry entry)
     {
-        if (entry.Kind == AppKind.Setting) return;
+        if (!entry.CanPin) return; // settings pages, files and typed commands are no programs
         lock (_gate)
         {
             var item = _items.FirstOrDefault(i => string.Equals(i.Path, entry.Path, StringComparison.OrdinalIgnoreCase));
@@ -106,6 +106,8 @@ internal sealed class RecentPrograms
 
     private long _saveSeq;
     private long _savedSeq;
+    /// <summary>For the file. Not <see cref="_gate"/>: the menu would wait for it while another program has the file open.</summary>
+    private readonly object _saveGate = new();
 
     private static double Score(RecentItem i)
     {
@@ -126,15 +128,11 @@ internal sealed class RecentPrograms
         {
             try
             {
-                lock (_gate)
+                lock (_saveGate)
                 {
                     // Pool threads can run out of order: never overwrite newer data with older.
                     if (seq < _savedSeq) return;
-                    Directory.CreateDirectory(AppSettings.DataDir);
-                    // Write-then-replace so a crash mid-write cannot leave a truncated recent.json.
-                    string tmp = FilePath + ".tmp";
-                    File.WriteAllText(tmp, json);
-                    File.Move(tmp, FilePath, true);
+                    SafeFile.Write(FilePath, json);
                     _savedSeq = seq;
                 }
             }

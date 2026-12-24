@@ -10,6 +10,9 @@ on:
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      only:
+        description: Run only the desktop checks whose name matches this (installing always runs)
 
 # Jobs that publish ask for more below. Everything else, including pull requests, is read-only.
 permissions:
@@ -22,18 +25,23 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read # SignPath reads the uploaded files and this run's details
     outputs:
       version: ${{ steps.ver.outputs.version }}
       prerelease: ${{ steps.ver.outputs.prerelease }}
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: 1
       DOTNET_NOLOGO: 1
+      # Version tags are signed once SignPath is set up (RELEASING.md); until then the signing steps are skipped.
+      SIGN: ${{ github.event_name == 'push' && github.ref_type == 'tag' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # Tags need history to check they point at a commit on main.
-          fetch-depth: ${{ github.ref_type == 'tag' && '0' || '1' }}
+          # All history and tags: the version comes from the tags, and a tag has to point at a commit on main.
+          fetch-depth: 0
 
       - name: Compute version
         id: ver
@@ -42,6 +50,8 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
           RUN_NUMBER: ${{ github.run_number }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           if ($env:REF_TYPE -eq 'tag') {
             # vX.Y.Z is a stable release; vX.Y.Z-beta.N or -rc.N is a preview.
@@ -52,7 +62,16 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Tag '$($env:REF_NAME)' is not on main" }
             $v = $env:REF_NAME.Substring(1)
           } else {
-            $v = "0.1.$($env:RUN_NUMBER)"
+            # Named after the next release, so there's no number to keep up to date: the highest stable tag with its
+            # last part raised by one.
+            $last = git tag --list 'v*' | Where-Object { $_ -match '^v\d+\.\d+\.\d+$' } |
+              ForEach-Object { [version]$_.Substring(1) } | Sort-Object | Select-Object -Last 1
+            $next = if ($last) { "$($last.Major).$($last.Minor).$($last.Build + 1)" } else { '0.2.0' }
+            # Only builds of main are published (dev). Anything else is "ci", which sorts below it: whoever tries the
+            # installer of a pull request is offered the next build of main afterwards.
+            $v = if ($env:EVENT_NAME -eq 'push') { "$next-dev.$($env:RUN_NUMBER)" }
+              elseif ($env:PR_NUMBER) { "$next-ci.pr$($env:PR_NUMBER).$($env:RUN_NUMBER)" }
+              else { "$next-ci.$($env:RUN_NUMBER)" }
           }
           # The release channel the build belongs to; the in-app updater offers releases from the same channel.
           $channel = if ($env:REF_TYPE -ne 'tag') { 'latest' } elseif ($v.Contains('-')) { 'preview' } else { 'stable' }
@@ -62,7 +81,7 @@ jobs:
 
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
 
       - name: Publish (self-contained folder, ReadyToRun)
         # Memory, not download size, decides the layout (the installer and the zip compress either way):
@@ -94,11 +113,51 @@ jobs:
           "-p:EzShellChannel=$env:CHANNEL"
           -o out/publish
 
+      # Signed before packing, so the installer and the zip both hold the signed files. Only our own files:
+      # the .NET ones already carry Microsoft's signature.
+      - name: Upload the program for signing
+        id: unsigned-app
+        if: env.SIGN == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-app
+          path: |
+            out/publish/EzShell.exe
+            out/publish/EzShell.dll
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Sign the program
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: EzShell
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: app
+          github-artifact-id: ${{ steps.unsigned-app.outputs.artifact-id }}
+          # Someone has to approve the request on signpath.org first.
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: out/signed-app
+
+      - name: Use the signed program
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          Copy-Item out/signed-app/* out/publish -Force
+          foreach ($f in 'EzShell.exe', 'EzShell.dll') {
+            $s = Get-AuthenticodeSignature "out/publish/$f"
+            if ($s.Status -ne 'Valid') { throw "$f is not signed: $($s.StatusMessage)" }
+          }
+
       - name: Install Inno Setup if missing
         shell: pwsh
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          # The version GitHub's runners come with. A newer one could change how the installer behaves.
+          if (-not (Test-Path $iscc)) { choco install innosetup --version=6.7.1 -y --no-progress }
+          if (-not (Test-Path $iscc)) { throw 'Inno Setup 6 is missing' }
 
       - name: Build installer and portable zip
         shell: pwsh
@@ -108,6 +167,40 @@ jobs:
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$env:VERSION" "/DPublishDir=..\out\publish" installer\EzShell.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path out/publish/* -DestinationPath "installer/Output/EzShell-portable-$env:VERSION.zip"
+
+      - name: Upload the installer for signing
+        id: unsigned-installer
+        if: env.SIGN == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-installer
+          path: installer/Output/EzShell-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Sign the installer
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: EzShell
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.unsigned-installer.outputs.artifact-id }}
+          # Someone has to approve the request on signpath.org first.
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: out/signed-installer
+
+      - name: Use the signed installer
+        if: env.SIGN == 'true'
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          Copy-Item out/signed-installer/* installer/Output -Force
+          $s = Get-AuthenticodeSignature "installer/Output/EzShell-Setup-$env:VERSION.exe"
+          if ($s.Status -ne 'Valid') { throw "The installer is not signed: $($s.StatusMessage)" }
 
       - name: Write SHA256SUMS.txt
         shell: pwsh
@@ -124,10 +217,56 @@ jobs:
           path: installer/Output/*
           if-no-files-found: error
 
+  # Installs the build on a real Windows desktop and uses it: see tests/windows.ps1.
+  test:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: EzShell-${{ needs.build.outputs.version }}
+          path: dist
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Test the logic and the registry changes
+        run: dotnet run --project tests/EzShell.Tests -- --registry
+
+      - name: Get the published version, to update from it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          gh release download latest --repo $env:GITHUB_REPOSITORY --pattern 'EzShell-Setup-*.exe' --dir previous
+          if ($LASTEXITCODE -ne 0) { Write-Host '::warning::No published version found: updating from it is not tested'; exit 0 }
+
+      - name: Install, use, update and uninstall EzShell
+        shell: pwsh
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          $previous = Get-Item previous/EzShell-Setup-*.exe -ErrorAction SilentlyContinue
+          ./tests/windows.ps1 -Setup (Get-Item dist/EzShell-Setup-*.exe).FullName -Portable (Get-Item dist/EzShell-portable-*.zip).FullName `
+            -Previous "$previous" -Out test-results -Only $env:ONLY
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: test-results
+          path: test-results
+          retention-days: 14
+
   # Rolling pre-release of main, replaced on every push.
   publish-latest:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: build
+    needs: [build, test]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -153,15 +292,29 @@ jobs:
 
       - name: Replace the "latest" pre-release
         run: |
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest dist/* --prerelease --target "$GITHUB_SHA" \
+          # Running an old workflow run again must not put its build in place of a newer one.
+          if [ "$(gh api "repos/$GH_REPO/compare/$GITHUB_SHA...latest" --jq .status 2> /dev/null)" = ahead ]; then
+            echo "::notice::Not published: \"latest\" is already a build of a newer commit."
+            exit 0
+          fi
+          # Uploading takes a while and can fail, so it goes to a draft first. That then takes the place of the old
+          # release: "latest" is missing for a moment, and a failed upload leaves the old one alone.
+          exists() { gh release view "$1" > /dev/null 2>&1; }
+          if exists latest-next; then gh release delete latest-next --yes; fi # left by a run that failed
+          gh release create latest-next dist/* --draft --prerelease --target "$GITHUB_SHA" \
             --title "Latest build ($VERSION)" \
             --notes "Automatic build of main at $GITHUB_SHA. It may be less stable than a numbered release. Download EzShell-Setup-$VERSION.exe and run it."
+          if exists latest; then gh release delete latest --yes; fi
+          # Checked on its own: an old tag that stayed behind would put the new release on the old commit.
+          if gh api "repos/$GH_REPO/git/ref/tags/latest" > /dev/null 2>&1; then
+            gh api --method DELETE "repos/$GH_REPO/git/refs/tags/latest"
+          fi
+          gh release edit latest-next --tag latest --draft=false
 
   # Version tags: a draft release that a maintainer reviews and publishes.
   publish-release:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: build
+    needs: [build, test]
     runs-on: ubuntu-latest
     # Add required reviewers to this environment to require approval before anything is published.
     environment: release

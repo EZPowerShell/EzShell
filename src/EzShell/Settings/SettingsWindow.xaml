@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:EzShell.Settings"
+        xmlns:core="clr-namespace:EzShell.Core"
         Title="EzShell settings" Width="880" Height="640" MinWidth="720" MinHeight="480"
         WindowStartupLocation="CenterScreen"
         Icon="pack://application:,,,/Assets/EzShell.ico"
@@ -19,7 +20,11 @@
         <SolidColorBrush x:Key="AccentBrush" Color="#0067C0"/>
         <!-- Accent for text and thin outlines: adjusted from code for contrast on the current theme -->
         <SolidColorBrush x:Key="AccentTextBrush" Color="#0067C0"/>
+        <!-- Text and shapes on top of the accent colour -->
+        <SolidColorBrush x:Key="OnAccentBrush" Color="#FFFFFF"/>
         <SolidColorBrush x:Key="NavSelBrush" Color="#0D000000"/>
+        <!-- Line around the selected page: only visible in contrast themes, which have no shades -->
+        <SolidColorBrush x:Key="NavSelLineBrush" Color="Transparent"/>
         <SolidColorBrush x:Key="HoverBrush" Color="#08000000"/>
         <SolidColorBrush x:Key="ControlBgBrush" Color="#FFFFFF"/>
         <SolidColorBrush x:Key="ControlBorderBrush" Color="#CCCCCC"/>
@@ -28,6 +33,27 @@
         <SolidColorBrush x:Key="PopupBgBrush" Color="#FFFFFF"/>
         <SolidColorBrush x:Key="BarBrush" Color="#80FFFFFF"/>
         <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+
+        <!-- Keyboard focus. WPF's own is a thin black dashed line, which can't be seen on the dark theme. -->
+        <Style x:Key="FocusLine">
+            <Setter Property="Control.Template">
+                <Setter.Value>
+                    <ControlTemplate>
+                        <Border BorderBrush="{DynamicResource TextBrush}" BorderThickness="2" CornerRadius="6" Margin="-3"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <!-- The same for list entries, where there is no room around them -->
+        <Style x:Key="FocusLineInside">
+            <Setter Property="Control.Template">
+                <Setter.Value>
+                    <ControlTemplate>
+                        <Border BorderBrush="{DynamicResource TextBrush}" BorderThickness="2" CornerRadius="5" Margin="6,2"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
 
         <Style TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
@@ -67,8 +93,8 @@
                                         <TextBlock Text="{TemplateBinding Title}" FontSize="14" Margin="0,0,8,0" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                         <Border x:Name="RestartBadge" Visibility="Collapsed" BorderBrush="{DynamicResource AccentTextBrush}"
                                                 BorderThickness="1" CornerRadius="8" Padding="7,0,7,1" VerticalAlignment="Center"
-                                                ToolTip="Takes effect after Explorer restarts. When that's needed, a Restart Explorer button appears at the bottom of the window.">
-                                            <TextBlock Text="Explorer restart" FontSize="11" Foreground="{DynamicResource AccentTextBrush}" TextWrapping="NoWrap"/>
+                                                ToolTip="{core:T &quot;Takes effect after Explorer restarts. When that's needed, a Restart Explorer button appears at the bottom of the window.&quot;}">
+                                            <TextBlock Text="{core:T 'Explorer restart'}" FontSize="11" Foreground="{DynamicResource AccentTextBrush}" TextWrapping="NoWrap"/>
                                         </Border>
                                     </WrapPanel>
                                     <TextBlock Text="{TemplateBinding Description}" Visibility="{TemplateBinding DescriptionVisibility}"
@@ -76,7 +102,7 @@
                                     <TextBlock x:Name="CompatNote" Visibility="Collapsed" Foreground="{DynamicResource SubtleBrush}"
                                                FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap">
                                         <Run Text="&#xE7BA;" FontFamily="{DynamicResource IconFont}"/>
-                                        <Run Text="Might not work on every version of Windows."/>
+                                        <Run Text="{Binding MayNotWorkNote, RelativeSource={RelativeSource TemplatedParent}, Mode=OneWay}"/>
                                     </TextBlock>
                                 </StackPanel>
                                 <ContentPresenter Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right"/>
@@ -111,8 +137,19 @@
             <Setter Property="Visibility" Value="Collapsed"/>
         </Style>
 
+        <!-- Square showing the colour typed in the box next to it -->
+        <Style x:Key="Swatch" TargetType="Border">
+            <Setter Property="Width" Value="28"/>
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource ControlBorderBrush}"/>
+            <Setter Property="Margin" Value="0,0,8,0"/>
+        </Style>
+
         <!-- Search result entry -->
         <Style x:Key="ResultButton" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusLine}"/>
             <Setter Property="Margin" Value="0,0,0,4"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
@@ -139,6 +176,7 @@
 
         <!-- Small "Reset page" button in page headers -->
         <Style x:Key="LinkButton" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusLine}"/>
             <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Padding" Value="8,4"/>
@@ -161,6 +199,7 @@
 
         <!-- Toggle switch look for CheckBox -->
         <Style TargetType="CheckBox">
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusLine}"/>
             <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
@@ -181,7 +220,7 @@
                                 <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
                                 <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right"/>
                                 <Setter TargetName="Thumb" Property="Margin" Value="0,0,4,0"/>
-                                <Setter TargetName="Thumb" Property="Fill" Value="White"/>
+                                <Setter TargetName="Thumb" Property="Fill" Value="{DynamicResource OnAccentBrush}"/>
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
                                 <Setter TargetName="Track" Property="BorderThickness" Value="2"/>
@@ -198,6 +237,7 @@
 
         <!-- Buttons -->
         <Style TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusLine}"/>
             <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
             <Setter Property="Padding" Value="16,6"/>
             <Setter Property="Margin" Value="0,0,8,0"/>
@@ -229,12 +269,12 @@
             </Setter>
         </Style>
         <Style x:Key="AccentButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="Foreground" Value="{DynamicResource OnAccentBrush}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="Bd" Background="{DynamicResource AccentBrush}" CornerRadius="4" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" TextElement.Foreground="White"/>
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" TextElement.Foreground="{DynamicResource OnAccentBrush}"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Opacity" Value="0.9"/></Trigger>
@@ -246,6 +286,7 @@
             </Setter>
         </Style>
         <Style x:Key="CardButton" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusLine}"/>
             <Setter Property="Margin" Value="0,0,10,0"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
@@ -264,6 +305,10 @@
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
+        </Style>
+
+        <Style TargetType="Slider">
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusLine}"/>
         </Style>
 
         <!-- TextBox -->
@@ -286,15 +331,20 @@
         <!-- ComboBox -->
         <Style TargetType="ComboBoxItem">
             <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
-            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="Padding" Value="9,5"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ComboBoxItem">
-                        <Border x:Name="Bd" Background="Transparent" Padding="{TemplateBinding Padding}" CornerRadius="3" Margin="2,1">
+                        <Border x:Name="Bd" Background="Transparent" BorderBrush="Transparent" BorderThickness="1"
+                                Padding="{TemplateBinding Padding}" CornerRadius="3" Margin="2,1">
                             <ContentPresenter/>
                         </Border>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverBrush}"/></Trigger>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverBrush}"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource AccentTextBrush}"/>
+                            </Trigger>
                             <Trigger Property="IsSelected" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource NavSelBrush}"/></Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -302,6 +352,7 @@
             </Setter>
         </Style>
         <Style TargetType="ComboBox">
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusLine}"/>
             <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
             <Setter Property="MinWidth" Value="160"/>
             <Setter Property="Height" Value="32"/>
@@ -353,11 +404,13 @@
 
         <!-- Navigation list -->
         <Style x:Key="NavItem" TargetType="ListBoxItem">
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusLineInside}"/>
             <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="ListBoxItem">
-                        <Border x:Name="Bd" CornerRadius="5" Margin="6,2" Padding="12,9" Background="Transparent">
+                        <Border x:Name="Bd" CornerRadius="5" Margin="6,2" Padding="11,8" Background="Transparent"
+                                BorderBrush="Transparent" BorderThickness="1">
                             <Grid>
                                 <Border x:Name="Bar" Width="3" Height="16" CornerRadius="2" HorizontalAlignment="Left"
                                         Margin="-8,0,0,0" Background="{DynamicResource AccentBrush}" Visibility="Collapsed"/>
@@ -368,6 +421,7 @@
                             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverBrush}"/></Trigger>
                             <Trigger Property="IsSelected" Value="True">
                                 <Setter TargetName="Bd" Property="Background" Value="{DynamicResource NavSelBrush}"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource NavSelLineBrush}"/>
                                 <Setter TargetName="Bar" Property="Visibility" Value="Visible"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -466,18 +520,20 @@
                                    Text="EzShell adds a classic Start menu, taskbar volume control and a few File Explorer options that Windows doesn't have a switch for. It works alongside Windows Settings rather than replacing it. Changes are saved and applied as soon as you make them, and you can use Undo at the bottom if you change your mind."/>
                         <TextBlock Text="Choose a starting point" Style="{StaticResource SectionHeader}"/>
                         <UniformGrid Columns="2">
-                            <Button Style="{StaticResource CardButton}" Tag="classic" Click="Preset_Click" AutomationProperties.Name="Classic preset">
+                            <Button Style="{StaticResource CardButton}" Tag="classic" Click="Preset_Click" AutomationProperties.Name="Classic preset"
+                                    AutomationProperties.HelpText="{Binding Text, ElementName=ClassicPresetText}">
                                 <StackPanel>
                                     <TextBlock Text="&#xE7C4;" FontFamily="{DynamicResource IconFont}" FontSize="28" Foreground="{DynamicResource AccentTextBrush}" Margin="0,0,0,8"/>
                                     <TextBlock Text="Classic" FontSize="16" FontWeight="SemiBold"/>
-                                    <TextBlock Text="The Windows key and the Start button open the classic Start menu. Scroll over the clock to change the volume, or middle-click it to mute." Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,6,0,0"/>
+                                    <TextBlock x:Name="ClassicPresetText" Text="The Windows key and the Start button open the classic Start menu. Scroll over the clock to change the volume, or middle-click it to mute." Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,6,0,0"/>
                                 </StackPanel>
                             </Button>
-                            <Button Style="{StaticResource CardButton}" Tag="off" Click="Preset_Click" Margin="0" AutomationProperties.Name="Plain Windows 11 preset">
+                            <Button Style="{StaticResource CardButton}" Tag="off" Click="Preset_Click" Margin="0" AutomationProperties.Name="Plain Windows 11 preset"
+                                    AutomationProperties.HelpText="{Binding Text, ElementName=PlainPresetText}">
                                 <StackPanel>
                                     <TextBlock Text="&#xE713;" FontFamily="{DynamicResource IconFont}" FontSize="28" Foreground="{DynamicResource AccentTextBrush}" Margin="0,0,0,8"/>
                                     <TextBlock Text="Plain Windows 11" FontSize="16" FontWeight="SemiBold"/>
-                                    <TextBlock Text="Turns off the classic Start menu, volume scrolling and the taskbar style. EzShell keeps running in the background." Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,6,0,0"/>
+                                    <TextBlock x:Name="PlainPresetText" Text="Turns off the classic Start menu, volume scrolling, hiding the taskbar and its style. EzShell keeps running in the background." Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,6,0,0"/>
                                 </StackPanel>
                             </Button>
                         </UniformGrid>
@@ -520,12 +576,65 @@
                             <local:SettingRow Title="Hold Shift for the Windows Start menu" Description="Press Shift+Win, or Shift-click the Start button, to open the Windows 11 Start menu instead.">
                                 <CheckBox IsChecked="{Binding StartMenu.ShiftOpensWindowsStart}"/>
                             </local:SettingRow>
-                            <local:SettingRow Title="Open submenus on hover" Description="Folders and submenus open when you point at them, so you don't have to click.">
+                            <local:SettingRow Title="Open submenus on hover" Description="Items in the right column that are shown as a menu open when you point at them, so you don't have to click.">
                                 <CheckBox IsChecked="{Binding StartMenu.OpenSubmenusOnHover}"/>
                             </local:SettingRow>
 
                             <TextBlock Text="Look" Style="{StaticResource SectionHeader}"/>
-                            <local:SettingRow Title="Theme" Description="Light, dark, or match your Windows app mode.">
+                            <local:SettingRow Title="Colors" Description="How the menu is colored. When a contrast theme is on in Windows, the menu uses that instead.">
+                                <ComboBox x:Name="CbSkin" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding StartMenu.Skin}"/>
+                            </local:SettingRow>
+                            <StackPanel x:Name="CustomColors">
+                            <local:SettingRow x:Name="RowCustomBackground" Title="Your background color" Description="Enter it as #RRGGBB, for example #1F2A3A.">
+                                <StackPanel Orientation="Horizontal">
+                                    <Border x:Name="CustomBackgroundSwatch" Style="{StaticResource Swatch}"/>
+                                    <TextBox x:Name="CustomBackgroundBox" Width="110" VerticalContentAlignment="Center"
+                                             TextChanged="ColorBox_TextChanged" LostFocus="ColorBox_LostFocus" AutomationProperties.Name="Your background color"
+                                             AutomationProperties.HelpText="{Binding Description, ElementName=RowCustomBackground}">
+                                        <TextBox.Text>
+                                            <Binding Path="StartMenu.CustomBackgroundColor" UpdateSourceTrigger="PropertyChanged">
+                                                <Binding.ValidationRules>
+                                                    <local:ColorRule/>
+                                                </Binding.ValidationRules>
+                                            </Binding>
+                                        </TextBox.Text>
+                                    </TextBox>
+                                </StackPanel>
+                            </local:SettingRow>
+                            <local:SettingRow x:Name="RowCustomText" Title="Your text color" Description="Pick one that is easy to read on your background color.">
+                                <StackPanel Orientation="Horizontal">
+                                    <Border x:Name="CustomTextSwatch" Style="{StaticResource Swatch}"/>
+                                    <TextBox x:Name="CustomTextBox" Width="110" VerticalContentAlignment="Center"
+                                             TextChanged="ColorBox_TextChanged" LostFocus="ColorBox_LostFocus" AutomationProperties.Name="Your text color"
+                                             AutomationProperties.HelpText="{Binding Description, ElementName=RowCustomText}">
+                                        <TextBox.Text>
+                                            <Binding Path="StartMenu.CustomTextColor" UpdateSourceTrigger="PropertyChanged">
+                                                <Binding.ValidationRules>
+                                                    <local:ColorRule/>
+                                                </Binding.ValidationRules>
+                                            </Binding>
+                                        </TextBox.Text>
+                                    </TextBox>
+                                </StackPanel>
+                            </local:SettingRow>
+                            <local:SettingRow x:Name="RowCustomHighlight" Title="Your highlight color" Description="Marks the item you point at.">
+                                <StackPanel Orientation="Horizontal">
+                                    <Border x:Name="CustomHighlightSwatch" Style="{StaticResource Swatch}"/>
+                                    <TextBox x:Name="CustomHighlightBox" Width="110" VerticalContentAlignment="Center"
+                                             TextChanged="ColorBox_TextChanged" LostFocus="ColorBox_LostFocus" AutomationProperties.Name="Your highlight color"
+                                             AutomationProperties.HelpText="{Binding Description, ElementName=RowCustomHighlight}">
+                                        <TextBox.Text>
+                                            <Binding Path="StartMenu.CustomHighlightColor" UpdateSourceTrigger="PropertyChanged">
+                                                <Binding.ValidationRules>
+                                                    <local:ColorRule/>
+                                                </Binding.ValidationRules>
+                                            </Binding>
+                                        </TextBox.Text>
+                                    </TextBox>
+                                </StackPanel>
+                            </local:SettingRow>
+                            </StackPanel>
+                            <local:SettingRow x:Name="RowTheme" Title="Theme" Description="Light, dark, or match your Windows app mode. Only for the Windows 11 colors.">
                                 <ComboBox x:Name="CbTheme" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding StartMenu.Theme}"/>
                             </local:SettingRow>
                             <local:SettingRow Title="Menu size" Description="How big the menu and its text are.">
@@ -534,13 +643,13 @@
                             <local:SettingRow Title="Large icons" Description="Shows bigger icons in the program list.">
                                 <CheckBox IsChecked="{Binding StartMenu.LargeIcons}"/>
                             </local:SettingRow>
-                            <local:SettingRow Title="Use accent color" Description="Tints the menu with your Windows accent color.">
+                            <local:SettingRow x:Name="RowAccent" Title="Use accent color" Description="Shows the selected item in your Windows accent color instead of gray. Only for the Windows 11 colors.">
                                 <CheckBox IsChecked="{Binding StartMenu.UseAccentColor}"/>
                             </local:SettingRow>
-                            <local:SettingRow Title="Translucent background" MayNotWork="True" Description="Gives the menu a see-through (acrylic) background. A solid background is a little easier on older PCs.">
+                            <local:SettingRow x:Name="RowTranslucent" Title="Translucent background" MayNotWork="True" Description="Gives the menu a see-through (acrylic) background. A solid background is a little easier on older PCs.">
                                 <CheckBox IsChecked="{Binding StartMenu.UseTranslucency}"/>
                             </local:SettingRow>
-                            <local:SettingRow Title="Animations" Description="Fades the menu in and out. Turn this off to make it open instantly.">
+                            <local:SettingRow Title="Animations" Description="Fades the menu in and out. Turn this off to make it open instantly. It's also off when animation effects are off in Windows.">
                                 <CheckBox IsChecked="{Binding StartMenu.Animations}"/>
                             </local:SettingRow>
 
@@ -548,7 +657,7 @@
                             <local:SettingRow Title="Show pinned programs" Description="Shows the programs you've pinned at the top of the menu.">
                                 <CheckBox IsChecked="{Binding StartMenu.ShowPinned}"/>
                             </local:SettingRow>
-                            <local:SettingRow Title="Show recent programs" Description="Shows the programs you've used recently, below the pinned ones.">
+                            <local:SettingRow Title="Show recent programs" Description="Shows the programs you've opened from this menu lately, below the pinned ones.">
                                 <CheckBox IsChecked="{Binding StartMenu.ShowRecentPrograms}"/>
                             </local:SettingRow>
                             <local:SettingRow x:Name="RowRecentCount" Title="Number of recent programs" Description="How many recent programs to list.">
@@ -560,17 +669,29 @@
                                                Text="{Binding Value, ElementName=RecentSlider, StringFormat={}{0:0}}"/>
                                 </StackPanel>
                             </local:SettingRow>
+                            <local:SettingRow Title="Show recent files of programs" Description="Pinned and recent programs get an arrow that lists the files you last opened with them. Windows keeps these lists, and they're empty if you turned them off there.">
+                                <CheckBox IsChecked="{Binding StartMenu.ShowRecentFiles}"/>
+                            </local:SettingRow>
                             <local:SettingRow Title="Show All Programs" Description="Shows the All Programs list of every installed app.">
                                 <CheckBox IsChecked="{Binding StartMenu.ShowAllPrograms}"/>
                             </local:SettingRow>
                             <local:SettingRow x:Name="RowFoldersFirst" Title="List folders first in All Programs" Description="Shows folders above programs instead of mixing them into one alphabetical list.">
                                 <CheckBox IsChecked="{Binding StartMenu.AllProgramsFoldersFirst}"/>
                             </local:SettingRow>
-                            <local:SettingRow Title="Show search box" Description="Shows a search box at the bottom of the menu.">
+                            <local:SettingRow x:Name="RowNewPrograms" Title="Highlight new programs" Description="Newly installed programs stand out in All Programs until you start them, for up to two weeks.">
+                                <CheckBox IsChecked="{Binding StartMenu.HighlightNewPrograms}"/>
+                            </local:SettingRow>
+                            <local:SettingRow Title="Show search box" Description="Shows a search box at the bottom of the menu. When it's hidden, you can still search by typing.">
                                 <CheckBox IsChecked="{Binding StartMenu.ShowSearchBox}"/>
                             </local:SettingRow>
                             <local:SettingRow x:Name="RowSearchSettings" Title="Include Settings in search" Description="Search results also list Settings and Control Panel pages, not only apps.">
                                 <CheckBox IsChecked="{Binding StartMenu.SearchIncludesSettings}"/>
+                            </local:SettingRow>
+                            <local:SettingRow Title="Include files in search" Description="Search results also list your files and folders, by name and by what's in them. Finds what Windows Search has indexed.">
+                                <CheckBox IsChecked="{Binding StartMenu.SearchIncludesFiles}"/>
+                            </local:SettingRow>
+                            <local:SettingRow Title="Run commands from the search box" Description="Type a command like ping 1.1.1.1, a folder like C:\ or %temp%, or a web address, and press Enter to open it.">
+                                <CheckBox IsChecked="{Binding StartMenu.SearchRunsCommands}"/>
                             </local:SettingRow>
 
                             <TextBlock Text="Right column" Style="{StaticResource SectionHeader}"/>
@@ -587,11 +708,11 @@
                                 <ComboBox x:Name="CbPower" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding StartMenu.PowerButtonAction}"/>
                             </local:SettingRow>
                             <TextBlock Text="Right column items" Style="{StaticResource SectionHeader}"/>
-                            <TextBlock Text="Link opens the item, Menu shows its contents as a submenu, and Hidden removes it from the menu." Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,0,0,8"/>
+                            <TextBlock Text="Link opens the item, Menu lists what's in it (for folders and This PC), and Hidden removes it from the menu." Foreground="{DynamicResource SubtleBrush}" FontSize="12" Margin="0,0,0,8"/>
                             <StackPanel x:Name="RightColumnList"/>
                             <TextBlock Text="Your own folders in the right column" Style="{StaticResource SectionHeader}"/>
                             <StackPanel x:Name="CustomFolderList" Background="Transparent" MouseLeave="CustomFolderList_MouseLeave"/>
-                            <Button Content="Add folder..." HorizontalAlignment="Left" Margin="0,6,0,0" Padding="14,5" Click="AddFolder_Click"/>
+                            <Button x:Name="BtnAddFolder" Content="Add folder..." HorizontalAlignment="Left" Margin="0,6,0,0" Padding="14,5" Click="AddFolder_Click"/>
                         </StackPanel>
 
                         <TextBlock Text="Windows Start menu" Style="{StaticResource SectionHeader}"/>
@@ -606,7 +727,7 @@
                     <StackPanel Margin="24,20,28,20">
                         <DockPanel>
                             <Button DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Reset page" Tag="taskbar" Click="ResetPage_Click"
-                                    VerticalAlignment="Top" ToolTip="Reset the volume and style options on this page to EzShell's defaults."/>
+                                    VerticalAlignment="Top" ToolTip="Reset the volume, hiding and style options on this page to EzShell's defaults."/>
                             <TextBlock Text="Taskbar" Style="{StaticResource PageTitle}"/>
                         </DockPanel>
                         <TextBlock Text="Mouse" Style="{StaticResource SectionHeader}" Margin="0,0,0,8"/>
@@ -617,20 +738,34 @@
                             <CheckBox IsChecked="{Binding Taskbar.MiddleClickMute}"/>
                         </local:SettingRow>
 
+                        <TextBlock Text="Hiding" Style="{StaticResource SectionHeader}"/>
+                        <local:SettingRow Title="Hide the taskbar while a window is maximized" Description="The taskbar slides away when you maximize a window, on every screen, and comes back when you don't have one in front. To hide it always, use Windows' own option below.">
+                            <CheckBox IsChecked="{Binding Taskbar.AutoHideWhenMaximized}"/>
+                        </local:SettingRow>
+
                         <TextBlock Text="Appearance (experimental)" Style="{StaticResource SectionHeader}"/>
                         <local:SettingRow Title="Taskbar style" MayNotWork="True" Description="Uses an undocumented Windows feature, so it may flicker or stop working after a Windows update.">
                             <ComboBox x:Name="CbAppearance" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding Taskbar.Appearance}"/>
                         </local:SettingRow>
-                        <TextBlock x:Name="AppearanceStatus" Style="{StaticResource OffNote}" AutomationProperties.LiveSetting="Polite"/>
-                        <local:SettingRow x:Name="RowTint" Title="Tint color" Description="Used by the Transparent, Acrylic and Opaque styles. Enter it as #AARRGGBB, for example #99202020.">
+                        <TextBlock x:Name="AppearanceStatus" Style="{StaticResource OffNote}"/>
+                        <local:SettingRow x:Name="RowTint" Title="Tint color" Description="For the Transparent, Acrylic and Opaque styles. Enter #RRGGBB, or #AARRGGBB with AA from 00 (clear) to FF (solid).">
                             <StackPanel Orientation="Horizontal">
-                                <Border x:Name="TintSwatch" Width="28" Height="28" CornerRadius="4" BorderThickness="1"
-                                        BorderBrush="{DynamicResource ControlBorderBrush}" Margin="0,0,8,0"/>
+                                <Border x:Name="TintSwatch" Style="{StaticResource Swatch}"/>
                                 <TextBox x:Name="TintBox" Width="110" VerticalContentAlignment="Center"
-                                         Text="{Binding Taskbar.TintColor, UpdateSourceTrigger=PropertyChanged}"
-                                         TextChanged="TintBox_TextChanged" AutomationProperties.Name="Tint color"/>
+                                         TextChanged="ColorBox_TextChanged" LostFocus="ColorBox_LostFocus" AutomationProperties.Name="Tint color"
+                                         AutomationProperties.HelpText="{Binding Description, ElementName=RowTint}">
+                                    <TextBox.Text>
+                                        <Binding Path="Taskbar.TintColor" UpdateSourceTrigger="PropertyChanged">
+                                            <Binding.ValidationRules>
+                                                <local:ColorRule AllowsTransparency="True"/>
+                                            </Binding.ValidationRules>
+                                        </Binding>
+                                    </TextBox.Text>
+                                </TextBox>
                             </StackPanel>
                         </local:SettingRow>
+                        <TextBlock x:Name="TintNote" Style="{StaticResource OffNote}"
+                                   Text="That isn't a complete color yet, so the taskbar keeps the last one."/>
 
                         <TextBlock Text="Windows taskbar" Style="{StaticResource SectionHeader}"/>
                         <local:SettingRow Title="Open Windows taskbar settings" Description="Alignment, buttons, auto-hide, the clock and other taskbar options are managed in Windows Settings.">
@@ -648,11 +783,17 @@
                             <TextBlock Text="Explorer" Style="{StaticResource PageTitle}"/>
                         </DockPanel>
                         <TextBlock Foreground="{DynamicResource SubtleBrush}" Margin="0,0,0,4"
-                                   Text="Windows doesn't have its own switches for these. Each switch shows the current Windows setting. EzShell only changes a setting when you flip its switch here, and never changes it back on its own."/>
+                                   Text="Windows Settings has no switch for most of these. Each switch shows the current Windows setting. EzShell only changes a setting when you flip its switch here, and never changes it back on its own."/>
 
                         <TextBlock Text="File Explorer" Style="{StaticResource SectionHeader}"/>
-                        <local:SettingRow Title="Classic context menus" NeedsRestart="True" Description="Shows the full right-click menu straight away, without having to click Show more options.">
+                        <local:SettingRow Title="Classic context menus" NeedsRestart="True" MayNotWork="True"
+                                          MayNotWorkNote="Some Windows updates ignore this."
+                                          Description="Shows the full right-click menu straight away, without having to click Show more options.">
                             <CheckBox IsChecked="{Binding Explorer.ClassicContextMenu}"/>
+                        </local:SettingRow>
+                        <local:SettingRow x:Name="RowClassicMenuRepair" Visibility="Collapsed" Title="Classic context menus stopped working?"
+                                          Description="Windows updates since November 2026 need one more change. Add it if you see the new right-click menu although the switch above is on.">
+                            <Button Content="Add it" Click="RepairClassicMenu_Click" Margin="0"/>
                         </local:SettingRow>
                         <local:SettingRow Title="Hide Home in the navigation pane" NeedsRestart="True" Description="Removes Home from the left pane of File Explorer.">
                             <CheckBox IsChecked="{Binding Explorer.HideHomeInNavPane}"/>
@@ -661,14 +802,24 @@
                             <CheckBox IsChecked="{Binding Explorer.HideGalleryInNavPane}"/>
                         </local:SettingRow>
 
-                        <TextBlock Text="Alt+Tab" Style="{StaticResource SectionHeader}"/>
-                        <local:SettingRow Title="Classic Alt+Tab (icon grid)" NeedsRestart="True" MayNotWork="True" Description="Shows a small Windows XP/7-style grid of icons instead of large window previews.">
+                        <TextBlock Text="Switching windows" Style="{StaticResource SectionHeader}"/>
+                        <local:SettingRow Title="Taskbar button opens the last used window" NeedsRestart="True"
+                                          Description="When a program has several windows open, clicking its taskbar button goes straight to the one you used last. Point at the button to choose another window.">
+                            <CheckBox IsChecked="{Binding Explorer.LastActiveClick}"/>
+                        </local:SettingRow>
+                        <local:SettingRow x:Name="RowAltTab" Title="Classic Alt+Tab (icon grid)" NeedsRestart="True" MayNotWork="True"
+                                          Description="Shows a small Windows XP/7-style grid of icons instead of large window previews.">
                             <CheckBox IsChecked="{Binding Explorer.ClassicAltTab}"/>
                         </local:SettingRow>
+                        <TextBlock x:Name="AltTabNote" Style="{StaticResource OffNote}"
+                                   Text="Windows 11 version 24H2 and later no longer have the classic Alt+Tab, so it can't be turned on here."/>
 
                         <TextBlock Text="Search" Style="{StaticResource SectionHeader}"/>
-                        <local:SettingRow Title="No web results in Start search" NeedsRestart="True" Description="Stops Windows Search from sending what you type to Bing.">
+                        <local:SettingRow Title="No web results in Start search" NeedsRestart="True" Description="Stops Windows Search from sending what you type to Bing. Newer versions of Windows have their own switch for this: use that one if you have it.">
                             <CheckBox IsChecked="{Binding Explorer.DisableWebSearchInStart}"/>
+                        </local:SettingRow>
+                        <local:SettingRow Title="Open Windows search settings" Description="Look for web search there. If you don't find it, your version of Windows doesn't have its own switch yet.">
+                            <Button Content="Open" Tag="ms-settings:search-permissions" Click="OpenWindowsSettings_Click" Margin="0"/>
                         </local:SettingRow>
 
                         <TextBlock Text="More Explorer options" Style="{StaticResource SectionHeader}"/>
@@ -682,6 +833,9 @@
                 <ScrollViewer x:Name="PageAdvanced" VerticalScrollBarVisibility="Auto" Visibility="Collapsed" Focusable="False">
                     <StackPanel Margin="24,20,28,20">
                         <TextBlock Text="Advanced" Style="{StaticResource PageTitle}"/>
+                        <local:SettingRow Title="Language" Description="The language EzShell is shown in. Exit EzShell and start it again to see the change.">
+                            <ComboBox x:Name="CbLanguage" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding General.Language}" MinWidth="180"/>
+                        </local:SettingRow>
                         <local:SettingRow Title="Run at startup" Description="Start EzShell when you sign in to Windows.">
                             <CheckBox IsChecked="{Binding General.RunAtStartup}"/>
                         </local:SettingRow>
@@ -734,14 +888,6 @@
                         <local:SettingRow Title="Which versions to get" Description="Previews and new builds get changes sooner but may have more bugs.">
                             <ComboBox x:Name="CbChannel" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding General.UpdateChannel}" MinWidth="220"/>
                         </local:SettingRow>
-                        <local:SettingRow Title="GitHub token" Description="Only needed while the EzShell repository is private. Create a fine-grained token with read-only access to the repository's contents. It's stored encrypted for your Windows account and is never exported with your settings.">
-                            <StackPanel Orientation="Horizontal">
-                                <TextBlock x:Name="TokenStatus" Foreground="{DynamicResource SubtleBrush}" VerticalAlignment="Center" Margin="0,0,10,0" TextWrapping="NoWrap"/>
-                                <PasswordBox x:Name="TokenBox" Width="160" VerticalContentAlignment="Center" AutomationProperties.Name="GitHub token" Margin="0,0,8,0"/>
-                                <Button Content="Save" Click="TokenSave_Click" Margin="0,0,8,0"/>
-                                <Button x:Name="BtnTokenRemove" Content="Remove" Click="TokenRemove_Click" Margin="0"/>
-                            </StackPanel>
-                        </local:SettingRow>
                         <local:SettingRow Title="What's new" Description="Read the release notes for each version.">
                             <Button Content="Releases page" Click="OpenReleases_Click" Margin="0"/>
                         </local:SettingRow>
@@ -755,7 +901,7 @@
                         <local:SettingRow Title="Copy diagnostic info" Description="Copies your EzShell version, Windows build and which features are on, ready to paste into a bug report. It doesn't include any personal data.">
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock x:Name="CopyStatus" Foreground="{DynamicResource SubtleBrush}" VerticalAlignment="Center" Margin="0,0,10,0" TextWrapping="NoWrap"/>
-                                <Button Content="Copy" Click="CopyDiagnostics_Click" Margin="0"/>
+                                <Button Content="Copy" Click="CopyDiagnostics_Click" Margin="0" AutomationProperties.Name="Copy diagnostic info"/>
                             </StackPanel>
                         </local:SettingRow>
                     </StackPanel>

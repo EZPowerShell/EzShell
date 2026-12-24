@@ -1,7 +1,11 @@
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using EzShell.Core;
 
 namespace EzShell.StartMenu;
 
@@ -19,6 +23,9 @@ internal sealed class MenuRow : Border
     public const string ChevronDown = "";
     public const string ChevronLeft = "";
 
+    /// <summary>Part of the row's size: a row that sets its own Padding has this much less to give.</summary>
+    public const double OutlineWidth = 1;
+
     private readonly MenuTheme _theme;
     private readonly Action<MenuRow?> _select;
     private readonly TextBlock? _chevron;
@@ -33,11 +40,14 @@ internal sealed class MenuRow : Border
         var metrics = theme.Metrics;
         if (fontSize <= 0) fontSize = metrics.FontSize;
         Background = Brushes.Transparent;
+        BorderBrush = Brushes.Transparent; // the outline of the highlight; always there, so rows don't shift
+        BorderThickness = new Thickness(OutlineWidth);
         CornerRadius = new CornerRadius(4);
         Margin = new Thickness(6, 1, 6, 1);
         // Row height follows the menu Size setting through the vertical padding.
         var pad = padding ?? (iconSize >= metrics.BigIcon ? new Thickness(6, 4, 8, 4) : new Thickness(8, 5, 8, 5));
-        Padding = new Thickness(pad.Left, metrics.V(pad.Top), pad.Right, metrics.V(pad.Bottom));
+        Padding = new Thickness(Math.Max(0, pad.Left - OutlineWidth), Math.Max(0, metrics.V(pad.Top) - OutlineWidth),
+                                Math.Max(0, pad.Right - OutlineWidth), Math.Max(0, metrics.V(pad.Bottom) - OutlineWidth));
         SnapsToDevicePixels = true;
         Focusable = false;
 
@@ -111,7 +121,7 @@ internal sealed class MenuRow : Border
         {
             Content = content,
             Background = theme.MenuBackground,
-            Foreground = theme.Foreground,
+            Foreground = theme.MenuForeground,
             BorderBrush = theme.MenuBorder,
             BorderThickness = new Thickness(1),
             Padding = new Thickness(8, 4, 8, 5),
@@ -198,6 +208,10 @@ internal sealed class MenuRow : Border
     public Action? HoverEnded { get; set; }
     /// <summary>Opens this row's submenu with its first entry focused (keyboard: Right / Enter / Space).</summary>
     public Action? OpenSubmenuFromKeyboard { get; set; }
+    /// <summary>For folders in the All Programs tree: whether the folder is open (null = not a folder).</summary>
+    public bool? Expanded { get; set; }
+    /// <summary>Set while this row's submenu is open: closes it.</summary>
+    public Action? CloseSubmenu { get; set; }
     /// <summary>Shell path the icon was loaded from, so icons can be reloaded at another DPI.</summary>
     public string? IconPath { get; set; }
     /// <summary>Logical (DIP) size of the icon.</summary>
@@ -209,7 +223,7 @@ internal sealed class MenuRow : Border
     public void MarkUnavailable(string tip)
     {
         IsUnavailable = true;
-        Label.Foreground = _theme.SecondaryForeground;
+        Label.Foreground = _theme.DisabledForeground;
         if (Icon != null) Icon.Opacity = 0.4;
         ToolTip = MakeToolTip(_theme, tip);
         ToolTipService.SetInitialShowDelay(this, 300);
@@ -240,13 +254,122 @@ internal sealed class MenuRow : Border
         if (_chevron != null) _chevron.Text = glyph;
     }
 
+    /// <summary>Runs when the arrow itself is clicked; the rest of the row keeps its own action (null = one target).</summary>
+    public Action? ChevronInvoked { get; set; }
+    /// <summary>Width at the end of the row that counts as the arrow: more than the glyph, so it is easy to hit.</summary>
+    private const double ChevronHitWidth = 30;
+
+    /// <summary>Shows or hides an arrow that only some rows of a kind have.</summary>
+    public bool ChevronVisible
+    {
+        set { if (_chevron != null) _chevron.Visibility = value ? Visibility.Visible : Visibility.Collapsed; }
+    }
+
+    /// <summary>The user started dragging this row. No click follows.</summary>
+    public Action? DragStarted { get; set; }
+
+    private bool _isNew;
+    /// <summary>Marks a newly installed program, or a folder that holds one.</summary>
+    public bool IsNew
+    {
+        get => _isNew;
+        set
+        {
+            if (_isNew == value) return;
+            _isNew = value;
+            if (_theme.NewBackground == null) Label.FontWeight = value ? FontWeights.Bold : FontWeights.Normal;
+            if (!_selected) Background = RestingBackground;
+        }
+    }
+
+    private Brush RestingBackground => _isNew && _theme.NewBackground is { } b ? b : Brushes.Transparent;
+
+    /// <summary>Highlights the row, as the mouse or the arrow keys do.</summary>
+    public void Select() => _select(this);
+
+    /// <summary>What a screen reader calls the row. Rows without text (the power arrow) go by their tooltip.</summary>
+    public string SpokenName => Label.Text.Length > 0 ? Label.Text : (ToolTip as ToolTip)?.Content as string ?? "";
+
+    /// <summary>The row as a sentence for screen readers: "Games, collapsed, 3 of 12".</summary>
+    public string Describe(int position, int count) =>
+        Describe(SpokenName, Expanded, OpenSubmenuFromKeyboard != null, IsUnavailable, position, count, IsNew);
+
+    public static string Describe(string name, bool? expanded, bool submenu, bool unavailable, int position, int count, bool isNew = false) =>
+        name
+        + (isNew ? ", " + L.T("new") : "")
+        + (unavailable ? ", " + L.T("no longer available") : "")
+        + (expanded switch { true => ", " + L.T("expanded"), false => ", " + L.T("collapsed"), null => submenu ? ", " + L.T("submenu") : "" })
+        + (position > 0 ? ", " + L.F("{0} of {1}", position, count) : "");
+
+    /// <summary>Only runs when a screen reader or another automation client asks for the row.</summary>
+    protected override AutomationPeer OnCreateAutomationPeer() => new Peer(this);
+
+    /// <summary>
+    /// Presents the row as one menu item. Without it the row is just loose text to a screen reader, with the
+    /// arrow glyph read out beside it, and nothing that can be opened.
+    /// </summary>
+    private sealed class Peer : FrameworkElementAutomationPeer, IInvokeProvider, IExpandCollapseProvider, ISelectionItemProvider
+    {
+        private readonly MenuRow _row;
+        public Peer(MenuRow row) : base(row) { _row = row; }
+
+        protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.MenuItem;
+        protected override string GetClassNameCore() => nameof(MenuRow);
+        protected override string GetNameCore() => _row.SpokenName;
+        protected override string GetHelpTextCore() => _row.IsUnavailable ? L.T("No longer available") : "";
+        protected override List<AutomationPeer>? GetChildrenCore() => null; // name and glyph are not items of their own
+
+        private bool HasSubmenu => _row.OpenSubmenuFromKeyboard != null;
+
+        public override object? GetPattern(PatternInterface pattern) => pattern switch
+        {
+            PatternInterface.Invoke => _row.Invoked != null ? this : null,
+            PatternInterface.ExpandCollapse => HasSubmenu || _row.Expanded != null ? this : null,
+            PatternInterface.SelectionItem => this,
+            _ => base.GetPattern(pattern),
+        };
+
+        // Automation calls must return at once, also when the action opens a menu or starts a program.
+        private void Later(Action? action)
+        {
+            if (action != null) _row.Dispatcher.BeginInvoke(action);
+        }
+
+        void IInvokeProvider.Invoke() => Later(_row.Invoked);
+
+        ExpandCollapseState IExpandCollapseProvider.ExpandCollapseState =>
+            (HasSubmenu ? _row.CloseSubmenu != null : _row.Expanded == true) ? ExpandCollapseState.Expanded : ExpandCollapseState.Collapsed;
+
+        void IExpandCollapseProvider.Expand()
+        {
+            if (HasSubmenu) Later(_row.OpenSubmenuFromKeyboard);
+            else if (_row.Expanded == false) Later(_row.Invoked);
+        }
+
+        void IExpandCollapseProvider.Collapse()
+        {
+            if (HasSubmenu) Later(_row.CloseSubmenu);
+            else if (_row.Expanded == true) Later(_row.Invoked);
+        }
+
+        bool ISelectionItemProvider.IsSelected => _row.IsSelected;
+        IRawElementProviderSimple? ISelectionItemProvider.SelectionContainer => null;
+        void ISelectionItemProvider.Select() => _row.Select();
+        void ISelectionItemProvider.AddToSelection() => _row.Select();
+        void ISelectionItemProvider.RemoveFromSelection() { } // the highlight moves, it isn't taken away
+    }
+
     public bool IsSelected
     {
         get => _selected;
         set
         {
             _selected = value;
-            Background = value ? _theme.Hover : Brushes.Transparent;
+            Background = value ? _theme.Hover : RestingBackground;
+            BorderBrush = value ? _theme.HoverOutline : Brushes.Transparent;
+            var text = value ? _theme.HoverForeground : null;
+            Label.Foreground = text ?? (IsUnavailable ? _theme.DisabledForeground : _theme.Foreground);
+            if (_chevron != null) _chevron.Foreground = text ?? _theme.SecondaryForeground;
         }
     }
 
@@ -261,6 +384,7 @@ internal sealed class MenuRow : Border
     protected override void OnMouseLeave(MouseEventArgs e)
     {
         base.OnMouseLeave(e);
+        StartDragIfMoved(e); // a quick one is out of the row before the first move inside it
         _pressed = false;
         HoverEnded?.Invoke();
         if (HoverSuppressed) return;
@@ -271,7 +395,28 @@ internal sealed class MenuRow : Border
     {
         base.OnMouseLeftButtonDown(e);
         _pressed = true;
+        _pressedAt = e.GetPosition(this);
+        HoverEnded?.Invoke(); // or the submenu could open between pressing and releasing, and take the click
         e.Handled = true;
+    }
+
+    private Point _pressedAt;
+    private bool PressedOnChevron => ChevronInvoked != null && _pressedAt.X >= ActualWidth - ChevronHitWidth;
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        StartDragIfMoved(e);
+    }
+
+    private void StartDragIfMoved(MouseEventArgs e)
+    {
+        if (!_pressed || DragStarted == null || PressedOnChevron || e.LeftButton != MouseButtonState.Pressed) return;
+        var moved = e.GetPosition(this) - _pressedAt;
+        if (Math.Abs(moved.X) < SystemParameters.MinimumHorizontalDragDistance
+            && Math.Abs(moved.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+        _pressed = false;
+        DragStarted();
     }
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
@@ -280,7 +425,8 @@ internal sealed class MenuRow : Border
         if (!_pressed) return;
         _pressed = false;
         e.Handled = true;
-        Invoked?.Invoke();
+        if (PressedOnChevron) ChevronInvoked!();
+        else Invoked?.Invoke();
     }
 
     protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)

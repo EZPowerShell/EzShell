@@ -82,9 +82,42 @@ internal sealed class SettingsWindowState
         catch (Exception ex) { Log.Warn("Restoring settings window position failed: " + ex.Message); return false; }
     }
 
+    /// <summary>
+    /// Room for windows on the monitor <paramref name="hwnd"/> is on (without the taskbar), in physical pixels.
+    /// </summary>
+    public static (int Left, int Top, int Right, int Bottom)? WorkArea(IntPtr hwnd)
+    {
+        var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+        if (hwnd == IntPtr.Zero || !GetMonitorInfo(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), ref mi)) return null;
+        return (mi.rcWork.Left, mi.rcWork.Top, mi.rcWork.Right, mi.rcWork.Bottom);
+    }
+
+    /// <summary>Makes the (not yet visible) window fit on its monitor.</summary>
+    public static void FitToScreen(IntPtr hwnd)
+    {
+        if (WorkArea(hwnd) is not { } work || !GetWindowRect(hwnd, out var r)) return;
+        var (left, top, right, bottom) = Fit((r.Left, r.Top, r.Right, r.Bottom), work);
+        if ((left, top, right, bottom) == (r.Left, r.Top, r.Right, r.Bottom)) return;
+        SetWindowPos(hwnd, IntPtr.Zero, left, top, right - left, bottom - top, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    /// <summary>Moves a rectangle inside the work area, and makes it smaller only where it is larger than that.</summary>
+    public static (int Left, int Top, int Right, int Bottom) Fit(
+        (int Left, int Top, int Right, int Bottom) window, (int Left, int Top, int Right, int Bottom) work)
+    {
+        int w = Math.Min(window.Right - window.Left, work.Right - work.Left);
+        int h = Math.Min(window.Bottom - window.Top, work.Bottom - work.Top);
+        int x = Math.Clamp(window.Left, work.Left, work.Right - w);
+        int y = Math.Clamp(window.Top, work.Top, work.Bottom - h);
+        return (x, y, x + w, y + h);
+    }
+
     private const int SW_HIDE = 0;
     private const int SW_SHOWMAXIMIZED = 3;
     private const uint MONITOR_DEFAULTTONULL = 0;
+    private const uint MONITOR_DEFAULTTONEAREST = 2;
+    private const uint SWP_NOZORDER = 0x0004;
+    private const uint SWP_NOACTIVATE = 0x0010;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT { public int X, Y; }
@@ -102,6 +135,30 @@ internal sealed class SettingsWindowState
         public POINT ptMaxPosition;
         public RECT rcNormalPosition;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
+
+    [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hWnd, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

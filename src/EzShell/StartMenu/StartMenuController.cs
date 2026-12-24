@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Windows.Threading;
 using EzShell.Core;
 
@@ -179,7 +180,7 @@ public sealed class StartMenuController : IDisposable
             switch (request)
             {
                 case HookRequest.ToggleFromKeyboard:
-                    ToggleCore(null, fromHook: true);
+                    ToggleCore(null, fromHook: true, everyTime: true);
                     break;
                 case HookRequest.ToggleFromMouse:
                     ToggleCore(pt, fromHook: true);
@@ -199,10 +200,14 @@ public sealed class StartMenuController : IDisposable
         }
     }
 
-    private void ToggleCore(Native.POINT? clickPoint, bool fromHook)
+    /// <param name="everyTime">
+    /// Keyboard: each request is one press of the Win key, so none may be dropped, also not one right after the menu
+    /// closed. A double click on Start counts once.
+    /// </param>
+    private void ToggleCore(Native.POINT? clickPoint, bool fromHook, bool everyTime = false)
     {
         long now = Environment.TickCount64;
-        if (now - _lastToggleTick < 150) return;
+        if (!everyTime && now - _lastToggleTick < 150) return;
         _lastToggleTick = now;
 
         try
@@ -228,6 +233,9 @@ public sealed class StartMenuController : IDisposable
                 // Do not leave the user without any Start menu.
                 InputHooks.SendWindowsStartPress();
             }
+            // The app restarts itself after this one (see App.OnDispatcherUnhandledException): pass it on.
+            if (App.IsRenderThreadFailure(ex))
+                _dispatcher.BeginInvoke(new Action(() => ExceptionDispatchInfo.Throw(ex)));
         }
     }
 

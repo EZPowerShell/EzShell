@@ -1,25 +1,39 @@
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Win32;
 using EzShell.Core;
 
 namespace EzShell.Tweaks;
 
-/// <summary>Revert = put back the value's original state if (and only if) EzShell changed it; otherwise leave it alone.</summary>
-internal enum OpType { Set, DeleteValue, DeleteTree, Revert }
+/// <summary>
+/// Set writes a value. Unset takes it away again: it puts back what was there before EzShell's first change and,
+/// if that is the same "on" state, removes it. A value that isn't "on" is somebody else's and stays.
+/// </summary>
+internal enum OpType { Set, Unset }
 
-/// <summary>One desired registry change. All keys are relative to HKCU.</summary>
+/// <summary>
+/// One desired registry change: a value, or (<see cref="ClassKey"/>) a COM class that is switched off for this
+/// user with an empty InprocServer32. All keys are relative to HKCU.
+/// </summary>
 internal sealed record Op(OpType Type, string Key, string Name = "", RegistryValueKind Kind = RegistryValueKind.DWord,
-    object? Data = null, string? BackupRoot = null)
+    object? Data = null, string? ClassKey = null)
 {
     public static Op Dword(string key, string name, int value) => new(OpType.Set, key, name, RegistryValueKind.DWord, value);
-    public static Op Delete(string key, string name) => new(OpType.DeleteValue, key, name);
-    public static Op Revert(string key, string name) => new(OpType.Revert, key, name);
-    public static Op Tree(string key) => new(OpType.DeleteTree, key);
+    public static Op UnsetDword(string key, string name, int value) => new(OpType.Unset, key, name, RegistryValueKind.DWord, value);
+    public static Op BlockClass(string clsid) => new(OpType.Set, clsid + RegIo.ServerSubKey, "", RegistryValueKind.String, "", clsid);
+    public static Op UnblockClass(string clsid) => new(OpType.Unset, clsid + RegIo.ServerSubKey, "", RegistryValueKind.String, "", clsid);
 }
 
 internal static class RegIo
 {
+    public const string ServerSubKey = @"\InprocServer32";
+
+    /// <summary>True when an empty InprocServer32 stops Windows from loading this COM class for the user.</summary>
+    public static bool IsClassBlocked(string clsid) =>
+        KeyExists(clsid + ServerSubKey)
+        && !(TryRead(clsid + ServerSubKey, "", out _, out var server) && server is string { Length: > 0 });
+
     public static bool KeyExists(string key)
     {
         using var k = Registry.CurrentUser.OpenSubKey(key);
@@ -61,6 +75,14 @@ internal static class RegIo
     }
 
     public static void DeleteTree(string key) => Registry.CurrentUser.DeleteSubKeyTree(key, false);
+
+    public static void DeleteKeyIfEmpty(string key)
+    {
+        bool empty;
+        using (var k = Registry.CurrentUser.OpenSubKey(key))
+            empty = k != null && k.ValueCount == 0 && k.SubKeyCount == 0;
+        if (empty) DeleteTree(key);
+    }
 
     public static bool ValuesEqual(RegistryValueKind k1, object? d1, RegistryValueKind k2, object? d2)
     {
@@ -136,9 +158,44 @@ public sealed class BackupEntry
 public sealed class BackupFile
 {
     public List<BackupEntry> Entries { get; set; } = new();
+
+    /// <summary>The last write failed: the file still has entries that were already put back.</summary>
+    [JsonIgnore]
+    public bool Unsaved { get; set; }
 }
 
-/// <summary>Records the original state of every registry item EzShell touches, once, in backup.json.</summary>
+/// <summary>The saved original values can't be read or written. The message completes "because …".</summary>
+internal sealed class BackupException(string message, bool damaged, Exception? inner = null) : Exception(message, inner)
+{
+    /// <summary>The files are there but unusable; otherwise trying again later may work.</summary>
+    public bool Damaged { get; } = damaged;
+}
+
+/// <summary>
+/// What a restore did. NotForgotten: the values are back, but the saved originals couldn't be removed, so a later
+/// restore would bring them back once more.
+/// </summary>
+public sealed record RestoreResult(int Restored, int Failed, string? Problem = null, bool NotForgotten = false)
+{
+    /// <summary>Nothing EzShell changed is left behind.</summary>
+    public bool Complete => Failed == 0 && Problem == null && !NotForgotten;
+
+    /// <summary>What to tell the user when it isn't complete, else null.</summary>
+    public string? Message => Problem != null ? L.F("Windows settings weren't put back. {0}", Problem)
+        : Failed == 1 ? L.T("One Windows setting couldn't be put back. EzShell still has the saved value, so you can try again.")
+        : Failed > 1 ? L.F("{0} Windows settings couldn't be put back. EzShell still has the saved values, so you can try again.", Failed)
+        : NotForgotten ? L.T("Your Windows settings were put back, but another program is using EzShell's saved copy of the old values. Restore again in a moment to remove it.")
+        : null;
+
+    public RestoreResult Add(RestoreResult other) =>
+        new(Restored + other.Restored, Failed + other.Failed, Problem ?? other.Problem, NotForgotten || other.NotForgotten);
+}
+
+/// <summary>
+/// Records the original state of every registry item EzShell touches, once, in backup.json. It's the only way back
+/// to the user's own values, so there is a second, identical file, and a damaged backup is an error, never an
+/// empty one: the next write would record already-changed values as the originals.
+/// </summary>
 internal static class RegistryBackup
 {
     private static readonly object Gate = new();
@@ -146,38 +203,65 @@ internal static class RegistryBackup
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
     public static string FilePath => Path.Combine(AppSettings.DataDir, "backup.json");
+    private static string CopyPath => Path.Combine(AppSettings.DataDir, "backup.copy.json");
+    /// <summary>
+    /// While this file exists, the copy is out of date and never used: it can be locked while backup.json changes, and
+    /// restoring from it would undo things the user did since.
+    /// </summary>
+    private static string OutdatedPath => Path.Combine(AppSettings.DataDir, "backup.copy.outdated");
 
     private static BackupFile Load()
     {
         if (_file != null) return _file;
         try
         {
-            if (File.Exists(FilePath))
-                _file = JsonSerializer.Deserialize<BackupFile>(File.ReadAllText(FilePath), Json);
-        }
-        catch (JsonException ex)
-        {
-            Log.Error("backup.json is corrupt", ex);
-            // Keep the unreadable file for manual recovery instead of silently overwriting it on the next Save.
-            try { File.Move(FilePath, FilePath + ".corrupt-" + DateTime.Now.ToString("yyyyMMddHHmmss"), true); }
-            catch (Exception mv) { Log.Error("Could not set aside corrupt backup.json", mv); }
+            bool any = false;
+            foreach (var path in new[] { FilePath, CopyPath })
+            {
+                if (!File.Exists(path) || (path == CopyPath && File.Exists(OutdatedPath))) continue;
+                any = true;
+                if ((_file = Parse(SafeFile.Read(path))) != null) return _file;
+                Log.Warn($"{path} is damaged");
+            }
+            if (!any) return _file = new BackupFile();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Briefly locked (antivirus, backup tools): don't treat a good backup as empty, or the next write
-            // would record already-tweaked values as the "originals". Fail this call; the next one retries.
             Log.Error("Could not read backup.json", ex);
-            throw;
+            throw new BackupException(L.T("Another program is using EzShell's saved copy of the original values."), damaged: false, ex);
         }
-        return _file ??= new BackupFile();
+        throw new BackupException(L.T("EzShell's saved copy of the original values is damaged."), damaged: true);
+    }
+
+    /// <summary>Null when the text isn't a complete backup.</summary>
+    internal static BackupFile? Parse(string json)
+    {
+        try
+        {
+            var file = JsonSerializer.Deserialize<BackupFile>(json, Json);
+            return file?.Entries != null && file.Entries.All(e => !string.IsNullOrEmpty(e?.Key)) ? file : null;
+        }
+        catch (JsonException) { return null; }
     }
 
     private static void Save()
     {
-        Directory.CreateDirectory(AppSettings.DataDir);
-        var tmp = FilePath + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(_file, Json));
-        File.Move(tmp, FilePath, true);
+        var json = JsonSerializer.Serialize(_file, Json);
+        _file!.Unsaved = true;
+        MarkCopyOutdated();
+        SafeFile.Write(FilePath, json);
+        _file.Unsaved = false;
+        try
+        {
+            SafeFile.Write(CopyPath, json);
+            SafeFile.Delete(OutdatedPath);
+        }
+        catch (Exception ex) { Log.Error("Could not write the second copy of backup.json", ex); }
+    }
+
+    private static void MarkCopyOutdated()
+    {
+        if (!File.Exists(OutdatedPath)) SafeFile.Write(OutdatedPath, "");
     }
 
     private static BackupEntry? Find(string type, string key, string name) =>
@@ -207,7 +291,11 @@ internal static class RegistryBackup
     {
         Load().Entries.Add(e);
         try { Save(); }
-        catch { _file!.Entries.Remove(e); throw; }
+        catch (Exception ex)
+        {
+            _file!.Entries.Remove(e);
+            throw new BackupException(L.T("EzShell couldn't save the original value first."), damaged: false, ex);
+        }
     }
 
     public static BackupEntry? EnsureTree(string key)
@@ -244,14 +332,14 @@ internal static class RegistryBackup
     }
 
     /// <summary>
-    /// Restores one value to its recorded original and forgets the record. Returns false (and touches nothing)
-    /// when EzShell never changed that value, so a choice the user made themselves is never overridden.
+    /// Restores one value (or, for "tree", one key) to its recorded original and forgets the record. Returns false,
+    /// and touches nothing, when EzShell never changed it.
     /// </summary>
-    public static bool RevertValue(string key, string name)
+    public static bool Revert(string type, string key, string name)
     {
         lock (Gate)
         {
-            var e = Find("value", key, name);
+            var e = Find(type, key, name);
             if (e == null) return false;
             RestoreEntry(e);
             Load().Entries.Remove(e);
@@ -261,16 +349,13 @@ internal static class RegistryBackup
         }
     }
 
-    /// <summary>
-    /// Restores and forgets every entry matching the predicate (newest first); entries that fail to restore are kept.
-    /// Returns the number restored.
-    /// </summary>
-    public static int RevertMatching(Func<BackupEntry, bool> match)
+    /// <summary>Restores and forgets every entry matching the predicate (newest first); entries that fail to restore are kept.</summary>
+    public static RestoreResult RevertMatching(Func<BackupEntry, bool> match)
     {
         lock (Gate)
         {
             var hits = Load().Entries.Where(match).ToList();
-            if (hits.Count == 0) return 0;
+            if (hits.Count == 0 && !Load().Unsaved) return new RestoreResult(0, 0);
             hits.Reverse();
             int done = 0;
             foreach (var e in hits)
@@ -278,8 +363,9 @@ internal static class RegistryBackup
                 try { RestoreEntry(e); Load().Entries.Remove(e); done++; }
                 catch (Exception ex) { Log.Error($"Restore of {e.Key}\\{e.Name} failed", ex); }
             }
-            try { Save(); } catch (Exception ex) { Log.Error("Could not update backup.json", ex); }
-            return done;
+            bool saved = true;
+            try { Save(); } catch (Exception ex) { Log.Error("Could not update backup.json", ex); saved = false; }
+            return new RestoreResult(done, hits.Count - done, NotForgotten: !saved);
         }
     }
 
@@ -293,40 +379,58 @@ internal static class RegistryBackup
         }
     }
 
-    /// <summary>Puts everything back. Returns the number of entries processed. Deletes backup.json.</summary>
-    public static int RestoreAll()
+    /// <summary>
+    /// Puts everything back and deletes backup.json. What couldn't be restored stays recorded, so a later restore can
+    /// retry it. A damaged backup is set aside, so EzShell can start over with the values Windows has now.
+    /// </summary>
+    public static RestoreResult RestoreAll()
     {
         lock (Gate)
         {
-            var entries = Load().Entries.ToList();
-            entries.Reverse();
-            var failed = new List<BackupEntry>();
-            foreach (var e in entries)
+            RestoreResult result;
+            try { result = RevertMatching(_ => true); }
+            catch (BackupException ex) when (ex.Damaged)
             {
-                try { RestoreEntry(e); }
-                catch (Exception ex) { failed.Add(e); Log.Error($"Restore of {e.Key}\\{e.Name} failed", ex); }
+                foreach (var path in new[] { FilePath, CopyPath })
+                {
+                    try { if (File.Exists(path)) File.Move(path, path + ".corrupt-" + DateTime.Now.ToString("yyyyMMddHHmmss"), true); }
+                    catch (Exception mv) { Log.Error("Could not set aside " + path, mv); }
+                }
+                return new RestoreResult(0, 0, ex.Message);
             }
-            if (failed.Count == 0)
-            {
-                try { if (File.Exists(FilePath)) File.Delete(FilePath); }
-                catch (Exception ex) { Log.Error("Could not delete backup.json", ex); }
-                _file = null;
-            }
-            else
-            {
-                // Keep what couldn't be restored (in original order) so a later restore can retry it.
-                failed.Reverse();
-                Load().Entries = failed;
-                try { Save(); } catch (Exception ex) { Log.Error("Could not update backup.json", ex); }
-            }
-            return entries.Count;
+            if (result.Failed > 0) return result;
+            bool gone = DeleteFiles();
+            _file = gone ? null : new BackupFile();
+            return result with { NotForgotten = !gone };
         }
+    }
+
+    /// <summary>Returns false when a file stayed behind that a later start would take for the current backup.</summary>
+    private static bool DeleteFiles()
+    {
+        bool TryDelete(string path)
+        {
+            try { SafeFile.Delete(path); return true; }
+            catch (Exception ex) { Log.Error("Could not delete " + path, ex); return false; }
+        }
+        bool IsEmpty(string path)
+        {
+            try { return Parse(SafeFile.Read(path))?.Entries.Count == 0; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        }
+        try { if (File.Exists(CopyPath)) MarkCopyOutdated(); }
+        catch (Exception ex) { Log.Error("Could not write " + OutdatedPath, ex); }
+        bool gone = TryDelete(FilePath) || IsEmpty(FilePath);
+        // The mark goes last, and only with the copy. A copy that stays behind with its mark does no harm.
+        if (TryDelete(CopyPath)) TryDelete(OutdatedPath);
+        return gone && (!File.Exists(CopyPath) || File.Exists(OutdatedPath));
     }
 
     private static void RestoreEntry(BackupEntry e)
     {
         if (e.Type == "tree")
         {
+            if (e.Existed && e.Keys == null) throw new InvalidDataException("The saved key is missing from the backup.");
             RegIo.DeleteTree(e.Key);
             if (e.Existed && e.Keys != null)
             {
@@ -341,8 +445,9 @@ internal static class RegistryBackup
             return;
         }
 
-        if (e.Existed && e.Value != null)
+        if (e.Existed)
         {
+            if (e.Value == null) throw new InvalidDataException("The saved value is missing from the backup.");
             bool same = RegIo.TryRead(e.Key, e.Name, out var kind, out var data)
                         && RegIo.ValuesEqual(kind, data, e.Value.ValueKind, e.Value.ToData());
             if (!same) RegIo.Write(e.Key, e.Name, e.Value.ValueKind, e.Value.ToData());
@@ -350,13 +455,7 @@ internal static class RegistryBackup
         else
         {
             RegIo.DeleteValue(e.Key, e.Name);
-            if (!e.KeyExisted)
-            {
-                using var k = Registry.CurrentUser.OpenSubKey(e.Key);
-                bool empty = k != null && k.ValueCount == 0 && k.SubKeyCount == 0;
-                k?.Dispose();
-                if (empty) RegIo.DeleteTree(e.Key);
-            }
+            if (!e.KeyExisted) RegIo.DeleteKeyIfEmpty(e.Key);
         }
     }
 }

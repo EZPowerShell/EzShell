@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="EzShell">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1A8F82"/>
+      <stop offset="1" stop-color="#0A5A57"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#tile)"/>
+  <path d="M15.5 13H43.5a2.5 2.5 0 0 1 2.5 2.5v4.0a2.5 2.5 0 0 1 -2.5 2.5H23V42H43.5a2.5 2.5 0 0 1 2.5 2.5v4.0a2.5 2.5 0 0 1 -2.5 2.5H15.5a2.5 2.5 0 0 1 -2.5 -2.5V15.5a2.5 2.5 0 0 1 2.5 -2.5z" fill="#FFFFFF"/>
+  <rect x="28" y="27" width="25" height="10" rx="2.5" fill="#FFC247"/>
+  <polyline points="45.5,28.6 49.1,32 45.5,35.4" fill="none" stroke="#0A5A57" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

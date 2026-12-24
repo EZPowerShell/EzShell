@@ -7,7 +7,7 @@ body:
       value: |
         Thanks for reporting. For a security problem, stop here and [report it privately](https://github.com/EZPowerShell/EzShell/security/advisories/new) instead.
 
-        If Windows is hard to use right now: right-click the EzShell tray icon and choose **Exit EzShell**. To undo every change, open **Advanced → Restore all Windows defaults**, or uninstall.
+        If Windows is hard to use right now: right-click the EzShell tray icon and choose **Exit EzShell**. Windows' own Start comes back at once. To undo the Windows settings EzShell changed, open **Advanced → Restore all Windows defaults**, or uninstall.
 
         Write it so someone who can't see your screen can reproduce and fix it: exact steps, exact wording of any message, one problem per issue. Fields marked optional can be left empty.
   - type: input
@@ -86,7 +86,7 @@ body:
     id: log
     attributes:
       label: Log (optional)
-      description: Attach `%AppData%\EzShell\ezshell.log` (**Advanced → Open log folder**), or paste the lines from around the time of the problem. Look through it first; it's public once posted.
+      description: Attach `%AppData%\EzShell\ezshell.log` (**About → Open log folder**), or paste the lines from around the time of the problem. Look through it first; it's public once posted.
   - type: textarea
     id: done
     attributes:

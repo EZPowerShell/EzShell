@@ -2,6 +2,8 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
@@ -20,6 +22,9 @@ internal sealed class StartMenuWindow : Window
 {
     private const int WM_SYSCOMMAND = 0x0112;
     private const int SC_KEYMENU = 0xF100;
+    private const int WM_SYSCOLORCHANGE = 0x0015;
+    private const int WM_SETTINGCHANGE = 0x001A;
+    private const int WM_THEMECHANGED = 0x031A;
 
     private enum View { Main, AllPrograms, Search }
 
@@ -105,6 +110,7 @@ internal sealed class StartMenuWindow : Window
     /// <summary>Keyboard-navigable rows of the right column, top to bottom (items, then the power buttons).</summary>
     private readonly List<MenuRow> _rightRows = new();
     private MenuRow? _lastRightRow;
+    private MenuRow? _accountRow;
     private MenuRow? _lastLeftRow;
 
     /// <summary>
@@ -115,7 +121,15 @@ internal sealed class StartMenuWindow : Window
     private MenuRow? _polledRow;
     private bool _polledOverWindow;
 
-    private const string UnavailableText = "This item is no longer available";
+    private readonly FileSearch _fileSearch;
+    /// <summary>Files found for the search text. They arrive after the programs, and stay while they still match.</summary>
+    private List<AppEntry> _files = new();
+    private readonly NewPrograms _newPrograms = new();
+    private IndexSnapshot? _newProgramsFor;
+    /// <summary>The highlight was moved since the text was typed: results that arrive later must leave it there.</summary>
+    private bool _searchMoved;
+
+    private static string UnavailableText => L.T("This item is no longer available");
 
     public StartMenuWindow(AppSettings settings, AppIndex index, IconLoader icons, RecentPrograms recents,
                            StartButtonLocator locator, Action<bool> visibilityChanged, Action? contentsReleased = null)
@@ -127,8 +141,9 @@ internal sealed class StartMenuWindow : Window
         _locator = locator;
         _visibilityChanged = visibilityChanged;
         _contentsReleased = contentsReleased;
+        _fileSearch = new FileSearch(OnFilesFound);
 
-        Title = "Start";
+        Title = L.T("Start");
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         AllowsTransparency = false;
@@ -197,7 +212,10 @@ internal sealed class StartMenuWindow : Window
     public void ShowMenu(POINT? clickPoint)
     {
         _anchorPoint = clickPoint;
-        MenuRow.HoverSuppressed = false;
+        SuppressHoverUntilMouseMoves(); // the pointer may rest where the menu opens
+        UpdateNewPrograms();
+        // So that a program just added to the search path is found by its name.
+        if (_settings.StartMenu.SearchRunsCommands) ThreadPool.QueueUserWorkItem(_ => ShellEnvironment.Refresh());
         _lastRightRow = null;
         _lastLeftRow = null;
         // Icons are rasterised for the monitor the menu opens on; rows built below use this scale.
@@ -243,18 +261,41 @@ internal sealed class StartMenuWindow : Window
         _shownInput = LastInputTime();
         _regrabs = 0;
         _visibilityChanged(IsVisible);
+        KeepFocus();
+    }
+
+    /// <summary>
+    /// Windows can move the focus on while the menu is opening, mostly because its Search or Start has just closed.
+    /// OnDeactivated ignores that phase, so look a few times shortly after: a menu without the focus can't be typed in,
+    /// and Esc doesn't close it.
+    /// </summary>
+    private async void KeepFocus()
+    {
+        long opened = _shownTick;
+        foreach (int ms in new[] { 1, 100, 250 })
+        {
+            await Task.Delay(ms);
+            if (!IsVisible || _hiding || _shownTick != opened) return;
+            if (GetForegroundWindow() == _hwnd) continue;
+            Log.Info("Another window has the focus right after the Start menu opened; taking it back");
+            bool taken = ForceForeground();
+            _shownInput = LastInputTime(); // the keys ForceForeground pressed are not user input
+            if (!taken) return;
+            FocusSearch();
+        }
     }
 
     /// <summary>
     /// Lost activation. Normally that closes the menu; but right after opening, focus can move without the user
     /// doing anything (an auto-hide taskbar sliding in, the shell reacting to a Win key it also received, a
     /// just-closed app handing activation on). Then the menu takes the focus back (twice at most) instead of
-    /// vanishing before it was seen. Any input since opening (click elsewhere, Alt+Tab, ...) closes it as usual.
+    /// vanishing before it was seen. Any input since opening (click elsewhere, Alt+Tab, ...) closes it as usual,
+    /// except typing into the search box, which many people start together with the Win key.
     /// </summary>
     private void OnDeactivated()
     {
         if (_hiding || !IsVisible || _showing) return;
-        if (Environment.TickCount64 - _shownTick < ActivationGraceMs && _regrabs < 2 && LastInputTime() == _shownInput)
+        if (Environment.TickCount64 - _shownTick < ActivationGraceMs && _regrabs < 2 && (LastInputTime() == _shownInput || OnlyTyped()))
         {
             _regrabs++;
             Log.Info("Start menu lost the focus right after opening, without user input; taking it back");
@@ -269,6 +310,10 @@ internal sealed class StartMenuWindow : Window
         }
         HideMenu();
     }
+
+    /// <summary>Text was typed since opening, and no mouse button, Alt, Ctrl or Win key that could have moved the focus is down.</summary>
+    private bool OnlyTyped() => _built && _search.Text.Length > 0
+        && !new[] { 0x01, 0x02, 0x04, 0x05, 0x06, VK_MENU, VK_CONTROL, VK_LWIN, VK_RWIN }.Any(IsKeyDown);
 
     private static uint LastInputTime()
     {
@@ -335,7 +380,10 @@ internal sealed class StartMenuWindow : Window
                 _allPanel.Children.Clear();
                 _allDirty = true;
                 _searchPanel.Children.Clear();
+                _files = new();
                 _mainPanel.Children.Clear();
+                _pinnedRows.Clear();
+                _recentFilesSeq++;
                 _mainDirty = true;
                 // Rows that stay (right column, power, settings link) drop their bitmaps until the next open.
                 foreach (var row in _rightRows)
@@ -460,9 +508,11 @@ internal sealed class StartMenuWindow : Window
     {
         _allDirty = true;
         _mainDirty = true;
+        UpdateNewPrograms();
         // Hidden (or never built): rebuild lazily on the next open instead of now.
         if (!_built || !IsVisible) return;
-        if (_view == View.Search) UpdateSearchResults();
+        if (_view == View.Search) UpdateSearchResults(sameText: true);
+        else if (_view == View.Main) RefreshMainView();
         else if (_view == View.AllPrograms && !_allPanel.Children.OfType<MenuRow>().Any())
         {
             // All Programs was opened while still indexing and shows only "Loading programs...":
@@ -506,6 +556,7 @@ internal sealed class StartMenuWindow : Window
     private bool WantTranslucent() =>
         _settings.StartMenu.UseTranslucency && !_backdropFailed
         && Environment.OSVersion.Version.Build >= 17763
+        && MenuTheme.AllowsTranslucency(_settings.StartMenu)
         && MenuTheme.ReadTransparencyEnabled();
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -524,6 +575,13 @@ internal sealed class StartMenuWindow : Window
         // Alt taps (ours or the user's) must not put the window into system-menu mode.
         if (msg == WM_SYSCOMMAND && ((long)wParam & 0xFFF0) == SC_KEYMENU)
             handled = true;
+        // Windows' theme changed while the menu is open (a contrast theme has a keyboard shortcut). When it is
+        // closed the next open notices by itself.
+        if (msg is WM_SYSCOLORCHANGE or WM_THEMECHANGED or WM_SETTINGCHANGE && IsVisible)
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                if (IsVisible && MenuTheme.CurrentSignature(_settings.StartMenu, WantTranslucent()) != _theme.Signature) ApplySettings();
+            }));
         return IntPtr.Zero;
     }
 
@@ -534,7 +592,7 @@ internal sealed class StartMenuWindow : Window
         {
             int dark = _theme.IsDark ? 1 : 0;
             DwmSetWindowAttribute(_hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
-            int corner = DWMWCP_ROUND;
+            int corner = _theme.SquareCorners ? DWMWCP_DONOTROUND : DWMWCP_ROUND;
             DwmSetWindowAttribute(_hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
             // Animations off: also no DWM show/hide fade, so the menu closes instantly.
             int noTransitions = _settings.StartMenu.Animations ? 0 : 1;
@@ -581,7 +639,7 @@ internal sealed class StartMenuWindow : Window
         }
     }
 
-    /// <summary>Places the window above the Start button (or bottom-left of the work area), in physical pixels.</summary>
+    /// <summary>Places the window at the Start button (see <see cref="MenuPlacement"/>), in physical pixels.</summary>
     private void Position()
     {
         if (_hwnd == IntPtr.Zero) return;
@@ -590,12 +648,7 @@ internal sealed class StartMenuWindow : Window
             var tb = _locator.FindFor(_anchorPoint);
             IntPtr mon = TargetMonitor(tb);
             if (!TryGetMonitorInfo(mon, out var mi)) return;
-            var work = mi.rcWork;
-            var full = mi.rcMonitor;
             double scale = GetMonitorScale(mon);
-            // Width/height fitted to the right column; never taller than the work area (the columns scroll then).
-            int w = Math.Min((int)Math.Round(MenuW * scale), work.Width);
-            int h = Math.Min((int)Math.Round(MenuH * scale), work.Height);
 
             // The locator falls back to the primary taskbar when the clicked monitor has none: its
             // Start button and edge say nothing about this monitor, so do not place relative to it.
@@ -603,25 +656,8 @@ internal sealed class StartMenuWindow : Window
 
             RECT? bar = null;
             if (tb is TaskbarInfo info && GetWindowRect(info.Hwnd, out var br)) bar = br;
-
-            bool taskbarOnTop = bar is RECT b1 && b1.Width > b1.Height && b1.Bottom <= full.Top + full.Height / 2;
-            int x = tb is TaskbarInfo ti ? ti.StartRect.Left : work.Left;
-            x = Math.Max(work.Left, Math.Min(x, work.Right - w));
-            int y;
-            if (taskbarOnTop)
-            {
-                // An auto-hide taskbar does not shrink the work area: start below the shown bar.
-                y = work.Top;
-                if (bar is RECT bt) y = Math.Max(y, Math.Min(bt.Bottom, full.Top + full.Height / 2));
-            }
-            else
-            {
-                int bottom = work.Bottom;
-                if (bar is RECT b2 && b2.Width > b2.Height && b2.Top > full.Top + full.Height / 2)
-                    bottom = Math.Min(bottom, b2.Top);
-                y = bottom - h;
-            }
-            y = Math.Max(full.Top, y);
+            var (x, y, w, h) = MenuPlacement.Place(mi.rcWork, mi.rcMonitor, bar, tb?.StartRect,
+                                                   (int)Math.Round(MenuW * scale), (int)Math.Round(MenuH * scale));
             SetWindowPos(_hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
         }
         catch (Exception ex)
@@ -695,42 +731,87 @@ internal sealed class StartMenuWindow : Window
     }
 
     /// <summary>Makes the menu the foreground window so it receives typing.</summary>
-    private void ForceForeground()
+    private bool ForceForeground()
     {
-        if (_hwnd == IntPtr.Zero) return;
+        if (_hwnd == IntPtr.Zero) return false;
         try
         {
-            if (GetForegroundWindow() == _hwnd) return;
-
-            // Sharing the foreground thread's input state first: a plain SetForegroundWindow from the background
-            // is refused and flashes (which reveals an auto-hide taskbar).
-            IntPtr fg = GetForegroundWindow();
-            uint fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out _) : 0;
-            uint me = GetCurrentThreadId();
-            if (fgThread != 0 && fgThread != me)
-            {
-                bool attached = AttachThreadInput(me, fgThread, true);
-                try
+            if (TakeForeground()) return true;
+            // Windows needs a moment after one of its own menus closed before it lets another window in front.
+            if (CloseWindowsFlyout())
+                for (int i = 0; i < 8; i++)
                 {
-                    BringWindowToTop(_hwnd);
-                    SetForegroundWindow(_hwnd);
+                    if (TakeForeground()) return true;
+                    Thread.Sleep(50);
                 }
-                finally
-                {
-                    if (attached) AttachThreadInput(me, fgThread, false);
-                }
-            }
-            if (GetForegroundWindow() == _hwnd) return;
-            if (SetForegroundWindow(_hwnd) && GetForegroundWindow() == _hwnd) return;
-
-            InputHooks.WithAltTap(() => SetForegroundWindow(_hwnd));
-            if (GetForegroundWindow() != _hwnd) Log.Warn("Could not bring the Start menu to the foreground");
+            Log.Warn("Could not bring the Start menu to the foreground");
         }
         catch (Exception ex)
         {
             Log.Error("ForceForeground failed", ex);
         }
+        return false;
     }
+
+    private bool TakeForeground()
+    {
+        IntPtr fg = GetForegroundWindow();
+        if (fg == _hwnd) return true;
+
+        // Sharing the foreground thread's input state first: a plain SetForegroundWindow from the background is refused
+        // and flashes (which reveals an auto-hide taskbar). Not with an app that doesn't respond: sharing its input
+        // state would freeze this thread, and with it the menu, for as long as the app hangs.
+        uint fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out _) : 0;
+        uint me = GetCurrentThreadId();
+        if (fgThread != 0 && fgThread != me && IsResponding(fg))
+        {
+            bool attached = AttachThreadInput(me, fgThread, true);
+            try
+            {
+                BringWindowToTop(_hwnd);
+                SetForegroundWindow(_hwnd);
+            }
+            finally
+            {
+                if (attached) AttachThreadInput(me, fgThread, false);
+            }
+        }
+        if (GetForegroundWindow() == _hwnd) return true;
+        if (SetForegroundWindow(_hwnd) && GetForegroundWindow() == _hwnd) return true;
+
+        InputHooks.WithAltTap(() => SetForegroundWindow(_hwnd));
+        return GetForegroundWindow() == _hwnd;
+    }
+
+    /// <summary>
+    /// Windows' Search and its own Start menu keep the focus: while one of them is open, no program can take it, and what
+    /// is typed goes there. Both close with Esc, Search perhaps only at the second one when it holds text. Waits about
+    /// a second at most. True if one was open and is closed.
+    /// </summary>
+    private static bool CloseWindowsFlyout()
+    {
+        static bool IsOpen() => GetForegroundWindow() is var fg && fg != IntPtr.Zero && GetClassName(fg) == "Windows.UI.Core.CoreWindow";
+        if (!IsOpen()) return false;
+        // Not with one of these still held, say from opening the menu with Ctrl+Esc: that would be another shortcut.
+        bool Held() => IsKeyDown(VK_CONTROL) || IsKeyDown(VK_SHIFT) || IsKeyDown(VK_MENU) || IsKeyDown(VK_LWIN) || IsKeyDown(VK_RWIN);
+        for (int i = 0; i < 25 && Held(); i++) Thread.Sleep(15);
+        if (Held()) return false;
+        for (int press = 0; press < 2; press++)
+        {
+            InputHooks.SendEscape();
+            for (int i = 0; i < 25; i++)
+            {
+                if (!IsOpen()) return true;
+                Thread.Sleep(15);
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Whether a window handles messages right now. Waits a tenth of a second at most.</summary>
+    private static bool IsResponding(IntPtr hwnd) =>
+        !IsHungAppWindow(hwnd)
+        && SendMessageTimeout(hwnd, WM_NULL, IntPtr.Zero, IntPtr.Zero, SMTO_BLOCK | SMTO_ABORTIFHUNG, 100, out _) != IntPtr.Zero;
 
     private void FocusSearch()
     {
@@ -744,6 +825,7 @@ internal sealed class StartMenuWindow : Window
 
     private void PlayOpenAnimation()
     {
+        if (!SystemParameters.ClientAreaAnimation) return; // "Animation effects" is off in Windows
         var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
         _root.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(110)));
         _slide.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(14, 0, TimeSpan.FromMilliseconds(170)) { EasingFunction = ease });
@@ -756,12 +838,13 @@ internal sealed class StartMenuWindow : Window
     {
         _built = true;
         _needsRebuild = false;
+        CountNewPrograms(); // the setting may have changed
         _theme = MenuTheme.Create(_settings.StartMenu, WantTranslucent());
         Width = M.MenuWidth;
         Height = M.MenuHeight;
         FontSize = M.FontSize;
         _menus?.CloseAll();
-        _menus = new MenuFactory(_theme, _icons, path => { Launcher.Launch(path); HideMenu(); })
+        _menus = new MenuFactory(_theme, _icons, path => HideAndOpen(() => Launcher.Launch(path), path))
         {
             AddFolderToStartMenu = AddCustomFolder,
         };
@@ -776,6 +859,7 @@ internal sealed class StartMenuWindow : Window
         CancelPendingHover();
         _iconsReleased = false;
         _rightRows.Clear();
+        _accountRow = null;
         _lastRightRow = null;
         _lastLeftRow = null;
 
@@ -883,7 +967,10 @@ internal sealed class StartMenuWindow : Window
 
     private UIElement BuildLeftColumn()
     {
-        var grid = new Grid { Background = _theme.LeftBackground };
+        var grid = new Grid { Background = _theme.LeftBackground, AllowDrop = true };
+        grid.DragOver += OnPinDragOver;
+        grid.DragLeave += (_, _) => RemoveDropMarker();
+        grid.Drop += OnPinDrop;
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -903,14 +990,14 @@ internal sealed class StartMenuWindow : Window
         Grid.SetRow(_toggleSeparator, 1);
         grid.Children.Add(_toggleSeparator);
 
-        _toggleRow = new MenuRow(_theme, Select, "All Programs", 0, MenuRow.ChevronRight, bold: true,
+        _toggleRow = new MenuRow(_theme, HoverSelect, L.T("All Programs"), 0, MenuRow.ChevronRight, bold: true,
                                  padding: new Thickness(12, 8, 10, 8));
         if (!_settings.StartMenu.ShowAllPrograms)
         {
             _toggleRow.Visibility = Visibility.Collapsed;
             _toggleSeparator.Visibility = Visibility.Collapsed;
         }
-        _toggleRow.Invoked = () => ShowView(_view == View.AllPrograms ? View.Main : View.AllPrograms);
+        _toggleRow.Invoked = () => SwitchView(_view == View.AllPrograms ? View.Main : View.AllPrograms);
         Grid.SetRow(_toggleRow, 2);
         grid.Children.Add(_toggleRow);
 
@@ -973,16 +1060,21 @@ internal sealed class StartMenuWindow : Window
 
         _searchHint = new TextBlock
         {
-            Text = _settings.StartMenu.SearchIncludesSettings ? "Search programs and settings" : "Search programs",
+            Text = SearchHint(_settings.StartMenu),
             Foreground = _theme.SecondaryForeground,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(32, 0, 0, 0),
             IsHitTestVisible = false,
         };
         host.Children.Add(_searchHint);
+        AutomationProperties.SetName(_search, _searchHint.Text);
         UpdateSearchHost();
         return host;
     }
+
+    /// <summary>The gray text in the empty search box.</summary>
+    public static string SearchHint(StartMenuSettings s) =>
+        s.SearchIncludesFiles ? L.T("Search programs and files") : s.SearchIncludesSettings ? L.T("Search programs and settings") : L.T("Search programs");
 
     /// <summary>
     /// With ShowSearchBox off the box is still there, zero-height and invisible, so it keeps keyboard focus:
@@ -1015,9 +1107,10 @@ internal sealed class StartMenuWindow : Window
             var mode = RightColumnItems.ModeFor(s, def.Id);
             if (mode == RightItemMode.Hidden) continue;
             // A folder item whose folder does not exist (e.g. no Music folder) would be a dead entry
-            // that closes the menu and does nothing: leave it out.
+            // that closes the menu and does nothing: leave it out. One on a server or drive that is not there
+            // right now stays: this column is built once, so it would not come back when the folder does.
             if (def.Folder != null && !FolderAvailable(def)) continue;
-            if (lastGroup >= 0 && def.Group != lastGroup) items.Children.Add(MakeSeparator());
+            if (lastGroup >= 0 && def.Group != lastGroup) items.Children.Add(MakeSeparator(_theme.Right));
             lastGroup = def.Group;
             items.Children.Add(BuildRightRow(def, mode == RightItemMode.Menu && def.SupportsMenu));
         }
@@ -1032,7 +1125,7 @@ internal sealed class StartMenuWindow : Window
         var bottom = new StackPanel();
         if (s.ShowEzShellSettingsLink)
         {
-            bottom.Children.Add(MakeSeparator());
+            bottom.Children.Add(MakeSeparator(_theme.Right));
             bottom.Children.Add(BuildSettingsLink());
         }
         if (s.ShowPowerButton) bottom.Children.Add(BuildPowerButton());
@@ -1048,7 +1141,7 @@ internal sealed class StartMenuWindow : Window
                 if (e.Handled) return;
                 e.Handled = true;
                 var m = _menus.Create();
-                m.Items.Add(_menus.Item("Add folder to Start menu...", PickFolderToAdd));
+                m.Items.Add(_menus.Item(L.T("Add folder to Start menu..."), PickFolderToAdd));
                 m.PlacementTarget = grid;
                 m.Placement = PlacementMode.MousePoint;
                 m.IsOpen = true;
@@ -1070,18 +1163,14 @@ internal sealed class StartMenuWindow : Window
             {
                 if (cf == null || cf.Mode == RightItemMode.Hidden || string.IsNullOrWhiteSpace(cf.Path)) continue;
                 string path = ExpandFolderPath(cf.Path);
-                if (IsFolderMissing(path)) continue; // like the built-in folder items: no dead entries
-                // Network folders: listing (Menu mode) or asking the shell for a display name runs on the UI thread
-                // and can hang for tens of seconds on an unreachable share, so they always act as links.
-                bool network = IsNetworkFolder(path);
-                string label = !string.IsNullOrWhiteSpace(cf.Name) ? cf.Name!.Trim()
-                    : network ? (Path.GetFileName(path.TrimEnd('\\')) is { Length: > 0 } n ? n : path) : FolderDisplayName(path);
+                if (PathCheck.IsMissing(path)) continue; // like the built-in folder items: no dead entries
+                string label = !string.IsNullOrWhiteSpace(cf.Name) ? cf.Name!.Trim() : FolderDisplayName(path);
                 var def = new RightItemDef("Custom:" + path, label, int.MaxValue,
                                            () => Launcher.OpenFolder(path), () => path, iconPath: path);
-                if (!separated && items.Children.Count > 0) items.Children.Add(MakeSeparator());
+                if (!separated && items.Children.Count > 0) items.Children.Add(MakeSeparator(_theme.Right));
                 separated = true;
                 var entry = cf;
-                items.Children.Add(BuildRightRow(def, cf.Mode == RightItemMode.Menu && !network,
+                items.Children.Add(BuildRightRow(def, cf.Mode == RightItemMode.Menu,
                                                  contextMenu: () => BuildCustomFolderContextMenu(entry, def)));
             }
             catch (Exception ex)
@@ -1094,14 +1183,14 @@ internal sealed class StartMenuWindow : Window
     private ContextMenu BuildCustomFolderContextMenu(CustomFolder cf, RightItemDef def)
     {
         var m = _menus.Create();
-        m.Items.Add(_menus.Item("Open", () => { RunSafely(def.Label, def.Open); HideMenu(); }, bold: true));
+        m.Items.Add(_menus.Item(L.T("Open"), () => HideAndOpen(def.Open), bold: true));
         m.Items.Add(new Separator());
         m.Items.Add(cf.Mode == RightItemMode.Menu
-            ? _menus.Item("Show as link", () => SetCustomFolderMode(cf.Path, RightItemMode.Link))
-            : _menus.Item("Show as menu", () => SetCustomFolderMode(cf.Path, RightItemMode.Menu)));
-        m.Items.Add(_menus.Item("Remove from Start menu", () => RemoveCustomFolder(cf.Path)));
+            ? _menus.Item(L.T("Show as link"), () => SetCustomFolderMode(cf.Path, RightItemMode.Link))
+            : _menus.Item(L.T("Show as menu"), () => SetCustomFolderMode(cf.Path, RightItemMode.Menu)));
+        m.Items.Add(_menus.Item(L.T("Remove from Start menu"), () => RemoveCustomFolder(cf.Path)));
         m.Items.Add(new Separator());
-        m.Items.Add(_menus.Item("Add folder to Start menu...", PickFolderToAdd));
+        m.Items.Add(_menus.Item(L.T("Add folder to Start menu..."), PickFolderToAdd));
         return m;
     }
 
@@ -1117,51 +1206,10 @@ internal sealed class StartMenuWindow : Window
     private static bool SameFolder(string? a, string? b) =>
         a != null && b != null && string.Equals(CustomFolderKey(a), CustomFolderKey(b), StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// True when the folder is known to be gone. Network locations count as present: Directory.Exists on
-    /// an unreachable share can block the UI thread for a long time.
-    /// </summary>
-    private static bool IsNetworkFolder(string path)
-    {
-        try
-        {
-            if (path.StartsWith(@"\\", StringComparison.Ordinal)) return true;
-            string? root = Path.GetPathRoot(path);
-            return !string.IsNullOrEmpty(root) && new DriveInfo(root).DriveType is DriveType.Network or DriveType.Unknown;
-        }
-        catch { return true; }
-    }
-
-    private static bool IsFolderMissing(string path)
-    {
-        try
-        {
-            if (!Path.IsPathRooted(path)) return true;
-            if (path.StartsWith(@"\\", StringComparison.Ordinal)) return false;
-            string? root = Path.GetPathRoot(path);
-            if (string.IsNullOrEmpty(root)) return true;
-            var type = new DriveInfo(root).DriveType;
-            if (type is DriveType.Network or DriveType.Unknown) return false;
-            if (type == DriveType.NoRootDirectory) return true;
-            return !Directory.Exists(path);
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
     private static string FolderDisplayName(string path)
     {
-        bool local = false;
-        try
-        {
-            if (!path.StartsWith(@"\\", StringComparison.Ordinal) && Path.GetPathRoot(path) is { Length: > 0 } root)
-                local = new DriveInfo(root).DriveType is not (DriveType.Network or DriveType.Unknown);
-        }
-        catch { }
-        // SHGetFileInfo honours desktop.ini names ("Local Disk (C:)", localized folders) but may touch the disk.
-        string? name = local ? GetShellDisplayName(path) : null;
+        // SHGetFileInfo honours desktop.ini names ("Local Disk (C:)", localized folders) but touches the disk.
+        string? name = PathCheck.MayBlock(path) ? null : GetShellDisplayName(path);
         if (!string.IsNullOrWhiteSpace(name)) return name!;
         string trimmed = path.TrimEnd('\\');
         string leaf = Path.GetFileName(trimmed);
@@ -1244,7 +1292,7 @@ internal sealed class StartMenuWindow : Window
             {
                 var dlg = new Microsoft.Win32.OpenFolderDialog
                 {
-                    Title = "Add folder to Start menu",
+                    Title = L.T("Add folder to Start menu"),
                     Multiselect = false,
                 };
                 try
@@ -1270,7 +1318,7 @@ internal sealed class StartMenuWindow : Window
     /// <summary>"EzShell settings" row: opens this app's settings window.</summary>
     private MenuRow BuildSettingsLink()
     {
-        var row = new MenuRow(_theme, Select, "EzShell settings", SmallIcon, padding: new Thickness(10, 5, 8, 5));
+        var row = new MenuRow(_theme.Right, HoverSelect, L.T("EzShell settings"), SmallIcon, padding: new Thickness(10, 5, 8, 5));
         try
         {
             string? exe = Environment.ProcessPath;
@@ -1281,7 +1329,7 @@ internal sealed class StartMenuWindow : Window
         row.ContextMenuFactory = () =>
         {
             var m = _menus.Create();
-            m.Items.Add(_menus.Item("Open", OpenEzShellSettings, bold: true));
+            m.Items.Add(_menus.Item(L.T("Open"), OpenEzShellSettings, bold: true));
             return m;
         };
         _rightRows.Add(row);
@@ -1317,9 +1365,7 @@ internal sealed class StartMenuWindow : Window
             Width = picSize,
             Height = picSize,
             CornerRadius = new CornerRadius(picSize / 2),
-            Background = _theme.PowerBackground,
-            Cursor = Cursors.Hand,
-            ToolTip = MenuRow.MakeToolTip(_theme, "Account settings"),
+            Background = _theme.Right.PowerBackground,
         };
         try
         {
@@ -1340,15 +1386,36 @@ internal sealed class StartMenuWindow : Window
         {
             Log.Warn($"Account picture failed to load: {ex.Message}");
         }
-        pic.MouseLeftButtonUp += (_, _) => { Launcher.Launch("ms-settings:yourinfo"); HideMenu(); };
-        DockPanel.SetDock(pic, Dock.Left);
-        panel.Children.Add(pic);
+        // A row like the others, so the arrow keys and screen readers reach it; its highlight is a ring around the
+        // picture. The margin takes back the ring's width: the picture stays where it is.
+        const double ring = 3;
+        var row = new MenuRow(_theme.Right, HoverSelect, L.T("Account settings"), 0)
+        {
+            Child = pic,
+            Padding = new Thickness(ring - MenuRow.OutlineWidth),
+            Margin = new Thickness(-ring),
+            CornerRadius = new CornerRadius(picSize / 2 + ring),
+            Cursor = Cursors.Hand,
+            ToolTip = MenuRow.MakeToolTip(_theme, L.T("Account settings")),
+        };
+        void OpenAccount() => HideAndOpen(() => Launcher.Launch("ms-settings:yourinfo"));
+        row.Invoked = OpenAccount;
+        row.ContextMenuFactory = () =>
+        {
+            var m = _menus.Create();
+            m.Items.Add(_menus.Item(L.T("Account settings"), OpenAccount, bold: true));
+            return m;
+        };
+        _accountRow = row;
+        _rightRows.Add(row);
+        DockPanel.SetDock(row, Dock.Left);
+        panel.Children.Add(row);
         panel.Children.Add(new TextBlock
         {
             Text = UserInfo.DisplayNameOrUser,
             FontSize = M.Font(15),
             FontWeight = FontWeights.SemiBold,
-            Foreground = _theme.Foreground,
+            Foreground = _theme.Right.Foreground,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
             Margin = new Thickness(10, 0, 0, 0),
@@ -1358,15 +1425,15 @@ internal sealed class StartMenuWindow : Window
 
     private static bool FolderAvailable(RightItemDef def)
     {
-        try { return !string.IsNullOrEmpty(def.Folder!.Invoke()); }
+        try { return def.Folder!.Invoke() is { Length: > 0 } path && !PathCheck.IsMissing(path); }
         catch { return true; }
     }
 
     private MenuRow BuildRightRow(RightItemDef def, bool asMenu, Func<ContextMenu>? contextMenu = null)
     {
-        string label = def.Id == "UserFolder" ? "Personal folder" : def.Label;
+        string label = def.Id == "UserFolder" ? L.T("Personal folder") : def.Label;
         int iconSize = def.IconPath != null ? SmallIcon : 0;
-        var row = new MenuRow(_theme, Select, label, iconSize, asMenu ? MenuRow.ChevronRight : null,
+        var row = new MenuRow(_theme.Right, HoverSelect, label, iconSize, asMenu ? MenuRow.ChevronRight : null,
                               padding: new Thickness(10, iconSize > 0 ? 5 : 7, 8, iconSize > 0 ? 5 : 7));
         row.AllowTwoLines(); // long folder names wrap once the column is at its widest (FitToRightColumn)
         if (iconSize > 0) RequestIcon(row, def.IconPath, iconSize);
@@ -1383,12 +1450,12 @@ internal sealed class StartMenuWindow : Window
         }
         else
         {
-            row.Invoked = () => { RunSafely(def.Label, def.Open); HideMenu(); };
+            row.Invoked = () => HideAndOpen(def.Open);
         }
         row.ContextMenuFactory = contextMenu ?? (() =>
         {
             var m = _menus.Create();
-            m.Items.Add(_menus.Item("Open", () => { RunSafely(def.Label, def.Open); HideMenu(); }, bold: true));
+            m.Items.Add(_menus.Item(L.T("Open"), () => HideAndOpen(def.Open), bold: true));
             return m;
         });
         return row;
@@ -1396,10 +1463,10 @@ internal sealed class StartMenuWindow : Window
 
     private UIElement BuildPowerButton()
     {
-        var item = PowerActions.From(_settings.StartMenu.PowerButtonAction);
+        var item = PowerActions.ReadSupport().ButtonItem(PowerActions.From(_settings.StartMenu.PowerButtonAction));
         var border = new Border
         {
-            Background = _theme.PowerBackground,
+            Background = _theme.Right.PowerBackground,
             CornerRadius = new CornerRadius(4),
             Margin = new Thickness(10, 6, 10, 10),
             Height = M.ControlHeight,
@@ -1409,7 +1476,7 @@ internal sealed class StartMenuWindow : Window
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var main = new MenuRow(_theme, Select, PowerActions.Label(item), 0, padding: new Thickness(10, 0, 8, 0))
+        var main = new MenuRow(_theme.Right, HoverSelect, PowerActions.Label(item), 0, padding: new Thickness(10, 0, 8, 0))
         {
             Margin = new Thickness(0),
             ToolTip = MenuRow.MakeToolTip(_theme, PowerActions.Label(item)),
@@ -1419,11 +1486,11 @@ internal sealed class StartMenuWindow : Window
         grid.Children.Add(main);
         _rightRows.Add(main);
 
-        var arrow = new MenuRow(_theme, Select, "", 0, MenuRow.ChevronRight, padding: new Thickness(2, 0, 10, 0))
+        var arrow = new MenuRow(_theme.Right, HoverSelect, "", 0, MenuRow.ChevronRight, padding: new Thickness(2, 0, 10, 0))
         {
             Margin = new Thickness(0),
             Width = 30,
-            ToolTip = MenuRow.MakeToolTip(_theme, "More power options"),
+            ToolTip = MenuRow.MakeToolTip(_theme, L.T("More power options")),
         };
         void OpenPowerMenu(bool focusFirst)
         {
@@ -1436,9 +1503,11 @@ internal sealed class StartMenuWindow : Window
                     return;
                 }
                 var m = _menus.Create();
+                var support = PowerActions.ReadSupport();
                 foreach (var p in PowerActions.MenuOrder)
                 {
                     var pi = p;
+                    if (!support.Offers(pi)) continue;
                     m.Items.Add(_menus.Item(PowerActions.Label(pi), () => { HideMenu(); PowerActions.Run(pi); }, bold: pi == item));
                     if (pi == PowerItem.Lock) m.Items.Add(new Separator());
                 }
@@ -1459,10 +1528,10 @@ internal sealed class StartMenuWindow : Window
         return border;
     }
 
-    private Border MakeSeparator() => new()
+    private Border MakeSeparator(MenuTheme? theme = null) => new()
     {
         Height = 1,
-        Background = _theme.Separator,
+        Background = (theme ?? _theme).Separator,
         Margin = new Thickness(12, 5, 12, 5),
         IsHitTestVisible = false,
     };
@@ -1478,6 +1547,13 @@ internal sealed class StartMenuWindow : Window
 
     // =========================================================================================
     // Views
+
+    /// <summary>Changes the view because the user asked for it.</summary>
+    private void SwitchView(View v)
+    {
+        ShowView(v);
+        Announce(_view == View.AllPrograms ? L.T("All Programs") : L.T("Pinned and recent programs"));
+    }
 
     private void ShowView(View v)
     {
@@ -1497,14 +1573,15 @@ internal sealed class StartMenuWindow : Window
         _toggleSeparator.Visibility = showToggle ? Visibility.Visible : Visibility.Collapsed;
         if (v == View.AllPrograms)
         {
-            _toggleRow.Label.Text = "Back";
+            _toggleRow.Label.Text = L.T("Back");
             _toggleRow.SetChevron(MenuRow.ChevronLeft);
         }
         else
         {
-            _toggleRow.Label.Text = "All Programs";
+            _toggleRow.Label.Text = L.T("All Programs");
             _toggleRow.SetChevron(MenuRow.ChevronRight);
         }
+        _toggleRow.IsNew = v == View.Main && _anyNewPrograms;
     }
 
     /// <summary>Main view rows are reused between opens unless something changed or they are this old.</summary>
@@ -1520,6 +1597,62 @@ internal sealed class StartMenuWindow : Window
         ShowView(View.Main);
     }
 
+    /// <summary>One row of the main view. Compared by value to see whether a rebuild would change anything.</summary>
+    private sealed record MainItem(string Path, string Name, RowContext Context, bool Unavailable);
+
+    private List<MainItem> _mainShown = new();
+
+    /// <summary>What the main view should list now: pinned programs, then recent ones.</summary>
+    private List<(MainItem item, AppEntry entry)> MainItems()
+    {
+        var list = new List<(MainItem, AppEntry)>();
+        var s = _settings.StartMenu;
+        var snap = _index.Snapshot;
+        void Add(AppEntry e, RowContext ctx, bool unavailable) => list.Add((new MainItem(e.Path, e.Name, ctx, unavailable), e));
+
+        var pinnedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Pinned list switched off: pinned programs are not excluded from the recent list either.
+        foreach (var p in s.ShowPinned ? s.PinnedItems ?? new List<string>() : new List<string>())
+        {
+            if (string.IsNullOrWhiteSpace(p) || !pinnedPaths.Add(p)) continue;
+            Add(Resolve(p, null, snap), RowContext.Pinned, IsPinnedTargetMissing(p, snap));
+        }
+        if (!RecentsOn) return list;
+        // Ask for extra candidates: entries whose target is gone are skipped below.
+        int recent = 0;
+        foreach (var r in _recents.Top(s.RecentProgramsCount * 2 + 10, pinnedPaths))
+        {
+            if (recent >= s.RecentProgramsCount) break;
+            // Same check as pinned items: drops deleted files and uninstalled Store apps (once the
+            // index has loaded) without touching network drives, where File.Exists can hang the menu.
+            if (string.IsNullOrWhiteSpace(r.Path) || IsPinnedTargetMissing(r.Path, snap)) continue;
+            Add(Resolve(r.Path, r.Name, snap), RowContext.Recent, false);
+            recent++;
+        }
+        return list;
+    }
+
+    private bool RecentsOn => _settings.StartMenu is { ShowRecentPrograms: true, RecentProgramsCount: > 0 };
+
+    /// <summary>
+    /// The index changed while the menu is open: update names and missing programs. Usually nothing changed for
+    /// these rows, and then they stay as they are, so the highlight and a click in progress are not lost.
+    /// </summary>
+    private void RefreshMainView()
+    {
+        if (MainItems().Select(i => i.item).SequenceEqual(_mainShown))
+        {
+            _mainDirty = false;
+            return;
+        }
+        var selected = _selected is { Payload: AppEntry e } row && IsInPanel(row, _mainPanel) ? e : null;
+        RebuildMainView();
+        if (selected != null) Select(RowFor(_mainPanel, selected.Path));
+    }
+
+    private static MenuRow? RowFor(Panel panel, string path) => panel.Children.OfType<MenuRow>()
+        .FirstOrDefault(r => r.Payload is AppEntry e && string.Equals(e.Path, path, StringComparison.OrdinalIgnoreCase));
+
     private void RebuildMainView()
     {
         // The rows are about to be replaced: a selection on one of them would keep pointing at a
@@ -1527,46 +1660,35 @@ internal sealed class StartMenuWindow : Window
         if (_selected != null && IsInPanel(_selected, _mainPanel)) Select(null);
         if (_lastLeftRow != null && IsInPanel(_lastLeftRow, _mainPanel)) _lastLeftRow = null;
         _mainPanel.Children.Clear();
+        _pinnedRows.Clear();
         _mainDirty = false;
         _mainBuiltTick = Environment.TickCount64;
         var s = _settings.StartMenu;
-        var snap = _index.Snapshot;
+        var items = MainItems();
+        _mainShown = items.Select(i => i.item).ToList();
+        var labels = AppIndex.Labels(items.Select(i => i.entry).ToList());
 
-        var pinnedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        // Pinned list switched off: pinned programs are not excluded from the recent list either.
-        foreach (var p in s.ShowPinned ? s.PinnedItems ?? new List<string>() : new List<string>())
+        for (int i = 0; i < items.Count; i++)
         {
-            if (string.IsNullOrWhiteSpace(p) || !pinnedPaths.Add(p)) continue;
-            var entry = Resolve(p, null, snap);
-            var row = CreateAppRow(entry, LargeIcon, RowContext.Pinned, unavailable: IsPinnedTargetMissing(p, snap));
-            row.Label.FontWeight = FontWeights.SemiBold;
+            var (item, entry) = items[i];
+            if (i > 0 && item.Context != items[i - 1].item.Context) _mainPanel.Children.Add(MakeSeparator());
+            var row = CreateAppRow(entry, LargeIcon, item.Context, unavailable: item.Unavailable, label: labels[i]);
+            if (item.Context == RowContext.Pinned)
+            {
+                row.Label.FontWeight = FontWeights.SemiBold;
+                _pinnedRows.Add(row);
+            }
             _mainPanel.Children.Add(row);
         }
-
-        var recentRows = new List<MenuRow>();
-        if (s.ShowRecentPrograms && s.RecentProgramsCount > 0)
-        {
-            // Ask for extra candidates: entries whose target is gone are skipped below.
-            foreach (var r in _recents.Top(s.RecentProgramsCount * 2 + 10, pinnedPaths))
-            {
-                if (recentRows.Count >= s.RecentProgramsCount) break;
-                // Same check as pinned items: drops deleted files and uninstalled Store apps (once the
-                // index has loaded) without touching network drives, where File.Exists can hang the menu.
-                if (string.IsNullOrWhiteSpace(r.Path) || IsPinnedTargetMissing(r.Path, snap)) continue;
-                recentRows.Add(CreateAppRow(Resolve(r.Path, r.Name, snap), LargeIcon, RowContext.Recent));
-            }
-        }
-
-        if (_mainPanel.Children.Count > 0 && recentRows.Count > 0) _mainPanel.Children.Add(MakeSeparator());
-        foreach (var r in recentRows) _mainPanel.Children.Add(r);
+        AttachRecentFiles();
 
         if (_mainPanel.Children.Count == 0)
         {
-            string text = !s.ShowRecentPrograms || s.RecentProgramsCount <= 0
-                ? (s.ShowPinned ? "Right-click a program to pin it here." : "")
+            string text = !RecentsOn
+                ? (s.ShowPinned ? L.T("Right-click a program to pin it here.") : "")
                 : s.ShowPinned && s.ShowAllPrograms
-                    ? "Programs you open from this menu appear here.\n\nRight-click a program in All Programs to pin it."
-                    : "Programs you open from this menu appear here.";
+                    ? L.T("Programs you open from this menu appear here.\n\nRight-click a program in All Programs to pin it.")
+                    : L.T("Programs you open from this menu appear here.");
             if (text.Length > 0)
             _mainPanel.Children.Add(new TextBlock
             {
@@ -1597,16 +1719,10 @@ internal sealed class StartMenuWindow : Window
             if (path.StartsWith(AppIndex.AppsFolderPrefix, StringComparison.OrdinalIgnoreCase))
             {
                 if (!snap.CanCheckAppsFolder) return false;
-                return !snap.AppsFolderPaths.Contains(path) && !snap.ByPath.ContainsKey(path);
+                return !snap.AppsFolderNames.ContainsKey(path) && !snap.ByPath.ContainsKey(path);
             }
             if (snap.ByPath.ContainsKey(path)) return false; // just indexed
-            if (!Path.IsPathRooted(path) || path.StartsWith(@"\\", StringComparison.Ordinal)) return false;
-            string? root = Path.GetPathRoot(path);
-            if (string.IsNullOrEmpty(root)) return false;
-            // GetDriveType is cheap; File.Exists on a mapped network drive can hang the menu.
-            var type = new DriveInfo(root).DriveType;
-            if (type is DriveType.Network or DriveType.NoRootDirectory or DriveType.Unknown) return false;
-            return !File.Exists(path) && !Directory.Exists(path);
+            return Path.IsPathRooted(path) && PathCheck.IsMissing(path);
         }
         catch (Exception ex)
         {
@@ -1621,15 +1737,15 @@ internal sealed class StartMenuWindow : Window
         if (snap.ByPath.TryGetValue(path, out var e)) return e;
         if (path.StartsWith(AppIndex.AppsFolderPrefix, StringComparison.OrdinalIgnoreCase))
         {
-            string tail = path.Substring(AppIndex.AppsFolderPrefix.Length);
-            return new AppEntry(name ?? Path.GetFileNameWithoutExtension(tail.Split('!')[0]), path, AppKind.StoreApp);
+            string? known = snap.AppsFolderNames.GetValueOrDefault(path) ?? name;
+            return new AppEntry(string.IsNullOrWhiteSpace(known) ? AppIndex.NameFromAppId(path) : known, path, AppKind.StoreApp);
         }
         string display = name ?? "";
         if (display.Length == 0)
         {
             try
             {
-                if (path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && File.Exists(path))
+                if (path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && !PathCheck.MayBlock(path) && File.Exists(path))
                     display = FileVersionInfo.GetVersionInfo(path).FileDescription ?? "";
             }
             catch { }
@@ -1639,9 +1755,11 @@ internal sealed class StartMenuWindow : Window
         return new AppEntry(display, path, kind);
     }
 
-    private MenuRow CreateAppRow(AppEntry e, int iconSize, RowContext ctx, int depth = 0, bool unavailable = false)
+    private MenuRow CreateAppRow(AppEntry e, int iconSize, RowContext ctx, int depth = 0, bool unavailable = false, string? label = null)
     {
-        var row = new MenuRow(_theme, Select, e.Name, iconSize) { Payload = e, Depth = depth };
+        // Pinned and recent programs get an arrow later, once their recent files are known.
+        var row = new MenuRow(_theme, HoverSelect, label ?? e.Name, iconSize, ctx == RowContext.Other ? null : MenuRow.ChevronRight)
+            { Payload = e, Depth = depth, ChevronVisible = false };
         if (depth > 0) row.Margin = new Thickness(6 + depth * 16, 1, 6, 1);
         RequestIcon(row, e.IconSource, iconSize);
         if (unavailable)
@@ -1653,6 +1771,7 @@ internal sealed class StartMenuWindow : Window
         }
         row.Invoked = () => LaunchEntry(e, false);
         row.ContextMenuFactory = () => BuildAppContextMenu(e, ctx);
+        if (e.CanPin && _settings.StartMenu.ShowPinned) row.DragStarted = () => DragProgram(row, e);
         return row;
     }
 
@@ -1678,7 +1797,7 @@ internal sealed class StartMenuWindow : Window
     private ContextMenu BuildUnavailableContextMenu(AppEntry e)
     {
         var m = _menus.Create();
-        m.Items.Add(_menus.Item("Remove from list", () => SetPinned(e.Path, false), bold: true));
+        m.Items.Add(_menus.Item(L.T("Remove from list"), () => SetPinned(e.Path, false), bold: true));
         AddPinnedMoveItems(m, e);
         return m;
     }
@@ -1689,21 +1808,21 @@ internal sealed class StartMenuWindow : Window
         int idx = order.FindIndex(p => string.Equals(p, e.Path, StringComparison.OrdinalIgnoreCase));
         if (idx >= 0 && order.Count > 1)
         {
-            m.Items.Add(_menus.Item("Move up", () => MovePinned(e.Path, -1), enabled: idx > 0));
-            m.Items.Add(_menus.Item("Move down", () => MovePinned(e.Path, +1), enabled: idx < order.Count - 1));
+            m.Items.Add(_menus.Item(L.T("Move up"), () => MovePinned(e.Path, -1), enabled: idx > 0));
+            m.Items.Add(_menus.Item(L.T("Move down"), () => MovePinned(e.Path, +1), enabled: idx < order.Count - 1));
             if (idx > 1)
-                m.Items.Add(_menus.Item("Move to top", () => MovePinned(e.Path, -idx)));
+                m.Items.Add(_menus.Item(L.T("Move to top"), () => MovePinned(e.Path, -idx)));
         }
     }
 
     private ContextMenu BuildAppContextMenu(AppEntry e, RowContext ctx)
     {
         var m = _menus.Create();
-        m.Items.Add(_menus.Item("Open", () => LaunchEntry(e, false), bold: true));
+        m.Items.Add(_menus.Item(L.T("Open"), () => LaunchEntry(e, false), bold: true));
         if (e.CanRunAsAdmin)
-            m.Items.Add(_menus.Item("Run as administrator", () => LaunchEntry(e, true)));
+            m.Items.Add(_menus.Item(L.T("Run as administrator"), () => LaunchEntry(e, true)));
         if (e.HasFileLocation)
-            m.Items.Add(_menus.Item("Open file location", () => { Launcher.OpenFileLocation(e.Path); HideMenu(); }));
+            m.Items.Add(_menus.Item(L.T("Open file location"), () => HideAndOpen(() => Launcher.OpenFileLocation(e.Path), e.Path)));
         bool canPin = e.CanPin && _settings.StartMenu.ShowPinned; // no pin commands while pins are not shown
         if (canPin || ctx == RowContext.Recent) m.Items.Add(new Separator());
         if (canPin)
@@ -1711,12 +1830,12 @@ internal sealed class StartMenuWindow : Window
             bool pinned = (_settings.StartMenu.PinnedItems ?? new List<string>())
                 .Any(p => string.Equals(p, e.Path, StringComparison.OrdinalIgnoreCase));
             m.Items.Add(pinned
-                ? _menus.Item("Unpin from Start menu", () => SetPinned(e.Path, false))
-                : _menus.Item("Pin to Start menu", () => SetPinned(e.Path, true)));
+                ? _menus.Item(L.T("Unpin from Start menu"), () => SetPinned(e.Path, false))
+                : _menus.Item(L.T("Pin to Start menu"), () => SetPinned(e.Path, true)));
         }
         if (ctx == RowContext.Pinned) AddPinnedMoveItems(m, e);
         if (ctx == RowContext.Recent)
-            m.Items.Add(_menus.Item("Remove from this list", () => { _recents.Remove(e.Path); RebuildMainView(); }));
+            m.Items.Add(_menus.Item(L.T("Remove from this list"), () => { _recents.Remove(e.Path); RebuildMainView(); }));
         return m;
     }
 
@@ -1764,8 +1883,7 @@ internal sealed class StartMenuWindow : Window
                     if (child is MenuRow { Payload: AppEntry pe } row
                         && string.Equals(pe.Path, path, StringComparison.OrdinalIgnoreCase))
                     {
-                        Select(row);
-                        row.BringIntoView();
+                        SelectByKeyboard(row);
                         break;
                     }
                 }
@@ -1790,21 +1908,286 @@ internal sealed class StartMenuWindow : Window
         RebuildMainView();
     }
 
-    private void LaunchEntry(AppEntry e, bool admin)
+    private void LaunchEntry(AppEntry e, bool admin) => HideAndOpen(() =>
     {
-        bool ok = Launcher.Launch(e, admin);
-        if (ok)
+        if (!Launcher.Launch(e, admin)) return;
+        // Recent programs switched off: no list of what was opened is kept either.
+        if (RecentsOn) _recents.Record(e);
+        Dispatcher.BeginInvoke(new Action(() =>
         {
-            _recents.Record(e);
             _mainDirty = true;
-        }
+            if (!_newPrograms.MarkStarted(e.Path)) return;
+            CountNewPrograms();
+            _allDirty = true;
+        }));
+    }, e.Path, e.Link?.Path);
+
+    private const int ASFW_ANY = -1;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool AllowSetForegroundWindow(int processId);
+
+    /// <summary>
+    /// Closes the menu, then opens something. In that order because starting a program can take seconds (a security
+    /// prompt, a scan, a sleeping disk) and the menu, which stays on top of everything, would sit there frozen.
+    /// </summary>
+    /// <param name="paths">What it opens, when it starts something and touches no window of ours. Then it runs on its
+    /// own thread, so that a slow start can't keep the menu from opening again.</param>
+    private void HideAndOpen(Action open, params string?[] paths)
+    {
+        // Hiding hands the foreground to another window. Without this, Windows could then refuse to bring what we
+        // open to the front.
+        AllowSetForegroundWindow(ASFW_ANY);
         HideMenu();
+        void Run()
+        {
+            try { open(); }
+            catch (Exception ex) { Log.Error("Opening an item from the Start menu failed", ex); }
+        }
+        if (paths.Length > 0) Launcher.OnOwnThread(Run);
+        else Run();
     }
 
-    private static void RunSafely(string what, Action a)
+    // ---- Newly installed programs ----------------------------------------------------------
+
+    private bool _anyNewPrograms;
+
+    private void UpdateNewPrograms()
     {
-        try { a(); }
-        catch (Exception ex) { Log.Error($"'{what}' failed", ex); }
+        var snap = _index.Snapshot;
+        if (!_settings.StartMenu.HighlightNewPrograms)
+        {
+            _newPrograms.Forget();
+            _newProgramsFor = null;
+            return;
+        }
+        if (!snap.IsLoaded || snap == _newProgramsFor) return;
+        if (_newPrograms.Update(snap)) _newProgramsFor = snap;
+        CountNewPrograms();
+    }
+
+    private void CountNewPrograms() =>
+        _anyNewPrograms = _settings.StartMenu.HighlightNewPrograms && _index.Snapshot.Apps.Any(a => _newPrograms.IsNew(a.Path));
+
+    private bool IsNew(AppEntry e) => _anyNewPrograms && _newPrograms.IsNew(e.Path);
+    private bool HasNew(FolderNode f) => _anyNewPrograms && (f.Items.Any(IsNew) || f.Folders.Any(HasNew));
+
+    // ---- Recent files of a program ---------------------------------------------------------
+
+    private int _recentFilesSeq;
+
+    /// <summary>Adds an arrow with the files last opened to every program in the main view that has some.</summary>
+    private void AttachRecentFiles()
+    {
+        int seq = ++_recentFilesSeq;
+        if (!_settings.StartMenu.ShowRecentFiles) return;
+        var rows = _mainPanel.Children.OfType<MenuRow>().Where(r => !r.IsUnavailable && r.Payload is AppEntry { AppId: not null })
+            .Select(r => (row: r, entry: (AppEntry)r.Payload!)).ToList();
+        if (rows.Count == 0) return;
+        RecentFiles.Read(rows.Select(r => r.entry.AppId!).Distinct(StringComparer.OrdinalIgnoreCase).ToList(), lists =>
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                if (seq != _recentFilesSeq) return; // the rows were replaced meanwhile
+                foreach (var (row, entry) in rows)
+                    if (lists.TryGetValue(entry.AppId!, out var files)) EnableRecentFiles(row, entry, files);
+            })));
+    }
+
+    private void EnableRecentFiles(MenuRow row, AppEntry e, List<string> files)
+    {
+        row.ChevronVisible = true;
+        row.ChevronInvoked = () => OpenRecentFiles(row, e, files, focusFirst: false);
+        row.OpenSubmenuFromKeyboard = () => OpenRecentFiles(row, e, files, focusFirst: true);
+        if (!_settings.StartMenu.OpenSubmenusOnHover) return;
+        row.Hovered = () => StartHover(row, () => OpenRecentFiles(row, e, files, focusFirst: false));
+        row.HoverEnded = () => CancelHover(row);
+    }
+
+    private void OpenRecentFiles(MenuRow row, AppEntry e, List<string> files, bool focusFirst)
+    {
+        _hoverTimer.Stop();
+        if (_openSubmenu is { IsOpen: true } open && open.PlacementTarget == row)
+        {
+            if (focusFirst) FocusFirstItem(open);
+            return;
+        }
+        try
+        {
+            var m = _menus.Create();
+            m.Items.Add(_menus.Item(L.T("Recent files"), null, enabled: false));
+            foreach (var file in files)
+            {
+                string name = Path.GetFileName(file.TrimEnd('\\'));
+                // No icon from a server: opening this list must not contact every server a file was once opened from.
+                var item = _menus.Item(name.Length > 0 ? name : file, () => OpenRecentFile(e, file), PathCheck.MayBlock(file) ? null : file);
+                item.ToolTip = MenuRow.MakeToolTip(_theme, file);
+                m.Items.Add(item);
+            }
+            ShowSubmenu(m, row, focusFirst, horizontalOffset: 2);
+        }
+        catch (Exception ex) { Log.Error("Opening a list of recent files failed", ex); }
+    }
+
+    private void OpenRecentFile(AppEntry e, string file)
+    {
+        string? program = RecentFiles.ProgramFor(e);
+        HideAndOpen(() =>
+        {
+            if (program != null && File.Exists(program)) Launcher.Launch(program, "\"" + file + "\"", name: Path.GetFileName(file));
+            else Launcher.Launch(file, name: Path.GetFileName(file));
+        }, file, program);
+    }
+
+    // ---- Dragging programs to pin and reorder them -----------------------------------------
+
+    private const string DragFormat = "EzShell.Program";
+    private readonly List<MenuRow> _pinnedRows = new();
+    private Border? _dropMarker;
+    private string? _dragged;       // path of the program being dragged
+    private POINT _dragStart;
+    private double _dragRowHeight;  // physical pixels
+    private bool _draggedFar;       // more than a row away at some point: meant as a drag, not a shaky click
+    private int _dropIndex;         // -1 = not dropped in the pinned list
+
+    /// <summary>
+    /// Runs until the mouse button is released. Dropping in the pinned list pins or moves the program there; a
+    /// shortcut can also be dropped on the desktop or a folder, which copies it. Never offers "move": that would take
+    /// the shortcut out of the Start menu for good.
+    /// </summary>
+    private void DragProgram(MenuRow row, AppEntry e)
+    {
+        if (_dragged != null || !GetCursorPos(out _dragStart)) return;
+        _dragged = e.Path;
+        _dragRowHeight = row.ActualHeight * VisualTreeHelper.GetDpi(this).DpiScaleY;
+        _draggedFar = false;
+        _dropIndex = -1;
+        bool cancelled = false;
+        var from = _view;
+        double offset = _allScroll.VerticalOffset;
+        void Feedback(object _, GiveFeedbackEventArgs args) => WatchDrag();
+        void Continue(object _, QueryContinueDragEventArgs args) => cancelled |= args.EscapePressed;
+        try
+        {
+            CancelPendingHover();
+            CloseSubmenu();
+            var data = new DataObject(DragFormat, e.Path);
+            if (e.Kind == AppKind.Shortcut && !PathCheck.MayBlock(e.Path) && File.Exists(e.Path))
+                data.SetFileDropList(new System.Collections.Specialized.StringCollection { e.Path });
+            GiveFeedback += Feedback;
+            QueryContinueDrag += Continue;
+            var result = DragDrop.DoDragDrop(this, data, DragDropEffects.Copy | DragDropEffects.Link);
+            RemoveDropMarker();
+            if (!IsVisible) return;
+            if (_dropIndex >= 0)
+            {
+                // Only now: pinning rebuilds the menu, which must not happen inside the drag.
+                if (_search.Text.Length > 0) _search.Text = "";
+                PinAt(e.Path, _dropIndex);
+                return;
+            }
+            if (!_draggedFar && !cancelled)
+            {
+                LaunchEntry(e, false); // the hand moved a little during a click
+                return;
+            }
+            if (result != DragDropEffects.None && !_droppedHere)
+            {
+                HideMenu(); // dropped on the desktop or in a folder
+                return;
+            }
+            if (_view == from) return;
+            ShowView(from);
+            if (from == View.Search) RequestFiles(); // files found during the drag had no list to go to
+            if (from != View.AllPrograms) return;
+            _allScroll.UpdateLayout();
+            _allScroll.ScrollToVerticalOffset(offset);
+        }
+        catch (Exception ex) { Log.Error("Dragging a program failed", ex); }
+        finally
+        {
+            GiveFeedback -= Feedback;
+            QueryContinueDrag -= Continue;
+            _dragged = null;
+            _droppedHere = false;
+            RemoveDropMarker();
+        }
+    }
+
+    private bool _droppedHere;
+
+    /// <summary>Goes to the pinned programs once the drag is certainly one.</summary>
+    private void WatchDrag()
+    {
+        if (_draggedFar || !GetCursorPos(out var p)) return;
+        if (Math.Max(Math.Abs(p.X - _dragStart.X), Math.Abs(p.Y - _dragStart.Y)) < _dragRowHeight) return;
+        _draggedFar = true;
+        if (_view != View.Main) ShowView(View.Main);
+    }
+
+    /// <summary>
+    /// Where the program would go in the pinned list, or -1. Close to where the drag started only a pinned program
+    /// that would change its place counts.
+    /// </summary>
+    private int DropIndex(DragEventArgs e)
+    {
+        if (_dragged == null || _view != View.Main) return -1;
+        int index = 0; // anywhere below the list means the end
+        while (index < _pinnedRows.Count && e.GetPosition(_pinnedRows[index]).Y >= _pinnedRows[index].ActualHeight / 2) index++;
+        var order = PinnedOrder();
+        bool pinned = order.Contains(_dragged, StringComparer.OrdinalIgnoreCase);
+        bool changes = PinList.Move(order, _dragged, index);
+        return changes && (_draggedFar || pinned) ? index : -1;
+    }
+
+    private void OnPinDragOver(object sender, DragEventArgs e)
+    {
+        if (_dragged == null || !e.Data.GetDataPresent(DragFormat)) return;
+        e.Handled = true;
+        e.Effects = DragDropEffects.Link;
+        int index = DropIndex(e);
+        if (index < 0) RemoveDropMarker();
+        else ShowDropMarker(index);
+    }
+
+    private void OnPinDrop(object sender, DragEventArgs e)
+    {
+        if (_dragged == null || !e.Data.GetDataPresent(DragFormat)) return;
+        e.Handled = true;
+        e.Effects = DragDropEffects.Link;
+        _droppedHere = true;
+        _dropIndex = DropIndex(e);
+    }
+
+    /// <summary>A line where the program would go.</summary>
+    private void ShowDropMarker(int index)
+    {
+        // Negative margins: the line takes no room, so the rows don't shift under the pointer.
+        _dropMarker ??= new Border { Height = 2, Margin = new Thickness(10, -1, 10, -1), IsHitTestVisible = false };
+        _dropMarker.Background = _theme.HoverOutline;
+        RemoveDropMarker();
+        int at = _pinnedRows.Count == 0 ? 0
+            : index < _pinnedRows.Count ? _mainPanel.Children.IndexOf(_pinnedRows[index]) : _mainPanel.Children.IndexOf(_pinnedRows[^1]) + 1;
+        _mainPanel.Children.Insert(at, _dropMarker);
+    }
+
+    private void RemoveDropMarker()
+    {
+        if (_dropMarker?.Parent is Panel p) p.Children.Remove(_dropMarker);
+    }
+
+    private void PinAt(string path, int index)
+    {
+        try
+        {
+            var order = PinnedOrder();
+            if (!PinList.Move(order, path, index)) return;
+            var list = _settings.StartMenu.PinnedItems ??= new List<string>();
+            list.Clear();
+            list.AddRange(order);
+            _settings.Save(); // raises Saved -> controller -> ApplySettings
+        }
+        catch (Exception ex) { Log.Error("Saving pinned items failed", ex); }
+        RebuildMainView();
     }
 
     // ---- All Programs tree -----------------------------------------------------------------
@@ -1816,7 +2199,7 @@ internal sealed class StartMenuWindow : Window
         if (_allPanel.Children.Count == 0)
             _allPanel.Children.Add(new TextBlock
             {
-                Text = "Loading programs...",
+                Text = L.T("Loading programs..."),
                 Foreground = _theme.SecondaryForeground,
                 Margin = new Thickness(18, 12, 18, 0),
             });
@@ -1825,31 +2208,33 @@ internal sealed class StartMenuWindow : Window
 
     private void AddFolderChildren(Panel panel, FolderNode node, int depth)
     {
+        var labels = AppIndex.Labels(node.Items);
         var folders = node.Folders.Select(f => (name: f.Name, folder: (FolderNode?)f, item: (AppEntry?)null));
-        var items = node.Items.Select(i => (name: i.Name, folder: (FolderNode?)null, item: (AppEntry?)i));
+        var items = node.Items.Select((item, i) => (name: labels[i], folder: (FolderNode?)null, item: (AppEntry?)item));
         var all = _settings.StartMenu.AllProgramsFoldersFirst
             ? folders.Concat(items).ToList()
             : folders.Concat(items).OrderBy(x => x.name, StringComparer.CurrentCultureIgnoreCase).ToList();
 
-        foreach (var (_, folder, item) in all)
+        foreach (var (name, folder, item) in all)
         {
             if (folder != null)
             {
                 var child = new StackPanel { Visibility = Visibility.Collapsed };
                 var state = new FolderState(folder, child, depth + 1);
-                var row = new MenuRow(_theme, Select, folder.Name, SmallIcon, MenuRow.ChevronRight) { Payload = state, Depth = depth };
+                var row = new MenuRow(_theme, HoverSelect, folder.Name, SmallIcon, MenuRow.ChevronRight) { Payload = state, Depth = depth, Expanded = false };
                 if (depth > 0) row.Margin = new Thickness(6 + depth * 16, 1, 6, 1);
                 if (folder.Directories.Count > 0) RequestIcon(row, folder.Directories[0], SmallIcon);
+                row.IsNew = HasNew(folder);
                 row.Invoked = () => ToggleFolder(row, state, null);
                 row.ContextMenuFactory = () =>
                 {
                     var m = _menus.Create();
-                    m.Items.Add(_menus.Item(state.Expanded ? "Collapse" : "Expand", () => ToggleFolder(row, state, null), bold: true));
+                    m.Items.Add(_menus.Item(state.Expanded ? L.T("Collapse") : L.T("Expand"), () => ToggleFolder(row, state, null), bold: true));
                     foreach (var dir in state.Node.Directories)
                     {
                         string d = dir;
                         bool common = d.StartsWith(AppIndex.CommonPrograms, StringComparison.OrdinalIgnoreCase);
-                        m.Items.Add(_menus.Item(common ? "Open all users folder" : "Open folder", () => { Launcher.OpenFolder(d); HideMenu(); }));
+                        m.Items.Add(_menus.Item(common ? L.T("Open all users folder") : L.T("Open folder"), () => HideAndOpen(() => Launcher.OpenFolder(d))));
                     }
                     if (state.Node.Directories.Count > 0)
                     {
@@ -1859,7 +2244,7 @@ internal sealed class StartMenuWindow : Window
                         {
                             string d = dir;
                             bool common = d.StartsWith(AppIndex.CommonPrograms, StringComparison.OrdinalIgnoreCase);
-                            m.Items.Add(_menus.Item(several && common ? "Add all users folder to Start menu" : "Add folder to Start menu",
+                            m.Items.Add(_menus.Item(several && common ? L.T("Add all users folder to Start menu") : L.T("Add folder to Start menu"),
                                                     () => AddCustomFolder(d)));
                         }
                     }
@@ -1870,7 +2255,9 @@ internal sealed class StartMenuWindow : Window
             }
             else if (item != null)
             {
-                panel.Children.Add(CreateAppRow(item, SmallIcon, RowContext.Other, depth));
+                var row = CreateAppRow(item, SmallIcon, RowContext.Other, depth, label: name);
+                row.IsNew = IsNew(item);
+                panel.Children.Add(row);
             }
         }
     }
@@ -1887,6 +2274,8 @@ internal sealed class StartMenuWindow : Window
         state.Expanded = target;
         state.Panel.Visibility = target ? Visibility.Visible : Visibility.Collapsed;
         row.SetChevron(target ? MenuRow.ChevronDown : MenuRow.ChevronRight);
+        row.Expanded = target;
+        if (row.IsSelected) Announce(row);
         if (target && bringIntoView)
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
             {
@@ -1899,9 +2288,12 @@ internal sealed class StartMenuWindow : Window
 
     private void OnSearchChanged()
     {
-        bool empty = _search.Text.Length == 0;
-        _searchHint.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+        _searchHint.Visibility = _search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        bool empty = string.IsNullOrWhiteSpace(_search.Text); // only spaces: nothing to search for yet
         if (!_settings.StartMenu.ShowSearchBox) UpdateSearchHost();
+        _searchMoved = false;
+        RequestFiles();
+        _files = empty ? new() : FileSearch.StillMatching(_files, _search.Text);
         if (empty)
         {
             if (_view == View.Search) ShowView(_viewBeforeSearch);
@@ -1915,72 +2307,163 @@ internal sealed class StartMenuWindow : Window
         UpdateSearchResults();
     }
 
-    private void UpdateSearchResults()
+    private void OnFilesFound(string text, List<AppEntry> files)
+    {
+        if (!IsVisible || _view != View.Search || _search.Text != text) return;
+        bool changed = !files.Select(e => e.Path).SequenceEqual(_files.Select(e => e.Path));
+        _files = files;
+        if (_searchMessage != null) UpdateSearchResults(sameText: true);
+        else if (changed) FillFiles(); // only these: the other rows may be about to be clicked
+    }
+
+    private void RequestFiles() => _fileSearch.Request(_settings.StartMenu.SearchIncludesFiles ? _search.Text : "");
+
+    private StackPanel _filesPanel = new();
+
+    private void FillFiles()
+    {
+        string? selected = _selected is { Payload: AppEntry was } old && IsInPanel(old, _filesPanel) ? was.Path : null;
+        SuppressHoverUntilMouseMoves();
+        if (selected != null) Select(null);
+        _filesPanel.Children.Clear();
+        if (_files.Count > 0) _filesPanel.Children.Add(MakeHeader(L.T("Files")));
+        foreach (var e in _files)
+        {
+            var row = CreateAppRow(e, SearchIcon, RowContext.Other);
+            row.ToolTip = MenuRow.MakeToolTip(_theme, e.Path);
+            _filesPanel.Children.Add(row);
+        }
+        if (selected != null) Select(RowFor(_filesPanel, selected) ?? NavigableRows().FirstOrDefault());
+    }
+
+    /// <summary>The programs and settings the search panel shows, to see whether a new index changes anything.</summary>
+    private List<string> _shownResults = new();
+    /// <summary>Shown instead of results ("No items match your search.").</summary>
+    private string? _searchMessage;
+
+    /// <param name="sameText">Nothing was typed: files were found, or programs were installed or removed.</param>
+    private void UpdateSearchResults(bool sameText = false)
     {
         string text = _search.Text;
-        _searchPanel.Children.Clear();
-        Select(null);
-        if (text.Trim().Length == 0) return;
-
         var snap = _index.Snapshot;
         var apps = AppIndex.Search(snap, text, _recents, 12, settings: false);
         var sets = _settings.StartMenu.SearchIncludesSettings
-            ? AppIndex.Search(snap, text, _recents, 5, settings: true)
+            ? AppIndex.Search(snap, text, _recents, 5, settings: true).Where(e => !AppIndex.IsListedAsProgram(e, apps)).ToList()
             : new List<AppEntry>();
-        MenuRow? first = null;
+        var command = _settings.StartMenu.SearchRunsCommands ? CommandResolver.Resolve(text) : null;
+        if (command != null && apps.Any(command.Repeats)) command = null;
+        bool commandFirst = command?.GoesFirst(text, apps.Concat(sets)) == true;
+        string? message = apps.Count + sets.Count + _files.Count > 0 || commandFirst ? null
+            : snap.Apps.Count == 0 ? L.T("Still indexing programs...")
+            : _fileSearch.IsSearching ? L.T("Searching files...") : L.T("No items match your search.");
 
+        var shown = apps.Concat(sets).Select(e => e.Path + "|" + e.Name).Append(message ?? "").ToList();
+        // A program was installed or updated somewhere while the results are on screen: leave them alone unless they
+        // change, and keep the highlight on the same item, or Enter would open another one.
+        if (sameText && _searchPanel.Children.Count > 0 && shown.SequenceEqual(_shownResults)) return;
+        var selected = sameText ? _selected : null;
+        bool keepSelection = selected != null && _rightRows.Contains(selected);
+        _shownResults = shown;
+        _searchMessage = message;
+
+        SuppressHoverUntilMouseMoves(); // or the new row under a resting pointer is what Enter opens
+        _searchPanel.Children.Clear();
+        if (!keepSelection) Select(null);
+
+        if (commandFirst) _searchPanel.Children.Add(CreateAppRow(command!.Entry, SearchIcon, RowContext.Other));
         if (apps.Count > 0)
         {
-            _searchPanel.Children.Add(MakeHeader("Programs"));
-            foreach (var e in apps)
-            {
-                var row = CreateAppRow(e, SearchIcon, RowContext.Other);
-                first ??= row;
-                _searchPanel.Children.Add(row);
-            }
+            _searchPanel.Children.Add(MakeHeader(L.T("Programs")));
+            var labels = AppIndex.Labels(apps);
+            for (int i = 0; i < apps.Count; i++)
+                _searchPanel.Children.Add(CreateAppRow(apps[i], SearchIcon, RowContext.Other, label: labels[i]));
         }
         if (sets.Count > 0)
         {
-            _searchPanel.Children.Add(MakeHeader("Settings"));
-            foreach (var e in sets)
-            {
-                var row = CreateAppRow(e, SearchIcon, RowContext.Other);
-                first ??= row;
-                _searchPanel.Children.Add(row);
-            }
+            _searchPanel.Children.Add(MakeHeader(L.T("Settings")));
+            foreach (var e in sets) _searchPanel.Children.Add(CreateAppRow(e, SearchIcon, RowContext.Other));
         }
-        if (apps.Count == 0 && sets.Count == 0)
+        _filesPanel = new StackPanel();
+        FillFiles();
+        _searchPanel.Children.Add(_filesPanel);
+        if (message != null)
         {
             _searchPanel.Children.Add(new TextBlock
             {
-                Text = snap.Apps.Count == 0 ? "Still indexing programs..." : "No items match your search.",
+                Text = message,
                 Foreground = _theme.SecondaryForeground,
                 Margin = new Thickness(18, 12, 18, 6),
             });
         }
 
         _searchPanel.Children.Add(MakeSeparator());
-        var more = new MenuRow(_theme, Select, "See more results", 0, MenuRow.ChevronRight, padding: new Thickness(12, 7, 10, 7));
-        more.Invoked = () => { Launcher.SearchInExplorer(text); HideMenu(); };
+        var more = new MenuRow(_theme, HoverSelect, L.T("See more results"), 0, MenuRow.ChevronRight, padding: new Thickness(12, 7, 10, 7));
+        more.Invoked = () => HideAndOpen(() => Launcher.SearchInExplorer(text));
         _searchPanel.Children.Add(more);
-        first ??= more;
+        // Below everything, where Enter doesn't start it: "find my tax letter" is hardly a call of find.exe.
+        if (command != null && !commandFirst) _searchPanel.Children.Add(CreateAppRow(command.Entry, SearchIcon, RowContext.Other));
 
-        Select(first);
+        if (keepSelection) return;
+        var keep = selected == null ? null
+            : selected.Payload is AppEntry was ? RowFor(_searchPanel, was.Path) ?? RowFor(_filesPanel, was.Path)
+            : _searchMoved ? more : null; // else it was highlighted only because there was nothing better
+        Select(keep ?? NavigableRows()[0]);
+        if (keep != null) return;
         _searchScroll.ScrollToTop();
+        Announce(_selected, message, typing: true);
     }
 
     // ---- Selection and keyboard -----------------------------------------------------------
+
+    /// <summary>The pointer entered or left a row.</summary>
+    private void HoverSelect(MenuRow? row)
+    {
+        if (_view == View.Search) _searchMoved = true;
+        Select(row);
+    }
 
     private void Select(MenuRow? row)
     {
         if (_selected == row) return;
         if (_selected != null) _selected.IsSelected = false;
         _selected = row;
+        _selectedByKeyboard = false;
         if (row != null)
         {
             row.IsSelected = true;
             if (_rightRows.Contains(row)) _lastRightRow = row;
             else _lastLeftRow = row;
+        }
+    }
+
+    /// <summary>
+    /// Tells a screen reader which row is highlighted. Keyboard focus never leaves the search box, so nothing else
+    /// would: this sends a UI Automation notification from the box, which screen readers speak wherever their
+    /// cursor is. Does nothing, and creates nothing, unless a program is listening for notifications.
+    /// </summary>
+    private void Announce(MenuRow? row, string? before = null, bool typing = false)
+    {
+        if (row == null || !AutomationPeer.ListenerExists(AutomationEvents.Notification)) return;
+        var rows = _rightRows.Contains(row) ? _rightRows : NavigableRows();
+        string text = row.Describe(rows.IndexOf(row) + 1, rows.Count);
+        Announce(before == null ? text : before + " " + text, typing);
+    }
+
+    private void Announce(string text, bool typing = false)
+    {
+        if (!AutomationPeer.ListenerExists(AutomationEvents.Notification)) return;
+        try
+        {
+            // While moving through rows each one replaces the last, or holding an arrow key would queue them all up.
+            // While typing the reader first finishes the letter it is echoing.
+            UIElementAutomationPeer.CreatePeerForElement(_search)?.RaiseNotificationEvent(
+                AutomationNotificationKind.Other,
+                typing ? AutomationNotificationProcessing.MostRecent : AutomationNotificationProcessing.ImportantMostRecent,
+                text, "EzShell.StartMenu.Row");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"Announcing the highlighted row failed: {ex.Message}");
         }
     }
 
@@ -1990,7 +2473,9 @@ internal sealed class StartMenuWindow : Window
     private void EnterRightColumn()
     {
         if (_rightRows.Count == 0) return;
-        var target = _lastRightRow != null && _rightRows.Contains(_lastRightRow) ? _lastRightRow : _rightRows[0];
+        // The account picture is above the first item but is not where people want to start.
+        var target = _lastRightRow != null && _rightRows.Contains(_lastRightRow) ? _lastRightRow
+            : _rightRows.FirstOrDefault(r => r != _accountRow) ?? _rightRows[0];
         SelectByKeyboard(target);
     }
 
@@ -2011,7 +2496,10 @@ internal sealed class StartMenuWindow : Window
     {
         SuppressHoverUntilMouseMoves();
         Select(row);
+        _selectedByKeyboard = true;
+        _searchMoved = true;
         row.BringIntoView();
+        Announce(row);
     }
 
     /// <summary>Keys while the selection is in the right column. Returns true if the key was used.</summary>
@@ -2027,9 +2515,11 @@ internal sealed class StartMenuWindow : Window
                 SelectByKeyboard(_rightRows[next]);
                 return true;
             case Key.Home:
+            case Key.PageUp:
                 SelectByKeyboard(_rightRows[0]);
                 return true;
             case Key.End:
+            case Key.PageDown:
                 SelectByKeyboard(_rightRows[^1]);
                 return true;
             case Key.Right:
@@ -2046,7 +2536,7 @@ internal sealed class StartMenuWindow : Window
                 LeaveRightColumn();
                 return true;
             case Key.Enter:
-            case Key.Space:
+            case Key.Space when _selectedByKeyboard: // else it's typed, with the pointer over "Shut down" perhaps
                 _swallowSpace = key == Key.Space;
                 if (row.OpenSubmenuFromKeyboard != null) row.OpenSubmenuFromKeyboard();
                 else row.Invoked?.Invoke();
@@ -2059,6 +2549,7 @@ internal sealed class StartMenuWindow : Window
     }
 
     private bool _swallowSpace;
+    private bool _selectedByKeyboard; // the highlight was moved there with the keyboard, not by the pointer
 
     /// <summary>
     /// Typing always goes to the search box. Normally it has keyboard focus already; if focus wandered
@@ -2117,14 +2608,34 @@ internal sealed class StartMenuWindow : Window
         if (rows.Count == 0) return;
         int i = _selected != null ? rows.IndexOf(_selected) : -1;
         int next = i < 0 ? (delta > 0 ? 0 : rows.Count - 1) : (i + delta + rows.Count) % rows.Count;
-        SuppressHoverUntilMouseMoves();
-        Select(rows[next]);
-        rows[next].BringIntoView();
+        SelectByKeyboard(rows[next]);
     }
 
+    /// <summary>Home, End, Page Up and Page Down in the left column.</summary>
+    private void JumpSelection(Key key)
+    {
+        var rows = NavigableRows();
+        if (rows.Count == 0) return;
+        double height = rows[0].ActualHeight + rows[0].Margin.Top + rows[0].Margin.Bottom;
+        double view = (_leftHost.Child as ScrollViewer)?.ViewportHeight ?? 0;
+        // One row less than fits, so the last row seen stays in view.
+        int page = height > 0 ? Math.Max(1, (int)(view / height) - 1) : 1;
+        int current = _selected != null ? rows.IndexOf(_selected) : -1;
+        SelectByKeyboard(rows[JumpTarget(key, current, rows.Count, page)]);
+    }
+
+    /// <summary>The row to jump to; <paramref name="current"/> is -1 when none is highlighted.</summary>
+    public static int JumpTarget(Key key, int current, int count, int page) => key switch
+    {
+        Key.Home => 0,
+        Key.End => count - 1,
+        Key.PageUp => Math.Max(0, current - page),
+        _ => Math.Min(count - 1, Math.Max(current, 0) + page),
+    };
+
     /// <summary>
-    /// Keyboard navigation scrolls rows under a resting mouse pointer; WPF then raises MouseEnter on
-    /// whatever row is now under it, which used to yank the highlight away from the keyboard selection.
+    /// Keyboard navigation, searching and opening the menu put rows under a resting mouse pointer; WPF then raises
+    /// MouseEnter on whatever row is now under it, which would yank the highlight away from the keyboard selection.
     /// Hover selection stays off until the pointer actually moves.
     /// </summary>
     private void SuppressHoverUntilMouseMoves()
@@ -2152,7 +2663,11 @@ internal sealed class StartMenuWindow : Window
             DependencyObject? d = e.OriginalSource as DependencyObject;
             while (d != null && d is not MenuRow)
                 d = d is Visual or System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
-            if (d is MenuRow row && row.IsMouseOver) Select(row);
+            if (d is MenuRow row && row.IsMouseOver)
+            {
+                HoverSelect(row);
+                row.Hovered?.Invoke(); // its MouseEnter was ignored
+            }
         }
         catch
         {
@@ -2176,6 +2691,8 @@ internal sealed class StartMenuWindow : Window
                 e.Handled = true;
                 return;
             }
+            // While searching, keys belong to the results: with the pointer resting on "Shut down", Enter would do that.
+            if (InRightColumn && !_selectedByKeyboard && _search.Text.Length > 0) Select(null);
             if (InRightColumn && (mods & (ModifierKeys.Control | ModifierKeys.Alt)) == 0 && HandleRightColumnKey(key, shift))
             {
                 e.Handled = true;
@@ -2186,7 +2703,7 @@ internal sealed class StartMenuWindow : Window
             {
                 case Key.Escape:
                     if (_search.Text.Length > 0) _search.Text = "";
-                    else if (_view == View.AllPrograms) ShowView(View.Main);
+                    else if (_view == View.AllPrograms) SwitchView(View.Main);
                     else HideMenu();
                     e.Handled = true;
                     break;
@@ -2196,6 +2713,11 @@ internal sealed class StartMenuWindow : Window
                     break;
                 case Key.Up:
                     MoveSelection(-1);
+                    e.Handled = true;
+                    break;
+                case Key.Home or Key.End when _search.Text.Length == 0: // else they move the caret
+                case Key.PageUp or Key.PageDown:
+                    JumpSelection(key);
                     e.Handled = true;
                     break;
                 case Key.Enter:
@@ -2210,11 +2732,12 @@ internal sealed class StartMenuWindow : Window
                     break;
                 case Key.Left when _view == View.AllPrograms && _search.Text.Length == 0:
                     if (_selected?.Payload is FolderState fs2 && fs2.Expanded) ToggleFolder(_selected, fs2, false);
-                    else if (_selected == null || _selected.Depth == 0) ShowView(View.Main);
+                    else if (_selected == null || _selected.Depth == 0) SwitchView(View.Main);
                     e.Handled = true;
                     break;
                 case Key.Right when _view == View.Main && _search.Text.Length == 0:
-                    if (_selected == _toggleRow) ShowView(View.AllPrograms);
+                    if (_selected == _toggleRow) SwitchView(View.AllPrograms);
+                    else if (_selected?.OpenSubmenuFromKeyboard is { } openFiles) openFiles(); // Tab goes to the right column
                     else EnterRightColumn();
                     e.Handled = true;
                     break;
@@ -2281,10 +2804,9 @@ internal sealed class StartMenuWindow : Window
             else
             {
                 var dir = def.Folder?.Invoke();
-                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+                if (string.IsNullOrEmpty(dir))
                 {
-                    RunSafely(def.Label, def.Open);
-                    HideMenu();
+                    HideAndOpen(def.Open);
                     return;
                 }
                 _menus.FillFolder(menu, dir);
@@ -2308,10 +2830,13 @@ internal sealed class StartMenuWindow : Window
             try { _openSubmenu.IsOpen = false; } catch { }
         }
         menu.PlacementTarget = owner;
-        menu.Placement = PlacementMode.Right;
+        // With menus set to open towards the left (Windows does that on some touch PCs), WPF swaps the two sides
+        // and the submenu covered the row it belongs to.
+        menu.Placement = SystemParameters.MenuDropAlignment ? PlacementMode.Left : PlacementMode.Right;
         menu.HorizontalOffset = horizontalOffset;
         menu.Closed += (_, _) =>
         {
+            owner.CloseSubmenu = null;
             if (_openSubmenu != menu) return;
             _openSubmenu = null;
             _submenuWatch.Stop();
@@ -2320,12 +2845,18 @@ internal sealed class StartMenuWindow : Window
             // typing and the arrow keys keep working.
             Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
             {
-                try { if (IsVisible && !_hiding && _openSubmenu == null) FocusSearch(); }
+                try
+                {
+                    if (!IsVisible || _hiding || _openSubmenu != null) return;
+                    FocusSearch();
+                    Announce(_selected);
+                }
                 catch { }
             }));
         };
         if (focusFirst) menu.Opened += (_, _) => FocusFirstItem(menu);
         _openSubmenu = menu;
+        owner.CloseSubmenu = CloseSubmenu;
         menu.IsOpen = true;
 
         // Baseline: whatever the pointer rests on now (the owner when hover-opened, anything when

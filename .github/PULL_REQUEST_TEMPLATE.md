@@ -7,6 +7,7 @@ Fixes #
 ## How it was tested
 
 - Windows version and build:
+- Logic tests (`dotnet run --project tests/EzShell.Tests`) pass:
 - TESTING.md sections checked:
 
 ## Checklist

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Tests of EzShell's logic. No test framework, so no packages: Program.cs finds and runs the tests.
+       How to run them: CONTRIBUTING.md. They run on any system. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>EzShell.Tests</RootNamespace>
+    <SelfContained>false</SelfContained>
+    <UseAppHost>false</UseAppHost>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\EzShell\EzShell.csproj" />
+  </ItemGroup>
+  <!-- Linux and macOS don't have WPF, so there the tests start on the base runtime alone. A test that touches a WPF
+       type skips itself there (see MenuThemeTests); using the app's windows belongs in tests/windows.ps1. -->
+  <Target Name="StartWithoutWpf" BeforeTargets="GenerateBuildRuntimeConfigurationFiles" Condition="!$([MSBuild]::IsOSPlatform('Windows'))">
+    <ItemGroup>
+      <RuntimeFramework Remove="Microsoft.WindowsDesktop.App" />
+    </ItemGroup>
+  </Target>
+</Project>
