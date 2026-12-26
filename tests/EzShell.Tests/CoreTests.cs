@@ -27,6 +27,23 @@ public static class CoreTests
     }
 
     [Test]
+    public static void The_log_hides_the_profile_folder()
+    {
+        const string home = @"C:\Users\Al";
+        static string R(string text) => Log.Redact(text, home);
+        Check.Equal(@"from %UserProfile%\AppData\x.exe", R(@"from C:\Users\Al\AppData\x.exe"));
+        Check.Equal(@"%UserProfile%\a and %UserProfile%/b", R(@"c:\users\AL\a and C:/Users/Al/b"), "other capitals and slashes, twice");
+        Check.Equal("Access to the path '%UserProfile%' is denied.", R(@"Access to the path 'C:\Users\Al' is denied."));
+        Check.Equal("Home: %UserProfile%.", R(@"Home: C:\Users\Al."), "end of a sentence");
+        Check.Equal("%UserProfile% is full", R(@"C:\Users\Al is full"));
+        foreach (var other in new[] { @"C:\Users\Alice\x", @"C:\Users\Al.PC\x", @"C:\Users\Al Smith\x", @"C:\Users\Al-2", "nothing here" })
+            Check.Equal(other, R(other), "someone else's folder");
+        Check.Equal(@"%UserProfile%\x", Log.Redact(@"C:\Users\Al\x", home + @"\"), "separator at the end");
+        Check.Equal(@"C:\x", Log.Redact(@"C:\x", ""), "no profile");
+        Check.Equal(@"C:\x", Log.Redact(@"C:\x", @"C:\"), "only a drive");
+    }
+
+    [Test]
     public static void An_exported_file_with_other_capitals_is_imported_like_settings_json_is_read()
     {
         var s = new AppSettings();
