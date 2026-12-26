@@ -58,14 +58,13 @@ representative at an online or offline event.
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the community leaders responsible for enforcement at
-the contact address on the [@EZPowerShell](https://github.com/EZPowerShell) GitHub profile, or through
-GitHub's own "Report content" option on the comment or issue.
-All complaints will be reviewed and investigated promptly and fairly.
+Report abusive, harassing, or otherwise unacceptable behavior with GitHub's own
+**Report content** option, in the "..." menu of the comment, issue or pull
+request. The report goes to GitHub, which reviews it under its
+[Community Guidelines](https://docs.github.com/en/site-policy/github-terms/github-community-guidelines).
 
-All community leaders are obligated to respect the privacy and security of the
-reporter of any incident.
+Community leaders also act on what they see themselves, and respect the privacy
+and security of everyone involved.
 
 ## Enforcement Guidelines
 
