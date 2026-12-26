@@ -929,9 +929,11 @@
                 <ScrollViewer x:Name="PageAdvanced" VerticalScrollBarVisibility="Auto" Visibility="Collapsed" Focusable="False">
                     <StackPanel Style="{StaticResource PageBody}">
                         <TextBlock Text="Advanced" Style="{StaticResource PageTitle}"/>
-                        <local:SettingRow Title="Language" Description="The language EzShell is shown in. Exit EzShell and start it again to see the change.">
+                        <local:SettingRow Title="Language" Description="The language EzShell is shown in. To see a change, restart EzShell with the button that appears here.">
                             <ComboBox x:Name="CbLanguage" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding General.Language}" MinWidth="180"/>
                         </local:SettingRow>
+                        <Button x:Name="BtnRestartEzShell" Content="Restart EzShell" Style="{StaticResource AccentButton}" Click="RestartEzShell_Click"
+                                Visibility="Collapsed" HorizontalAlignment="Right" Margin="0,0,0,8"/>
                         <local:SettingRow Title="Run at startup" Description="Start EzShell when you sign in to Windows.">
                             <CheckBox IsChecked="{Binding General.RunAtStartup}"/>
                         </local:SettingRow>

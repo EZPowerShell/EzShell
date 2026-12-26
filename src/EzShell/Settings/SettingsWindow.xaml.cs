@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.Json;
@@ -855,6 +856,9 @@ public partial class SettingsWindow : Window
             AltTabNote.Visibility = SystemInfo.HasClassicAltTab ? Visibility.Collapsed : Visibility.Visible;
             RowClassicMenuRepair.Visibility = ex.ClassicContextMenu == true && TweakEngine.ClassicMenuIncomplete() ? Visibility.Visible : Visibility.Collapsed;
             UpdateAppearanceStatus();
+            // Only when a restart would change something: "Same as Windows" can mean the language already in use.
+            BtnRestartEzShell.Visibility = L.Pick(_settings.General.Language, CultureInfo.CurrentUICulture) != L.Current
+                ? Visibility.Visible : Visibility.Collapsed;
         }
         catch (Exception e) { Log.Error("UpdateDependents failed", e); }
     }
@@ -1499,6 +1503,23 @@ public partial class SettingsWindow : Window
     private async void RestartNow_Click(object sender, RoutedEventArgs e)
     {
         try { await RestartExplorerAsync(); } catch (Exception ex) { Log.Error("Restart failed", ex); }
+    }
+
+    private async void RestartEzShell_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            // Not saved (a half-typed color, a locked file): stay, the info bar says why.
+            if (_busy || Application.Current is not App app || !Commit()) return;
+            SetBusy(true);
+            try
+            {
+                await WaitForApplyIdle(); // a second apply pass could not start once exiting blocks this thread
+                app.Restart();
+            }
+            finally { SetBusy(false); }
+        }
+        catch (Exception ex) { Log.Error("Restarting EzShell failed", ex); }
     }
 
     private void DismissInfo_Click(object sender, RoutedEventArgs e)
