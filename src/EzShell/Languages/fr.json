@@ -467,7 +467,7 @@
   "Windows 11 version 24H2 and later no longer have the classic Alt+Tab, so it can't be turned on here.": "Windows 11 version 24H2 et ultérieures n'ont plus l'Alt+Tab classique, il ne peut donc pas être activé ici.",
   "Search": "Recherche",
   "No web results in Start search": "Pas de résultats web dans la recherche du menu Démarrer",
-  "Stops Windows Search from sending what you type to Bing. Newer versions of Windows have their own switch for this: use that one if you have it.": "Empêche la recherche Windows d'envoyer à Bing ce que vous tapez. Les versions récentes de Windows ont leur propre interrupteur pour cela : utilisez-le si vous l'avez.",
+  "Stops Windows Search from sending what you type to Bing. Newer versions of Windows have their own switch for this: use that one if you have it. Windows' own switch may still show On while this one is working.": "Empêche la recherche Windows d'envoyer à Bing ce que vous tapez. Les versions récentes de Windows ont leur propre interrupteur pour cela : utilisez-le si vous l'avez. L'interrupteur de Windows peut rester sur Activé alors que celui-ci fonctionne.",
   "Open Windows search settings": "Ouvrir les paramètres de recherche Windows",
   "Look for web search there. If you don't find it, your version of Windows doesn't have its own switch yet.": "Cherchez-y la recherche web. Si vous ne la trouvez pas, votre version de Windows n'a pas encore son propre interrupteur.",
   "More Explorer options": "Autres options de l'Explorateur",

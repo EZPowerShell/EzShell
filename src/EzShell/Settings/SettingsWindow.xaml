@@ -911,7 +911,7 @@
                                    Text="Windows 11 version 24H2 and later no longer have the classic Alt+Tab, so it can't be turned on here."/>
 
                         <TextBlock Text="Search" Style="{StaticResource SectionHeader}"/>
-                        <local:SettingRow Title="No web results in Start search" NeedsRestart="True" Description="Stops Windows Search from sending what you type to Bing. Newer versions of Windows have their own switch for this: use that one if you have it.">
+                        <local:SettingRow Title="No web results in Start search" NeedsRestart="True" Description="Stops Windows Search from sending what you type to Bing. Newer versions of Windows have their own switch for this: use that one if you have it. Windows' own switch may still show On while this one is working.">
                             <CheckBox IsChecked="{Binding Explorer.DisableWebSearchInStart}"/>
                         </local:SettingRow>
                         <local:SettingRow Title="Open Windows search settings" Description="Look for web search there. If you don't find it, your version of Windows doesn't have its own switch yet.">
