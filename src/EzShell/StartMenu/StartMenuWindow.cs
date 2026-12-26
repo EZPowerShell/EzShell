@@ -1698,7 +1698,7 @@ internal sealed class StartMenuWindow : Window
         return list;
     }
 
-    private bool RecentsOn => _settings.StartMenu is { ShowRecentPrograms: true, RecentProgramsCount: > 0 };
+    private bool RecentsOn => PinList.RecentsOn(_settings.StartMenu);
 
     /// <summary>
     /// The index changed while the menu is open: update names and missing programs. Usually nothing changed for
@@ -1750,11 +1750,7 @@ internal sealed class StartMenuWindow : Window
 
         if (_mainPanel.Children.Count == 0)
         {
-            string text = !RecentsOn
-                ? (s.ShowPinned ? L.T("Right-click a program to pin it here.") : "")
-                : s.ShowPinned && s.ShowAllPrograms
-                    ? L.T("Programs you open from this menu appear here.\n\nRight-click a program in All Programs to pin it.")
-                    : L.T("Programs you open from this menu appear here.");
+            string text = PinList.EmptyHint(s);
             if (text.Length > 0)
             _mainPanel.Children.Add(new TextBlock
             {
