@@ -771,9 +771,12 @@ Check 'Settings in dark mode, French and Spanish' {
     $theme = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
     $was = RegValue $theme 'AppsUseLightTheme'
     $pages = {
-        param([string] $Name)
+        param([string] $Name, [string] $Title)
         foreach ($n in 1..6) { [Input]::Down(0x11); [Input]::Tap(0x30 + $n); [Input]::Up(0x11); Start-Sleep -Milliseconds 700; Shot "07-$Name-$n" }
-        Open-Menu | Out-Null; Shot "07-$Name-menu"; CloseMenu
+        # Its window is called Start in the language of the menu.
+        [Input]::Tap($VK.Win); WaitFor { Window $Title } 8 "the menu called $Title" | Out-Null; Start-Sleep 1
+        Shot "07-$Name-menu"
+        [Input]::Tap($VK.Esc); WaitFor { -not (Window $Title) } 3 'the menu to close' | Out-Null
     }
     Set-ItemProperty $theme AppsUseLightTheme 0 -Type DWord
     try {
@@ -789,9 +792,9 @@ Check 'Settings in dark mode, French and Spanish' {
         $image.Dispose()
         $range = $light | Measure-Object -Minimum -Maximum
         Write-Host "      dark scroll bar: brightness $($range.Minimum) (track) to $($range.Maximum) (thumb)"
-        & $pages 'dark-french'
+        & $pages 'dark-french' 'Démarrer'
         Set-Language 'fr' 'es'
-        & $pages 'dark-spanish'
+        & $pages 'dark-spanish' 'Inicio'
         Assert ($range.Minimum -lt 0.3) 'the scroll bar has a light track in dark mode'
         Assert ($range.Maximum - $range.Minimum -gt 0.15) 'the thumb of the scroll bar can hardly be seen in dark mode'
     } finally {
