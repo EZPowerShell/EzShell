@@ -21,7 +21,11 @@ using EzShell.Tweaks;
 
 namespace EzShell.Settings;
 
-public sealed record Choice(object Value, string Label);
+public sealed record Choice(object Value, string Label)
+{
+    /// <summary>What a screen reader reads for an entry in a drop-down list.</summary>
+    public override string ToString() => Label;
+}
 
 /// <summary>
 /// The settings window. Changes are saved and applied automatically: every edit restarts a short debounce timer;
