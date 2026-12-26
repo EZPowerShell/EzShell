@@ -402,7 +402,13 @@ Check 'A program lists the files opened with it, and still starts when clicked' 
         $lit = { "$(Rows $m | Where-Object Selected | ForEach-Object Name)" }
         foreach ($i in 1..15) { if ((& $lit) -match '^Notepad') { break }; [Input]::Tap($VK.Down); Start-Sleep -Milliseconds 150 }
         Assert ((& $lit) -match '^Notepad') "Down did not reach Notepad, but '$(& $lit)'"
-        $focus = { [System.Windows.Automation.AutomationElement]::FocusedElement.Current.Name }
+        # Asked of the entries themselves: for a list that pops up, FocusedElement only says "Start".
+        $is = [System.Windows.Automation.AutomationElement]
+        $inList = [System.Windows.Automation.AndCondition]::new(
+            [System.Windows.Automation.PropertyCondition]::new($is::HasKeyboardFocusProperty, $true),
+            [System.Windows.Automation.PropertyCondition]::new($is::ProcessIdProperty, (App-Process).Id),
+            [System.Windows.Automation.PropertyCondition]::new($is::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem))
+        $focus = { $e = $is::RootElement.FindFirst('Descendants', $inList); if ($e) { $e.Current.Name } else { '' } }
         $at = [ordered]@{}
         foreach ($key in 'Right', 'End', 'Home', 'Left') { [Input]::Tap($VK[$key]); Start-Sleep -Milliseconds 700; $at[$key] = & $focus; Shot "02-recent-files-$key" }
         Write-Host "      focus after each key: $(($at.GetEnumerator() | ForEach-Object { "$($_.Key) = '$($_.Value)'" }) -join ', ')"
