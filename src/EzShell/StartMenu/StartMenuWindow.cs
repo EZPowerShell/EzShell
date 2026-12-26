@@ -238,6 +238,8 @@ internal sealed class StartMenuWindow : Window
         _iconsReleased = false;
 
         if (_hwnd == IntPtr.Zero) _hwnd = new WindowInteropHelper(this).EnsureHandle();
+        _ = SwitchKeyPressed(); // forget the click that opened the menu
+        bool focused;
         _showing = true;
         try
         {
@@ -249,7 +251,7 @@ internal sealed class StartMenuWindow : Window
             // No WPF Activate() first: its plain SetForegroundWindow is refused while another app has the
             // foreground, and a refused call flashes the caller, which slides an auto-hide taskbar in (and the
             // focus shuffle that follows used to close the menu again). ForceForeground uses ways that work.
-            ForceForeground();
+            focused = ForceForeground();
             FocusSearch();
             if (_settings.StartMenu.Animations) PlayOpenAnimation();
         }
@@ -261,29 +263,82 @@ internal sealed class StartMenuWindow : Window
         _shownInput = LastInputTime();
         _regrabs = 0;
         _visibilityChanged(IsVisible);
-        KeepFocus();
+        KeepFocus(focused);
     }
 
     /// <summary>
     /// Windows can move the focus on while the menu is opening, mostly because its Search or Start has just closed.
     /// OnDeactivated ignores that phase, so look a few times shortly after: a menu without the focus can't be typed in,
-    /// and Esc doesn't close it.
+    /// and Esc doesn't close it. If the menu could not get the focus at all, as can happen right after sign-in, keep
+    /// trying a little longer, unless the user goes to another window (see <see cref="MenuFocus"/>).
     /// </summary>
-    private async void KeepFocus()
+    /// <param name="focused">The menu got the focus when it opened.</param>
+    private async void KeepFocus(bool focused)
     {
         long opened = _shownTick;
-        foreach (int ms in new[] { 1, 100, 250 })
+        IntPtr last = GetForegroundWindow();
+        bool lastWasFlyout = IsWindowsFlyout(last);
+        for (int look = 0; look < MenuFocus.LookAfterMs.Length; look++)
         {
-            await Task.Delay(ms);
+            if (focused && look >= MenuFocus.LooksWithFocus) return;
+            await Task.Delay(MenuFocus.LookAfterMs[look]);
             if (!IsVisible || _hiding || _shownTick != opened) return;
-            if (GetForegroundWindow() == _hwnd) continue;
-            Log.Info("Another window has the focus right after the Start menu opened; taking it back");
-            bool taken = ForceForeground();
-            _shownInput = LastInputTime(); // the keys ForceForeground pressed are not user input
-            if (!taken) return;
+            IntPtr front = GetForegroundWindow();
+            if (front == _hwnd)
+            {
+                if (!focused) GotFocusLate();
+                continue;
+            }
+            if (focused)
+            {
+                Log.Info("Another window has the focus right after the Start menu opened; taking it back");
+                focused = ForceForeground();
+                if (focused) FocusSearch();
+            }
+            else
+            {
+                if (MenuFocus.UserWentElsewhere(SwitchKeyPressed(), front != last, lastWasFlyout, LastInputTime() != _shownInput))
+                {
+                    Log.Info("The Start menu never got the focus, and the user went to another window; leaving it there");
+                    return;
+                }
+                if (TryForeground()) GotFocusLate();
+            }
+            _shownInput = LastInputTime(); // the keys pressed to get the focus are not user input
+            last = GetForegroundWindow();
+            lastWasFlyout = IsWindowsFlyout(last);
+        }
+        if (!focused) Log.Warn($"The Start menu still doesn't have the focus; in front: {DescribeForeground()}");
+
+        void GotFocusLate()
+        {
+            focused = true;
+            Log.Info($"The Start menu got the focus {Environment.TickCount64 - opened} ms after opening");
             FocusSearch();
         }
     }
+
+    /// <summary>
+    /// One more try, without the waiting ForceForeground does: that blocks this thread for up to a second. A flyout of
+    /// Windows that is still open gets another Esc, and has until the next try to close.
+    /// </summary>
+    private bool TryForeground()
+    {
+        try
+        {
+            if (TakeForeground()) return true;
+            if (IsWindowsFlyout(GetForegroundWindow()) && !ModifierHeld()) InputHooks.SendEscape();
+        }
+        catch (Exception ex) { Log.Warn($"Bringing the Start menu to the foreground failed: {ex.Message}"); }
+        return false;
+    }
+
+    /// <summary>
+    /// A mouse button, Tab or Enter was pressed since this was last asked. Not Alt, which EzShell presses itself, nor
+    /// Win: asking resets it, and InputHooks needs it to notice a lost hook.
+    /// </summary>
+    private static bool SwitchKeyPressed() =>
+        new[] { 0x01, 0x02, 0x04, 0x05, 0x06, 0x09, 0x0D }.Count(WentDownSinceLastAsked) > 0; // Count asks, and resets, all of them
 
     /// <summary>
     /// Lost activation. Normally that closes the menu; but right after opening, focus can move without the user
@@ -744,7 +799,7 @@ internal sealed class StartMenuWindow : Window
                     if (TakeForeground()) return true;
                     Thread.Sleep(50);
                 }
-            Log.Warn("Could not bring the Start menu to the foreground");
+            Log.Warn($"Could not bring the Start menu to the foreground; in front: {DescribeForeground()}");
         }
         catch (Exception ex)
         {
@@ -752,6 +807,10 @@ internal sealed class StartMenuWindow : Window
         }
         return false;
     }
+
+    /// <summary>The kind of window in front, for the log. Never its title, which can hold private text.</summary>
+    private static string DescribeForeground() =>
+        GetForegroundWindow() is var fg && fg == IntPtr.Zero ? "no window" : GetClassName(fg);
 
     private bool TakeForeground()
     {
@@ -790,12 +849,10 @@ internal sealed class StartMenuWindow : Window
     /// </summary>
     private static bool CloseWindowsFlyout()
     {
-        static bool IsOpen() => GetForegroundWindow() is var fg && fg != IntPtr.Zero && GetClassName(fg) == "Windows.UI.Core.CoreWindow";
+        static bool IsOpen() => IsWindowsFlyout(GetForegroundWindow());
         if (!IsOpen()) return false;
-        // Not with one of these still held, say from opening the menu with Ctrl+Esc: that would be another shortcut.
-        bool Held() => IsKeyDown(VK_CONTROL) || IsKeyDown(VK_SHIFT) || IsKeyDown(VK_MENU) || IsKeyDown(VK_LWIN) || IsKeyDown(VK_RWIN);
-        for (int i = 0; i < 25 && Held(); i++) Thread.Sleep(15);
-        if (Held()) return false;
+        for (int i = 0; i < 25 && ModifierHeld(); i++) Thread.Sleep(15);
+        if (ModifierHeld()) return false;
         for (int press = 0; press < 2; press++)
         {
             InputHooks.SendEscape();
@@ -807,6 +864,13 @@ internal sealed class StartMenuWindow : Window
         }
         return false;
     }
+
+    /// <summary>Windows' Search or its own Start menu.</summary>
+    private static bool IsWindowsFlyout(IntPtr hwnd) => hwnd != IntPtr.Zero && GetClassName(hwnd) == "Windows.UI.Core.CoreWindow";
+
+    /// <summary>Esc with one of these held, say from opening the menu with Ctrl+Esc, would be another shortcut.</summary>
+    private static bool ModifierHeld() =>
+        IsKeyDown(VK_CONTROL) || IsKeyDown(VK_SHIFT) || IsKeyDown(VK_MENU) || IsKeyDown(VK_LWIN) || IsKeyDown(VK_RWIN);
 
     /// <summary>Whether a window handles messages right now. Waits a tenth of a second at most.</summary>
     private static bool IsResponding(IntPtr hwnd) =>
