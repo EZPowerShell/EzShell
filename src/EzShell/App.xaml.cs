@@ -186,7 +186,10 @@ public partial class App : Application
             // Nothing in Windows is changed at startup: the settings window reads Windows' own values when it
             // opens, and EzShell writes a Windows value only when the user switches it there.
             _settings.General.FirstRunCompleted = true;
-            _settings.Save();
+            // A settings file that can't be written (folder protected, disk full) is no reason not to start: the
+            // welcome then shows again at the next start.
+            try { _settings.Save(); }
+            catch (Exception ex) { Log.Error("Saving the settings on the first run failed", ex); }
         }
 
         _lastRunAtStartup = _settings.General.RunAtStartup;
