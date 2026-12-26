@@ -1376,7 +1376,8 @@ internal sealed class StartMenuWindow : Window
                 bmp.BeginInit();
                 bmp.UriSource = new Uri(path);
                 bmp.CacheOption = BitmapCacheOption.OnLoad;
-                bmp.DecodePixelWidth = 96;
+                // As many pixels as the picture takes on this screen: 96 were too few from 200% scaling on.
+                bmp.DecodePixelWidth = UserInfo.AccountPicturePixels(picSize, _icons.Scale);
                 bmp.EndInit();
                 bmp.Freeze();
                 pic.Background = new ImageBrush(bmp) { Stretch = Stretch.UniformToFill };
@@ -2313,7 +2314,12 @@ internal sealed class StartMenuWindow : Window
         bool changed = !files.Select(e => e.Path).SequenceEqual(_files.Select(e => e.Path));
         _files = files;
         if (_searchMessage != null) UpdateSearchResults(sameText: true);
-        else if (changed) FillFiles(); // only these: the other rows may be about to be clicked
+        else if (changed)
+        {
+            FillFiles(); // only these: the other rows may be about to be clicked
+            // The files were all there was, and they are gone: say that nothing matches instead of an empty list.
+            if (FileSearch.LeavesNothing(files.Count, _shownResults.Count)) UpdateSearchResults(sameText: true);
+        }
     }
 
     private void RequestFiles() => _fileSearch.Request(_settings.StartMenu.SearchIncludesFiles ? _search.Text : "");

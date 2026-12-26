@@ -174,6 +174,12 @@ internal sealed class FileSearch
         return files.Where(e => words.All(w => e.SearchName.Contains(w, StringComparison.Ordinal))).ToList();
     }
 
+    /// <summary>
+    /// The newest files are none, and the list shows no program or setting either. <paramref name="shown"/> counts
+    /// the programs and settings on screen plus one for the message, which is empty while there are results.
+    /// </summary>
+    internal static bool LeavesNothing(int files, int shown) => files == 0 && shown <= 1;
+
     /// <summary>"file:C:/Users/me/a.txt" gives "C:\Users\me\a.txt"; null for anything that is not a file.</summary>
     internal static string? PathFromUrl(string url)
     {
