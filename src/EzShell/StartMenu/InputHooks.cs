@@ -127,6 +127,7 @@ internal sealed class InputHooks : IDisposable
     private uint _kbSeen;          // GetTickCount of the last keyboard / mouse hook callback (watchdog)
     private uint _mouseSeen;
     private long _winSeenTick = long.MinValue / 2; // last Win key event the keyboard hook was called for, whoever sent it
+    private long _blindTick = long.MinValue / 2;   // last watchdog sample at which the hooks could not see input (elevated window, UAC prompt)
     private uint _lastInputSample; // GetLastInputInfo time at the previous watchdog sample
     private int _reinstallCount;
     private IntPtr[] _bars = Array.Empty<IntPtr>(); // Shell_TrayWnd first (if any), then Shell_SecondaryTrayWnd
@@ -374,6 +375,9 @@ internal sealed class InputHooks : IDisposable
     private void InstallKeyboardHook()
     {
         _kbSeen = (uint)Environment.TickCount;
+        // A Win press from before this hook existed (EzShell started from the Windows Start menu, the Win key option
+        // just switched on) is not one it missed: forget it, or the watchdog would re-install the hook for it.
+        _ = WentDownSinceLastAsked(VK_LWIN) | WentDownSinceLastAsked(VK_RWIN);
         _kbHook = SetWindowsHookEx(WH_KEYBOARD_LL, _kbProc!, GetModuleHandle(null), 0);
         if (_kbHook == IntPtr.Zero) LogLater($"SetWindowsHookEx(WH_KEYBOARD_LL) failed: {Marshal.GetLastWin32Error()}");
     }
@@ -493,14 +497,23 @@ internal sealed class InputHooks : IDisposable
     /// that Windows removed only the keyboard hook: Win would open the Windows Start menu until the user happened to
     /// type for ten seconds. Windows remembers whether a key went down since it was last asked; a Win press it knows
     /// of and our hook was never called for means the hook is gone. (Another program may have asked in between; then
-    /// the slower check still finds it.) Presses while an elevated window or a UAC prompt has the focus don't count.
+    /// the slower check still finds it.) Presses while an elevated window or a UAC prompt has the focus don't count,
+    /// also when it has just lost the focus: Win pressed there opens Windows' Start menu, which has it by the time
+    /// this looks.
     /// </summary>
     private bool KeyboardHookMissedWin(long now)
     {
         bool pressed = WentDownSinceLastAsked(VK_LWIN) | WentDownSinceLastAsked(VK_RWIN); // always ask both: it resets them
-        return pressed && now - _winSeenTick > 2 * WatchdogMs
-            && GetForegroundWindow() != IntPtr.Zero && !ForegroundIsElevated(now);
+        if (GetForegroundWindow() == IntPtr.Zero || ForegroundIsElevated(now)) _blindTick = now;
+        return MissedWin(pressed, now - _winSeenTick, now - _blindTick);
     }
+
+    /// <summary>
+    /// Windows knows of a Win press, the keyboard hook was not called for one for two watchdog rounds, and in that
+    /// time no window had the focus that hides the keyboard from the hook.
+    /// </summary>
+    internal static bool MissedWin(bool pressed, long sinceSeenMs, long sinceBlindMs) =>
+        pressed && sinceSeenMs > 2 * WatchdogMs && sinceBlindMs > 2 * WatchdogMs;
 
     // ------------------------------------------------------------------------------------------
     // Keyboard
@@ -593,6 +606,11 @@ internal sealed class InputHooks : IDisposable
                 // The other Win key while one is held: treat as a combination.
                 return !_comboInjected && OnComboKey(k);
             }
+
+            // Windows has this key down already (the key state is updated after the hooks): the press went to it,
+            // with Ctrl or Alt held or a remote desktop in front, and this is its auto-repeat. It stays with
+            // Windows. Held back from here on, Ctrl+Win with Ctrl released first would open the menu.
+            if (IsKeyDown((int)vk)) return false;
 
             if (!_winKeyClassic || UiLooksHung(now) || ForegroundWantsWinKey() || ForegroundIsElevated(now)) return false;
             if (IsKeyDown(VK_CONTROL) || IsKeyDown(VK_MENU)) return false;
@@ -699,6 +717,12 @@ internal sealed class InputHooks : IDisposable
     {
         if (!_sendingAhead) // while sending, everything queues up behind
         {
+            uint vk = k.vkCode;
+            bool held = _typedAhead.Exists(h => h.vkCode == vk);
+            // The auto-repeat of a key pressed before the menu was asked for (Ctrl held while clicking Start): the app
+            // in front has its key-down. Held back, its key-up would be held back too, and lost with the other keys
+            // when the menu doesn't get the focus: Windows would then take Ctrl for down until it is pressed again.
+            if (down && !held && IsKeyDown((int)vk)) return false;
             bool waiting = Volatile.Read(ref _togglesPending) != 0;
             if (_typedAhead.Count == 0)
             {
@@ -708,8 +732,7 @@ internal sealed class InputHooks : IDisposable
                 if (_typeAheadTimer == UIntPtr.Zero) return false;
             }
             // The key-up of a key that went down before: the app that got the down needs it.
-            uint vk = k.vkCode;
-            if (!down && !_typedAhead.Exists(h => h.vkCode == vk)) return false;
+            if (!down && !held) return false;
             if (!down && !waiting) PostToHookThread(WM_APP_MENUREADY, IntPtr.Zero);
         }
         _typedAhead.Add(k);

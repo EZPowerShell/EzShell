@@ -187,7 +187,8 @@ internal sealed class AppIndex : IDisposable
     private volatile bool _stop;
     private volatile IndexSnapshot _snapshot = IndexSnapshot.Empty;
     private long _builtTick = long.MinValue / 2; // Environment.TickCount64 of the last finished pass
-    private int _pending;                         // a pass is scheduled or running
+    private int _pending;                         // a pass is scheduled
+    private volatile bool _building;              // a pass is running
 
     /// <summary>An index older than this is rebuilt the next time the menu opens.</summary>
     public static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(30);
@@ -203,6 +204,7 @@ internal sealed class AppIndex : IDisposable
     public void Start()
     {
         if (_thread != null) return;
+        _building = true; // from here on: the thread sets up its watchers first, which can take a while too
         _thread = new Thread(Worker) { IsBackground = true, Name = "EzShell app index", Priority = ThreadPriority.BelowNormal };
         _thread.SetApartmentState(ApartmentState.STA);
         _thread.Start();
@@ -293,9 +295,14 @@ internal sealed class AppIndex : IDisposable
     {
         if (_thread == null || _stop) return;
         long age = Environment.TickCount64 - Interlocked.Read(ref _builtTick);
-        if (age < (long)StaleAfter.TotalMilliseconds || Volatile.Read(ref _pending) == 1) return;
+        // Also not during a pass, the first one after sign-in above all: its result is as new as it gets.
+        if (!NeedsRefresh(age, Volatile.Read(ref _pending) == 1, _building)) return;
         ScheduleRefresh(); // a few seconds later, so it does not compete with opening the menu
     }
+
+    /// <summary>Whether opening the menu should start another pass over an index of this age (milliseconds).</summary>
+    internal static bool NeedsRefresh(long ageMs, bool scheduled, bool building) =>
+        ageMs >= (long)StaleAfter.TotalMilliseconds && !scheduled && !building;
 
     public void RefreshNow() => _wake.Set();
 
@@ -323,10 +330,12 @@ internal sealed class AppIndex : IDisposable
             try
             {
                 Interlocked.Exchange(ref _pending, 0);
+                _building = true;
                 var sw = Stopwatch.StartNew();
                 var snap = Build();
                 _snapshot = snap;
                 Interlocked.Exchange(ref _builtTick, Environment.TickCount64);
+                _building = false;
                 Log.Info($"App index: {snap.Apps.Count} entries in {sw.ElapsedMilliseconds} ms");
                 Updated?.Invoke();
             }
@@ -334,6 +343,7 @@ internal sealed class AppIndex : IDisposable
             {
                 Log.Error("Building the app index failed", ex);
             }
+            finally { _building = false; }
             // Sleep until a watcher, RefreshIfStale or Dispose wakes us: no periodic wake-ups.
             try { _wake.WaitOne(); } catch { return; }
         }

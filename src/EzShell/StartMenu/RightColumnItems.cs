@@ -178,6 +178,13 @@ internal static class UserInfo
         }
     }
 
+    /// <summary>
+    /// Width in pixels to decode the account picture at, for its size in the menu and the scaling of the screen. Never
+    /// less than the 96 that fit a screen at 100%, never more than the largest picture Windows keeps.
+    /// </summary>
+    public static int AccountPicturePixels(double logicalSize, double scale) =>
+        (int)Math.Clamp(Math.Ceiling(logicalSize * scale), 96, 448);
+
     /// <summary>Path of the account picture, if Windows has one for this user.</summary>
     public static string? AccountPicturePath()
     {

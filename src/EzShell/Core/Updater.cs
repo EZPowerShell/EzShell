@@ -324,6 +324,8 @@ public static class Updater
         if (Interlocked.CompareExchange(ref s_busy, 1, 0) != 0) return null; // a new download is already running
         try
         {
+            // Its installer is running right now and is about to close this copy: that update hasn't failed.
+            if (Status == UpdateStatus.Installing) return null;
             if (!Directory.Exists(UpdatesDir)) return null;
             string? failed = Directory.EnumerateFiles(UpdatesDir).Select(f => SetupName.Match(Path.GetFileName(f)))
                 .Where(m => m.Success).Select(m => m.Groups["v"].Value)

@@ -269,6 +269,7 @@ internal sealed class MenuRow : Border
     public Action? DragStarted { get; set; }
 
     private bool _isNew;
+    private FontWeight _weightWhenNotNew = FontWeights.Normal;
     /// <summary>Marks a newly installed program, or a folder that holds one.</summary>
     public bool IsNew
     {
@@ -277,7 +278,12 @@ internal sealed class MenuRow : Border
         {
             if (_isNew == value) return;
             _isNew = value;
-            if (_theme.NewBackground == null) Label.FontWeight = value ? FontWeights.Bold : FontWeights.Normal;
+            if (_theme.NewBackground == null)
+            {
+                // Back to the weight the row had: "All Programs" and pinned programs are semi-bold, not normal.
+                if (value) _weightWhenNotNew = Label.FontWeight;
+                Label.FontWeight = value ? FontWeights.Bold : _weightWhenNotNew;
+            }
             if (!_selected) Background = RestingBackground;
         }
     }

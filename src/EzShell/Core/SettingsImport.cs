@@ -14,7 +14,8 @@ public sealed record SettingsImport(AppSettings Settings, int NetworkItems, int 
         // Any other JSON file would load as all defaults and silently reset everything. An export has always had
         // the four sections and these two values, also from before the app was called EzShell.
         JsonNode? root = null;
-        try { root = JsonNode.Parse(text); } catch (JsonException) { }
+        // Names may have other capitals, as in settings.json itself (AppSettings.JsonOptions).
+        try { root = JsonNode.Parse(text, new JsonNodeOptions { PropertyNameCaseInsensitive = true }); } catch (JsonException) { }
         bool Has(string section, string? name = null) =>
             root is JsonObject o && o[section] is JsonObject s && (name == null || s.ContainsKey(name));
         if (!Has("General", "RunAtStartup") || !Has("StartMenu", "WinKeyOpens") || !Has("Taskbar") || !Has("Explorer"))

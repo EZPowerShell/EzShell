@@ -23,23 +23,68 @@ internal sealed class RecentPrograms
     private readonly object _gate = new();
     private List<RecentItem> _items = new();
 
+    /// <summary>
+    /// The file could not be read because another program had it open (antivirus, backup). Its programs are still to
+    /// be added, and until then the file is not written: that would replace the list in it with one that starts over.
+    /// </summary>
+    private volatile bool _unread;
+    private bool _unsaved; // a change was not written while the file was unread (under _gate)
+
     public void Load()
     {
-        List<RecentItem> loaded = new();
+        var loaded = Read(seconds: 1, out bool locked);
+        lock (_gate)
+        {
+            _items = Clean(loaded);
+            _unread = locked;
+            _unsaved = false;
+        }
+    }
+
+    /// <summary>Reads the file after all once it is free again, and adds its programs to those recorded since.</summary>
+    private void LoadLate()
+    {
+        if (!_unread) return;
+        var loaded = Read(seconds: 0, out bool locked); // without waiting: the menu may be about to open
+        if (locked) return;
+        bool save;
+        lock (_gate)
+        {
+            if (!_unread) return;
+            _items = Clean(loaded.Concat(_items));
+            _unread = false;
+            save = _unsaved;
+            _unsaved = false;
+        }
+        if (save) SaveAsync();
+    }
+
+    private static List<RecentItem?> Read(int seconds, out bool locked)
+    {
+        locked = false;
         try
         {
             if (File.Exists(FilePath))
-                loaded = JsonSerializer.Deserialize<List<RecentItem>>(SafeFile.Read(FilePath)) ?? new();
+                return JsonSerializer.Deserialize<List<RecentItem?>>(SafeFile.Read(FilePath, seconds)) ?? new();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn($"Could not read recent.json yet: {ex.Message}");
+            locked = true;
         }
         catch (Exception ex)
         {
             Log.Warn($"Could not read recent.json: {ex.Message}");
             try { File.Copy(FilePath, FilePath + ".bad", true); } catch { }
-            loaded = new();
         }
-        // A hand-edited or damaged file can hold null entries, duplicates or nonsense counts.
+        return new();
+    }
+
+    /// <summary>A hand-edited or damaged file can hold null entries, duplicates or nonsense counts.</summary>
+    private static List<RecentItem> Clean(IEnumerable<RecentItem?> items)
+    {
         var merged = new Dictionary<string, RecentItem>(StringComparer.OrdinalIgnoreCase);
-        foreach (var i in loaded)
+        foreach (var i in items)
         {
             if (i == null || string.IsNullOrWhiteSpace(i.Path)) continue;
             i.Name ??= "";
@@ -51,7 +96,7 @@ internal sealed class RecentPrograms
             }
             else merged[i.Path] = i;
         }
-        lock (_gate) _items = merged.Values.ToList();
+        return merged.Values.ToList();
     }
 
     public int CountFor(string path)
@@ -67,6 +112,7 @@ internal sealed class RecentPrograms
     public void Record(AppEntry entry)
     {
         if (!entry.CanPin) return; // settings pages, files and typed commands are no programs
+        LoadLate();
         lock (_gate)
         {
             var item = _items.FirstOrDefault(i => string.Equals(i.Path, entry.Path, StringComparison.OrdinalIgnoreCase));
@@ -86,6 +132,7 @@ internal sealed class RecentPrograms
 
     public void Remove(string path)
     {
+        LoadLate();
         lock (_gate)
             _items.RemoveAll(i => string.Equals(i.Path, path, StringComparison.OrdinalIgnoreCase));
         SaveAsync();
@@ -94,6 +141,7 @@ internal sealed class RecentPrograms
     /// <summary>Most frequently and recently used items, excluding the given paths.</summary>
     public List<RecentItem> Top(int n, ISet<string> exclude)
     {
+        LoadLate();
         lock (_gate)
         {
             return _items
@@ -121,6 +169,11 @@ internal sealed class RecentPrograms
         long seq;
         lock (_gate)
         {
+            if (_unread)
+            {
+                _unsaved = true; // LoadLate writes it, together with what the file holds
+                return;
+            }
             json = JsonSerializer.Serialize(_items, new JsonSerializerOptions { WriteIndented = true });
             seq = ++_saveSeq;
         }

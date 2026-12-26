@@ -644,6 +644,7 @@ public partial class SettingsWindow : Window
         SearchHint.Visibility = SearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (_pages.Length == 0) return;
         if (SearchBox.Text.Trim().Length > 0) BuildSearchResults(SearchBox.Text.Trim());
+        else SearchResults.Children.Clear(); // or Enter in the empty box would open the first result of the last search
         ShowPage(Nav.SelectedIndex);
     }
 
@@ -714,6 +715,13 @@ public partial class SettingsWindow : Window
 
     private void JumpTo(int page, SettingRow row)
     {
+        // The rows built in code (right column items, your own folders) are made anew by Undo, a reset or a change
+        // from the Start menu; a result listed before that still points at the old row, which is no longer on the page.
+        if (!AllRows().Any(r => ReferenceEquals(r.Row, row)))
+        {
+            var again = AllRows().FirstOrDefault(r => r.Page == page && r.Row.Title == row.Title && r.Row.Description == row.Description).Row;
+            if (again != null) row = again;
+        }
         GoToPage(page);
         ClearHighlight();
         row.IsHighlighted = true;
@@ -1241,7 +1249,13 @@ public partial class SettingsWindow : Window
         {
             UpdateDependents();
             var now = Snap();
-            if (now == _lastSaved) { UpdateUndoState(); return true; }
+            if (now == _lastSaved)
+            {
+                // The change that couldn't be saved was taken back by hand: nothing is waiting any more.
+                if (_problem != null) { _problem = null; UpdateInfoBar(); }
+                UpdateUndoState();
+                return true;
+            }
             var problem = Validate(_settings);
             if (problem != null)
             {
@@ -1418,8 +1432,12 @@ public partial class SettingsWindow : Window
     private void SaveLoaded(string status)
     {
         Rebind();
+        string saved = _lastSaved;
         _lastSaved = ""; // force a save even if the text happens to match
         if (Commit()) SetStatus(status); // PushHistory ignores the "" marker, so this adds no undo step
+        // Not saved (the file is locked, say): the marker must not stay. With it the next change would get no undo
+        // step, and nothing could be compared with the last saved state any more.
+        else if (_lastSaved.Length == 0) _lastSaved = saved;
         UpdateUndoState();
     }
 
@@ -1871,8 +1889,10 @@ public partial class SettingsWindow : Window
         sb.AppendLine($"EzShell {AppVersion()}");
         sb.AppendLine($"Windows: {windows}");
         sb.AppendLine($".NET: {Environment.Version}");
-        sb.AppendLine($"Classic Start menu: {On(sm.Enabled)} (Windows key opens: {sm.WinKeyOpens}, Start button opens: {sm.StartButtonOpens}, colors: {sm.Skin}, theme: {sm.Theme}, size: {sm.Size}, animations {On(sm.Animations)}, translucency {On(sm.UseTranslucency)}, search in files {On(sm.SearchIncludesFiles)}, commands {On(sm.SearchRunsCommands)}, recent files {On(sm.ShowRecentFiles)}, highlight new programs {On(sm.HighlightNewPrograms)})");
-        sb.AppendLine($"Taskbar style: {tb.Appearance}, scroll for volume: {tb.WheelVolume}, middle-click mute: {On(tb.MiddleClickMute)}, hide for maximized windows: {On(tb.AutoHideWhenMaximized)}");
+        sb.AppendLine($"Classic Start menu: {On(sm.Enabled)} (Windows key opens: {sm.WinKeyOpens}, Start button opens: {sm.StartButtonOpens}, Shift opens Windows Start {On(sm.ShiftOpensWindowsStart)}, colors: {sm.Skin}, theme: {sm.Theme}, size: {sm.Size}, animations {On(sm.Animations)}, translucency {On(sm.UseTranslucency)}, search in settings {On(sm.SearchIncludesSettings)}, files {On(sm.SearchIncludesFiles)}, commands {On(sm.SearchRunsCommands)}, recent files {On(sm.ShowRecentFiles)}, highlight new programs {On(sm.HighlightNewPrograms)})");
+        sb.AppendLine($"Start menu shows: search box {On(sm.ShowSearchBox)}, pinned {On(sm.ShowPinned)} ({sm.PinnedItems.Count}), recent programs {On(sm.ShowRecentPrograms)} ({sm.RecentProgramsCount}), All Programs {On(sm.ShowAllPrograms)} (folders first {On(sm.AllProgramsFoldersFirst)}), account {On(sm.ShowUserHeader)}, power button {On(sm.ShowPowerButton)} ({sm.PowerButtonAction}), EzShell settings link {On(sm.ShowEzShellSettingsLink)}, own folders: {sm.CustomFolders.Count}");
+        sb.AppendLine($"Start menu look: large icons {On(sm.LargeIcons)}, submenus on hover {On(sm.OpenSubmenusOnHover)}, accent color {On(sm.UseAccentColor)}, custom colors {sm.CustomBackgroundColor} / {sm.CustomTextColor} / {sm.CustomHighlightColor}");
+        sb.AppendLine($"Taskbar style: {tb.Appearance} (tint {tb.TintColor}), scroll for volume: {tb.WheelVolume}, middle-click mute: {On(tb.MiddleClickMute)}, hide for maximized windows: {On(tb.AutoHideWhenMaximized)}");
         sb.AppendLine($"Explorer page: classic context menu {Tri(ex.ClassicContextMenu)}, hide Home {Tri(ex.HideHomeInNavPane)}, hide Gallery {Tri(ex.HideGalleryInNavPane)}, no web search {Tri(ex.DisableWebSearchInStart)}, classic Alt+Tab {Tri(ex.ClassicAltTab)}, last used window {Tri(ex.LastActiveClick)}{(TweakEngine.ClassicMenuIncomplete() ? "; classic context menu: first class only" : "")}");
         sb.AppendLine($"Language: {L.Current}, run at startup: {On(g.RunAtStartup)}, tray icon: {On(g.ShowTrayIcon)}, trim memory: {On(g.TrimMemoryWhenIdle)}");
         sb.AppendLine($"Respond to automated input: {On(g.AcceptAutomatedInput)}");

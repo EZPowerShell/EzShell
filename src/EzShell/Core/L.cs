@@ -86,6 +86,7 @@ internal static class L
         {
             Translate(root, Settings.SettingRow.TitleProperty);
             Translate(root, Settings.SettingRow.DescriptionProperty);
+            Translate(root, Settings.SettingRow.MayNotWorkNoteProperty);
         }
         foreach (var child in LogicalTreeHelper.GetChildren(root))
             if (child is DependencyObject d) Apply(d);

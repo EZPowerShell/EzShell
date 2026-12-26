@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 
 namespace EzShell.Core;
@@ -21,6 +22,9 @@ public static class Log
     [Conditional("DEBUG")]
     public static void Debug(string message) => Write("DEBUG", message);
 
+    /// <summary>The same in every region: not the user's calendar (a Thai PC would write the year 2569) or time separator.</summary>
+    internal static string Stamp(DateTime time) => time.ToString("yyyy-MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture);
+
     private static void Write(string level, string message)
     {
         try
@@ -34,7 +38,7 @@ public static class Log
                     File.Move(FilePath, FilePath + ".old", overwrite: true);
                     _size = 0;
                 }
-                var line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} [{level}] {message}{Environment.NewLine}";
+                var line = $"{Stamp(DateTime.Now)} [{level}] {message}{Environment.NewLine}";
                 File.AppendAllText(FilePath, line);
                 _size += line.Length + 8; // close enough (UTF-8 may be a bit larger for non-ASCII)
             }

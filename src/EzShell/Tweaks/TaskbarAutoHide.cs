@@ -101,13 +101,13 @@ public sealed class TaskbarAutoHide : IDisposable
             return;
         }
         StopWatching();
-        if (File.Exists(MarkerPath))
-        {
-            // Just turned off, or left over from a crash. Keep listening for a taskbar until it is put back.
-            CreateMessageWindow();
-            QueueApply(force: true);
-        }
-        else DestroyMessageWindow();
+        // Off before, and nothing to put back. The window is there for as long as a change can still be on its way.
+        if (_msgWindow == null && !File.Exists(MarkerPath)) return;
+        // Just turned off, or left over from a crash. Keep listening for a taskbar until it is put back. Also without
+        // the file: a change that has just started writes it a moment later, and this one comes after it. When
+        // nothing is left to put back, the window goes (see QueueApply).
+        CreateMessageWindow();
+        QueueApply(force: true);
     }
 
     private void StopWatching()

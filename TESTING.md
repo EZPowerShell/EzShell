@@ -114,7 +114,7 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] Opens from the tray icon, from the **EzShell Settings** shortcut, and from the **EzShell settings** link at the bottom of the classic Start menu.
 - [ ] Every page opens without errors; light and dark themes both look right.
 - [ ] Every option has an on/off control or a choice.
-- [ ] The five Explorer switches show what Windows has now each time you open the window.
+- [ ] The six Explorer switches show what Windows has now each time you open the window.
 - [ ] Changes apply by themselves about half a second after you change something (no Apply button), and the window never freezes.
 - [ ] **Undo** (and **Ctrl+Z**) steps back through your changes; **Revert all** goes back to how things were when you opened the window.
 - [ ] Settings that need it show an **Explorer restart** badge, and the **Restart Explorer now** button works (the taskbar comes back).
