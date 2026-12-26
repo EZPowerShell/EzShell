@@ -48,6 +48,36 @@ internal static class MenuPlacementTests
     }
 
     [Test]
+    public static void Leaves_room_for_a_hidden_taskbar_on_every_edge()
+    {
+        // Two pixels of a hidden taskbar stay on the screen.
+        RECT start = Rect(700, 1078, 748, 1126);
+        Opens((700, 1032 - H, W, H), Screen, Rect(0, 1078, 1920, 1126), start);
+        Opens((700, 0, W, 1032), Screen, Rect(0, 1078, 1920, 1126), start, h: 1200);
+        Opens((700, 48, W, H), Screen, Rect(0, -46, 1920, 2), Rect(700, -46, 748, 2));
+        Opens((48, 0, W, H), Screen, Rect(-46, 0, 2, 1080), Rect(-46, 0, 2, 48));
+        Opens((48, 1080 - H, W, H), Screen, Rect(-46, 0, 2, 1080), Rect(-46, 1032, 2, 1080)); // still level with Start
+        Opens((1872 - W, 0, W, H), Screen, Rect(1918, 0, 1966, 1080), Rect(1918, 0, 1966, 48));
+    }
+
+    [Test]
+    public static void Opens_in_the_same_place_while_the_taskbar_slides()
+    {
+        for (int top = 1032; top <= 1080; top += 8)
+            Opens((700, 1032 - H, W, H), Screen, Rect(0, top, 1920, top + 48), Rect(700, top, 748, top + 48));
+    }
+
+    [Test]
+    public static void Leaves_room_for_a_hidden_taskbar_on_another_monitor()
+    {
+        RECT above = Rect(-300, -1440, 2260, 0); // its bottom edge is the main screen's top edge
+        Opens((900, -48 - H, W, H), above, Rect(-300, -2, 2260, 46), Rect(900, -2, 948, 46), above);
+        RECT left = Rect(-1920, 200, 0, 1280);
+        Opens((-1872, 200, W, H), left, Rect(-1966, 200, -1918, 1280), Rect(-1966, 200, -1918, 248), left);
+        Opens((-48 - W, 200, W, H), left, Rect(-2, 200, 46, 1280), Rect(-2, 200, 46, 248), left);
+    }
+
+    [Test]
     public static void On_a_monitor_left_of_the_main_one() =>
         Opens((-1920, 1032 - H, W, H), Rect(-1920, 0, 0, 1032), Rect(-1920, 1032, 0, 1080), Rect(-1920, 1032, -1872, 1080), Rect(-1920, 0, 0, 1080));
 }

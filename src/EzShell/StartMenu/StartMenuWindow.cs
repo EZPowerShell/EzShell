@@ -652,7 +652,7 @@ internal sealed class StartMenuWindow : Window
 
             // The locator falls back to the primary taskbar when the clicked monitor has none: its
             // Start button and edge say nothing about this monitor, so do not place relative to it.
-            if (tb is TaskbarInfo other && MonitorFromWindow(other.Hwnd, MONITOR_DEFAULTTONEAREST) != mon) tb = null;
+            if (tb is TaskbarInfo other && StartButtonLocator.MonitorOf(other) != mon) tb = null;
 
             RECT? bar = null;
             if (tb is TaskbarInfo info && GetWindowRect(info.Hwnd, out var br)) bar = br;
@@ -672,7 +672,7 @@ internal sealed class StartMenuWindow : Window
     private IntPtr TargetMonitor(TaskbarInfo? tb)
     {
         if (_anchorPoint is POINT p) return MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
-        if (tb is TaskbarInfo t) return MonitorFromWindow(t.Hwnd, MONITOR_DEFAULTTONEAREST);
+        if (tb is TaskbarInfo t) return StartButtonLocator.MonitorOf(t);
         IntPtr tray = FindWindow("Shell_TrayWnd", null);
         return tray != IntPtr.Zero ? MonitorFromWindow(tray, MONITOR_DEFAULTTOPRIMARY)
                                    : MonitorFromPoint(new POINT(0, 0), MONITOR_DEFAULTTOPRIMARY);

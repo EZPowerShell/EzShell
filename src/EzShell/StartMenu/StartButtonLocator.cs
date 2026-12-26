@@ -681,11 +681,27 @@ internal sealed class StartButtonLocator : IDisposable
         {
             IntPtr mon = MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
             foreach (var b in bars)
-                if (MonitorFromWindow(b.Hwnd, MONITOR_DEFAULTTONEAREST) == mon) return WithUsableRect(b, pt);
+                if (MonitorOf(b) == mon) return WithUsableRect(b, pt);
         }
         foreach (var b in bars)
             if (b.IsPrimary) return WithUsableRect(b, pt);
         return null;
+    }
+
+    /// <summary>
+    /// The monitor a taskbar belongs to. While it is hidden, almost all of its window lies past the edge of the screen,
+    /// and with another monitor there Windows would name that one. The primary taskbar is the one a key press opens
+    /// the menu at; the others only matter when clicked, and then they are on their screen.
+    /// </summary>
+    public static IntPtr MonitorOf(TaskbarInfo b)
+    {
+        if (b.IsPrimary && GetWindowRect(b.Hwnd, out var r))
+        {
+            IntPtr primary = MonitorFromPoint(new POINT(0, 0), MONITOR_DEFAULTTOPRIMARY);
+            if (TryGetMonitorInfo(primary, out var mi) && mi.rcMonitor is var m
+                && r.Left < m.Right && r.Right > m.Left && r.Top < m.Bottom && r.Bottom > m.Top) return primary;
+        }
+        return MonitorFromWindow(b.Hwnd, MONITOR_DEFAULTTONEAREST);
     }
 
     /// <summary>
