@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -114,8 +115,10 @@ public sealed class ValueSnap
         var v = new ValueSnap { Name = name, Kind = kind.ToString() };
         switch (kind)
         {
-            case RegistryValueKind.DWord: v.Data = Convert.ToInt32(data).ToString(); break;
-            case RegistryValueKind.QWord: v.Data = Convert.ToInt64(data).ToString(); break;
+            // The same in every country: Windows hands out a large DWORD as a number below zero, and some countries
+            // write the minus sign their own way. Read in another one, the value couldn't be put back.
+            case RegistryValueKind.DWord: v.Data = Convert.ToInt32(data).ToString(CultureInfo.InvariantCulture); break;
+            case RegistryValueKind.QWord: v.Data = Convert.ToInt64(data).ToString(CultureInfo.InvariantCulture); break;
             case RegistryValueKind.MultiString: v.Multi = data as string[] ?? Array.Empty<string>(); break;
             case RegistryValueKind.Binary:
             case RegistryValueKind.None:
@@ -129,13 +132,21 @@ public sealed class ValueSnap
 
     internal object ToData() => ValueKind switch
     {
-        RegistryValueKind.DWord => int.Parse(Data ?? "0"),
-        RegistryValueKind.QWord => long.Parse(Data ?? "0"),
+        RegistryValueKind.DWord => checked((int)Number(Data)),
+        RegistryValueKind.QWord => Number(Data),
         RegistryValueKind.MultiString => Multi ?? Array.Empty<string>(),
         RegistryValueKind.Binary or RegistryValueKind.None or RegistryValueKind.Unknown =>
             Convert.FromBase64String(Data ?? ""),
         _ => Data ?? "",
     };
+
+    /// <summary>
+    /// A saved whole number. Older versions wrote one below zero the way the country of that moment does: with
+    /// U+2212 for the minus sign, or with a mark for the reading direction before it.
+    /// </summary>
+    private static long Number(string? text) =>
+        long.Parse((text ?? "0").Replace('\u2212', '-').Replace("\u200E", "").Replace("\u200F", "").Replace("\u061C", ""),
+            NumberStyles.Integer, CultureInfo.InvariantCulture);
 }
 
 public sealed class KeySnap

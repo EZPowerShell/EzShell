@@ -77,6 +77,7 @@ var
   OldFiles: TStringList;     // the .dll files of that copy
   SetAside: TStringList;     // its files that are in OldVersionDir now
   Installed, RestoreFailed: Boolean;
+  WasRunning: Boolean;       // a copy was running before Setup asked it to quit
 
 function OpenEvent(Access: LongWord; Inherit: BOOL; Name: String): THandle;
   external 'OpenEventW@kernel32.dll stdcall setuponly';
@@ -347,6 +348,10 @@ begin
     Result := OtherProgramMessage(Other);
     Exit;
   end;
+  // Before anything is asked to quit: only a copy that was running is started again if Setup fails or is canceled.
+  // The files too: a copy as administrator hides its mutex, and the builds named ShellRevive had another one.
+  WasRunning := CheckForMutexes('Local\EzShell.SingleInstance') or IsLocked(ExpandConstant('{app}\{#MyAppExe}'))
+    or IsLocked(AddBackslash(OldNameDir) + 'ShellRevive.exe');
   if not UndoCutOffUpdate then
   begin
     Result := 'The last update of EzShell was cut off, and another program is using one of its files. ' +
@@ -403,6 +408,7 @@ begin
 end;
 
 // An update that failed or was canceled has closed the running copy: start it again, or the classic menu is gone.
+// Not a copy that wasn't running: whoever had closed EzShell doesn't want it back because Setup was canceled.
 // (A portable copy that CloseCopyElsewhere closed is not: Setup doesn't know where it is.)
 procedure DeinitializeSetup();
 var
@@ -410,7 +416,7 @@ var
 begin
   if Installed then Exit;
   PutOldVersionBack;
-  if ExistingExe <> '' then
+  if WasRunning and (ExistingExe <> '') then
     Exec(ExistingExe, '', '', SW_SHOW, ewNoWait, ResultCode);
 end;
 
