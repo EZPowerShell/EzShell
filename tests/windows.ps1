@@ -399,7 +399,7 @@ Check 'A program lists the files opened with it, and still starts when clicked' 
         # The same list with the keyboard only.
         & $notepad | Stop-Process; [Input]::Move(5, 5); Start-Sleep 1
         $m = Open-Menu; Start-Sleep 1
-        $lit = { "$((Rows $m | Where-Object Selected).Name)" }
+        $lit = { "$(Rows $m | Where-Object Selected | ForEach-Object Name)" }
         foreach ($i in 1..15) { if ((& $lit) -match '^Notepad') { break }; [Input]::Tap($VK.Down); Start-Sleep -Milliseconds 150 }
         Assert ((& $lit) -match '^Notepad') "Down did not reach Notepad, but '$(& $lit)'"
         $focus = { [System.Windows.Automation.AutomationElement]::FocusedElement.Current.Name }
@@ -620,7 +620,7 @@ Check 'The menu leaves room for a taskbar that hides itself' {
 Check 'Every settings page opens' {
     CloseMenu
     Assert ((Run-App '--settings') -eq 0) 'second copy reported an error'
-    $script:win = WaitFor { Window 'EzShell*' } 15 'the settings window'
+    $script:win = WaitFor { Window '*EzShell*' } 15 'the settings window'
     Start-Sleep 1
     foreach ($n in 1..6) {
         [Input]::Down(0x11); [Input]::Tap(0x30 + $n); [Input]::Up(0x11)
@@ -699,7 +699,7 @@ function Set-Language([string] $From, [string] $To) {
     $json.Replace("`"Language`": `"$From`"", "`"Language`": `"$To`"") | Set-Content "$Data\settings.json"
     $indexed = [regex]::Matches((Log-Text), 'App index:').Count
     Start-Process $Exe -ArgumentList '--settings'
-    $script:win = WaitFor { Window 'EzShell*' } 30 'the settings window'
+    $script:win = WaitFor { Window '*EzShell*' } 30 'the settings window'
     WaitFor { [regex]::Matches((Log-Text), 'App index:').Count -gt $indexed } 20 'the app index' | Out-Null
     Start-Sleep 1
 }
@@ -743,14 +743,14 @@ Check 'Choosing a language offers a restart, which shows it' {
         $box.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand(); Start-Sleep 1
         $items = $box.FindAll('Descendants', [System.Windows.Automation.PropertyCondition]::new($is::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem))
         Write-Host "      languages: $(($items | ForEach-Object { $_.Current.Name }) -join ', ')"
-        $items | Where-Object { $_.Current.Name -match 'Deutsch|Label = Deutsch' } | Select-Object -First 1 | ForEach-Object {
+        $items | Where-Object { $_.Current.Name -eq 'Deutsch' } | Select-Object -First 1 | ForEach-Object {
             $_.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() }
         $box.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse()
         $button = WaitFor { & $find $win 'Restart EzShell' } 5 'the restart button'
         Shot '06-restart-button'
         $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
         WaitFor { $now = @(App-Process); $now.Count -eq 1 -and $now[0].Id -ne $old } 30 'one new copy instead of the old one' | Out-Null
-        $script:win = WaitFor { Window 'EzShell*' } 30 'the settings window of the new copy'
+        $script:win = WaitFor { Window '*EzShell*' } 30 'the settings window of the new copy'
         Start-Sleep 2
         Shot '06-restarted'
         Assert (& $find $win 'Sprache') 'the new copy does not show Settings in German'
@@ -761,7 +761,7 @@ Check 'Choosing a language offers a restart, which shows it' {
     }
 }
 
-Check 'Settings in dark mode, French and Spanish (pictures to look at)' {
+Check 'Settings in dark mode, French and Spanish' {
     $theme = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
     $was = RegValue $theme 'AppsUseLightTheme'
     $pages = {
@@ -772,9 +772,22 @@ Check 'Settings in dark mode, French and Spanish (pictures to look at)' {
     Set-ItemProperty $theme AppsUseLightTheme 0 -Type DWord
     try {
         Set-Language '' 'fr'
+        [Input]::Down(0x11); [Input]::Tap(0x32); [Input]::Up(0x11); Start-Sleep 1 # Ctrl+2: the longest page
+        $bar = $win.FindAll('Descendants', [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ScrollBar)) |
+            Where-Object { -not $_.Current.IsOffscreen -and $_.Current.BoundingRectangle.Height -gt 200 } | Select-Object -First 1
+        Assert $bar 'no scroll bar on the Start menu page'
+        $r = $bar.Current.BoundingRectangle
+        $image = [System.Drawing.Bitmap]::new([int]$r.Width, [int]$r.Height)
+        $g = [System.Drawing.Graphics]::FromImage($image); $g.CopyFromScreen([int]$r.X, [int]$r.Y, 0, 0, $image.Size); $g.Dispose()
+        $light = foreach ($y in 0..([int]$r.Height - 1)) { $image.GetPixel([int]($r.Width / 2), $y).GetBrightness() }
+        $image.Dispose()
+        $range = $light | Measure-Object -Minimum -Maximum
+        Write-Host "      dark scroll bar: brightness $($range.Minimum) (track) to $($range.Maximum) (thumb)"
         & $pages 'dark-french'
         Set-Language 'fr' 'es'
         & $pages 'dark-spanish'
+        Assert ($range.Minimum -lt 0.3) 'the scroll bar has a light track in dark mode'
+        Assert ($range.Maximum - $range.Minimum -gt 0.15) 'the thumb of the scroll bar can hardly be seen in dark mode'
     } finally {
         if ($null -eq $was) { Remove-ItemProperty $theme AppsUseLightTheme } else { Set-ItemProperty $theme AppsUseLightTheme $was -Type DWord }
         $now = if ((Get-Content "$Data\settings.json" -Raw) -match '"Language": "(\w*)"') { $Matches[1] }
