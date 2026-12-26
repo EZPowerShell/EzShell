@@ -175,7 +175,7 @@ function CloseMenu {
     foreach ($i in 1..3) { if (-not (Window 'Start*')) { return }; [Input]::Tap(0x1B); Start-Sleep -Milliseconds 400 }
     WaitFor { -not (Window 'Start*') } 3 'the menu to close' | Out-Null
 }
-$VK = @{ Win = 0x5B; Esc = 0x1B; Down = 0x28; Enter = 0x0D; E = 0x45 }
+$VK = @{ Win = 0x5B; Esc = 0x1B; Down = 0x28; Left = 0x25; Right = 0x27; Home = 0x24; End = 0x23; Enter = 0x0D; E = 0x45 }
 
 # ---------- a value some other tool set, which EzShell must never touch unasked ----------
 # Not New-Item -Force: that empties a registry key that is already there.
@@ -371,8 +371,11 @@ Check 'Dragging a program from All Programs pins it' {
 
 Check 'A program lists the files opened with it, and still starts when clicked' {
     $doc = "$([Environment]::GetFolderPath('MyDocuments'))\Recent giraffe.txt"
+    $other = $doc -replace 'giraffe', 'zebra'
     'spots' | Set-Content $doc
+    'stripes' | Set-Content $other
     $notepad = { Get-Process notepad -ErrorAction SilentlyContinue }
+    Start-Process notepad $other; Start-Sleep 3
     Start-Process notepad $doc; Start-Sleep 3
     # From the menu, so that it becomes a recent program.
     $m = Search-Menu 'notepad'; [Input]::Tap($VK.Enter)
@@ -392,6 +395,23 @@ Check 'A program lists the files opened with it, and still starts when clicked' 
         $started = @(& $notepad).Count
         Assert ($started -eq 1) "clicking Notepad with its list open started it $started times"
         Assert $file 'pointing at Notepad did not list the file'
+
+        # The same list with the keyboard only.
+        & $notepad | Stop-Process; [Input]::Move(5, 5); Start-Sleep 1
+        $m = Open-Menu; Start-Sleep 1
+        $lit = { "$((Rows $m | Where-Object Selected).Name)" }
+        foreach ($i in 1..15) { if ((& $lit) -match '^Notepad') { break }; [Input]::Tap($VK.Down); Start-Sleep -Milliseconds 150 }
+        Assert ((& $lit) -match '^Notepad') "Down did not reach Notepad, but '$(& $lit)'"
+        $focus = { [System.Windows.Automation.AutomationElement]::FocusedElement.Current.Name }
+        $at = [ordered]@{}
+        foreach ($key in 'Right', 'End', 'Home', 'Left') { [Input]::Tap($VK[$key]); Start-Sleep -Milliseconds 700; $at[$key] = & $focus; Shot "02-recent-files-$key" }
+        Write-Host "      focus after each key: $(($at.GetEnumerator() | ForEach-Object { "$($_.Key) = '$($_.Value)'" }) -join ', ')"
+        Assert ($at.Right -like 'Recent *') "Right did not go into the list"
+        Assert ($at.End -ne $at.Right -and $at.End) 'End did not go to the last file'
+        Assert ($at.Home -eq $at.Right) 'Home did not go back to the first file'
+        Assert ($at.Left -notlike 'Recent *') 'Left did not leave the list'
+        Assert (Window 'Start*') 'Left closed the whole menu'
+        Assert ((& $lit) -match '^Notepad') "after Left '$(& $lit)' is highlighted"
     } finally { & $notepad | Stop-Process; [Input]::Move(5, 5); CloseMenu }
 }
 
@@ -570,6 +590,33 @@ Check 'The Start button works with an auto-hide taskbar over a maximized window'
     Assert (-not $full -and -not $fullHidden) 'a click in a full-screen window opened the menu'
 }
 
+Check 'The menu leaves room for a taskbar that hides itself' {
+    # Opened with the Win key the taskbar is still hidden; it slides in once the pointer reaches the edge.
+    $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $height = [Taskbar]::Shown
+    [Taskbar]::AutoHide($true); Start-Sleep 3
+    $p = Start-TestWindow 'ordinary'
+    try {
+        $w = Wait-TestWindow 'ordinary'
+        [Input]::Move(300, 200); Start-Sleep 1
+        [Taskbar]::Focus($w); Start-Sleep 2
+        $hidden = [Taskbar]::Shown
+        $r = (Open-Menu).Current.BoundingRectangle
+        foreach ($i in 40, 20, 8, 3, 1, 0) { [Input]::Move($bounds.Width - 300, $bounds.Height - 1 - $i); Start-Sleep -Milliseconds 30 }
+        Start-Sleep 2
+        $shown = [Taskbar]::Shown
+        Shot '05-menu-over-auto-hide'
+        Write-Host "      taskbar: $height px, hidden $hidden px, with the pointer at the edge $shown px; the menu ends $($bounds.Height - $r.Bottom) px above the edge"
+        Assert ($hidden -lt $height) 'the taskbar did not hide'
+        Assert ($bounds.Height - $r.Bottom -ge $height) 'the taskbar covers the bottom of the menu'
+    } finally {
+        CloseMenu
+        $p.Kill(); $p.WaitForExit()
+        [Input]::Move(300, 200)
+        [Taskbar]::AutoHide($false); Start-Sleep 2
+    }
+}
+
 Check 'Every settings page opens' {
     CloseMenu
     Assert ((Run-App '--settings') -eq 0) 'second copy reported an error'
@@ -680,6 +727,59 @@ Check 'Every settings page and the menu are shown in German' {
         CloseMenu
         Assert ($found -contains $german['Display settings']) "searching for brightness in German found: $($found -join ', ')"
     } finally { Set-Language 'de' '' }
+}
+
+Check 'Choosing a language offers a restart, which shows it' {
+    $is = [System.Windows.Automation.AutomationElement]
+    $find = { param($Root, $Name) $Root.FindFirst('Descendants', [System.Windows.Automation.PropertyCondition]::new($is::NameProperty, $Name)) }
+    [Input]::Down(0x11); [Input]::Tap(0x35); [Input]::Up(0x11); Start-Sleep 1 # Ctrl+5: Advanced
+    $old = (App-Process).Id
+    try {
+        Assert (-not (& $find $win 'Restart EzShell')) 'the restart button is there before anything changed'
+        $box = $win.FindFirst('Descendants', [System.Windows.Automation.AndCondition]::new(
+            [System.Windows.Automation.PropertyCondition]::new($is::NameProperty, 'Language'),
+            [System.Windows.Automation.PropertyCondition]::new($is::ControlTypeProperty, [System.Windows.Automation.ControlType]::ComboBox)))
+        Assert $box 'no language list'
+        $box.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand(); Start-Sleep 1
+        $items = $box.FindAll('Descendants', [System.Windows.Automation.PropertyCondition]::new($is::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem))
+        Write-Host "      languages: $(($items | ForEach-Object { $_.Current.Name }) -join ', ')"
+        $items | Where-Object { $_.Current.Name -match 'Deutsch|Label = Deutsch' } | Select-Object -First 1 | ForEach-Object {
+            $_.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() }
+        $box.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse()
+        $button = WaitFor { & $find $win 'Restart EzShell' } 5 'the restart button'
+        Shot '06-restart-button'
+        $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        WaitFor { $now = @(App-Process); $now.Count -eq 1 -and $now[0].Id -ne $old } 30 'one new copy instead of the old one' | Out-Null
+        $script:win = WaitFor { Window 'EzShell*' } 30 'the settings window of the new copy'
+        Start-Sleep 2
+        Shot '06-restarted'
+        Assert (& $find $win 'Sprache') 'the new copy does not show Settings in German'
+        Open-Menu | Out-Null
+        CloseMenu
+    } finally {
+        if ((Get-Content "$Data\settings.json" -Raw) -match '"Language": "de"') { Set-Language 'de' '' }
+    }
+}
+
+Check 'Settings in dark mode, French and Spanish (pictures to look at)' {
+    $theme = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+    $was = RegValue $theme 'AppsUseLightTheme'
+    $pages = {
+        param([string] $Name)
+        foreach ($n in 1..6) { [Input]::Down(0x11); [Input]::Tap(0x30 + $n); [Input]::Up(0x11); Start-Sleep -Milliseconds 700; Shot "07-$Name-$n" }
+        Open-Menu | Out-Null; Shot "07-$Name-menu"; CloseMenu
+    }
+    Set-ItemProperty $theme AppsUseLightTheme 0 -Type DWord
+    try {
+        Set-Language '' 'fr'
+        & $pages 'dark-french'
+        Set-Language 'fr' 'es'
+        & $pages 'dark-spanish'
+    } finally {
+        if ($null -eq $was) { Remove-ItemProperty $theme AppsUseLightTheme } else { Set-ItemProperty $theme AppsUseLightTheme $was -Type DWord }
+        $now = if ((Get-Content "$Data\settings.json" -Raw) -match '"Language": "(\w*)"') { $Matches[1] }
+        if ($now) { Set-Language $now '' }
+    }
 }
 
 Check 'Update over a running copy keeps settings and restarts' {
