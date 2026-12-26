@@ -45,6 +45,18 @@ public class SettingRow : ContentControl
     public static readonly DependencyProperty IsHighlightedProperty =
         DependencyProperty.Register(nameof(IsHighlighted), typeof(bool), typeof(SettingRow), new PropertyMetadata(false));
 
+    /// <summary>
+    /// A drop-down with long choices (some translations of "Which versions to get") would take the whole row and leave
+    /// the text a word or two per line. Cap it at a bit over half the row; its own text is then trimmed, and the open
+    /// list still shows every choice in full.
+    /// </summary>
+    protected override Size MeasureOverride(Size constraint)
+    {
+        if (Content is ComboBox box && !double.IsInfinity(constraint.Width))
+            box.MaxWidth = constraint.Width * 0.55;
+        return base.MeasureOverride(constraint);
+    }
+
     protected override void OnContentChanged(object oldContent, object newContent)
     {
         base.OnContentChanged(oldContent, newContent);

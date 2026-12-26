@@ -1,3 +1,4 @@
+using EzShell.Core;
 using EzShell.StartMenu;
 
 namespace EzShell.Tests;
@@ -32,6 +33,20 @@ internal static class MenuStateTests
         var known = Known("a");
         NewPrograms.Merge(ref known!, Enumerable.Range(0, NewPrograms.MaxAtOnce + 1).Select(i => "p" + i), Now);
         Check.Equal(false, known.Values.Any(v => v != null));
+    }
+
+    [Test]
+    public static void An_empty_list_only_asks_to_pin_what_is_in_sight()
+    {
+        static string Hint(bool pinned, bool recent, bool all, int count = 10) => PinList.EmptyHint(new StartMenuSettings
+            { ShowPinned = pinned, ShowRecentPrograms = recent, RecentProgramsCount = count, ShowAllPrograms = all });
+
+        Check.Equal("", Hint(pinned: true, recent: false, all: false), "no program to right-click");
+        Check.Equal("", Hint(pinned: true, recent: true, all: false, count: 0), "zero recent programs is the same as none");
+        Check.Equal("", Hint(pinned: false, recent: false, all: true), "pins are hidden");
+        Check.True(Hint(pinned: true, recent: false, all: true).Contains("pin it here"), "All Programs has programs to pin");
+        Check.True(Hint(pinned: true, recent: true, all: true).Contains("in All Programs to pin"), "says where to find programs");
+        Check.True(!Hint(pinned: true, recent: true, all: false).Contains("pin"), "recent programs only");
     }
 
     [Test]

@@ -8,7 +8,8 @@ public static class SystemInfo
     /// <summary>Windows 11 24H2 (build 26100) and later ignore the value behind the classic Alt+Tab.</summary>
     public static bool HasClassicAltTab => Environment.OSVersion.Version.Build < 26100;
 
-    public static string Describe()
+    /// <param name="translate">For the screen. The log and the diagnostic info stay English.</param>
+    public static string Describe(bool translate = false)
     {
         try
         {
@@ -20,7 +21,7 @@ public static class SystemInfo
             object? ubr = key?.GetValue("UBR");
             if (int.TryParse(build, out int b) && b >= 22000) product = product.Replace("Windows 10", "Windows 11");
             return $"{product} {display} (build {build}.{ubr ?? 0}), {(Environment.Is64BitOperatingSystem ? "x64" : "x86")}, " +
-                   $"scale {GetScalePercent()}%";
+                   (translate ? L.F("scale {0}%", GetScalePercent()) : $"scale {GetScalePercent()}%");
         }
         catch (Exception ex)
         {

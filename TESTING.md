@@ -12,7 +12,7 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] The settings window opens after install, and the tray icon appears and looks sharp (not blurry).
 - [ ] Nothing about Windows changed just from installing: taskbar, right-click menus and Explorer look the same as before.
 - [ ] After installing and after every restart of EzShell or Windows, no Windows setting has changed by itself.
-- [ ] Sign out and back in: EzShell starts by itself (tray icon is there).
+- [ ] Sign out and back in: EzShell starts by itself (tray icon is there). Press Win at once and type: it reaches the search box. If not, attach the log.
 - [ ] Start EzShell again from the Start menu shortcut while it's already running: the settings window opens, and there's no second tray icon.
 - [ ] Run EzShell as administrator: it restarts with normal rights, and programs opened from the menu don't run as administrator. Start it twice quickly that way: one copy with normal rights remains.
 - [ ] Install a newer build over it: the old copy closes, the new one starts, and your settings are kept.
@@ -51,7 +51,7 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] Type a search, move the pointer over **Shut down** and press **Enter**: the first result opens.
 - [ ] Open a file of an unknown type from the search: Windows asks which program to use.
 - [ ] Open a program from the menu while another window is maximized: it comes to the front.
-- [ ] **All Programs** lists your apps with proper names ("Windows Tools", not raw file names); folders expand and collapse.
+- [ ] **All Programs** lists your apps with proper names ("Windows Tools", not raw file names); folders expand and collapse. The mouse wheel scrolls as far as you turn it, also with **One screen at a time** chosen in Windows.
 - [ ] Right-click an app: **Open**, **Run as administrator**, **Open file location**, **Pin**/**Unpin**. Reorder pins with **Move up**/**Move down**.
 - [ ] Recent programs fill up as you launch apps; **Remove from this list** works.
 - [ ] A pinned or recent program you open files with (Notepad, Word, Paint) shows an arrow. Pointing at it, clicking the arrow or pressing **Right** lists the files, and one opens in that program. Clicking the program itself while the list is open starts it.
@@ -60,7 +60,7 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] Install a program: it, its folder and **All Programs** are highlighted until you start it. Right after installing EzShell nothing is highlighted.
 - [ ] Right column links open the right places (Documents, Pictures, This PC, Control Panel, Settings, Run…).
 - [ ] An item set to **Menu** shows a submenu on hover; hovering another item closes it.
-- [ ] Keyboard: arrow keys move through the left column; **Tab** or **Right** moves to the right column; **Esc** closes a submenu, then the menu. **Home**, **End**, **Page Up** and **Page Down** work, and **Up** from the first item on the right reaches the account picture.
+- [ ] Keyboard: arrow keys move through the left column; **Tab** or **Right** moves to the right column; **Esc** closes a submenu, then the menu. In a list of recent files or a folder's submenu, **Left** goes back to the item it belongs to, and **Home** and **End** go to the first and last entry. **Home**, **End**, **Page Up** and **Page Down** work in the menu, and **Up** from the first item on the right reaches the account picture.
 - [ ] Power button: Sleep, Restart, Sign out, Lock and Shut down each work (save your work first). Try Sleep on a laptop with Modern Standby and on an older PC. With hibernation turned off, **Hibernate** isn't listed. With Windows' fast startup on, Shut down keeps it (Task Manager → Performance → CPU: the up time goes on counting after the next start).
 - [ ] Open a shortcut whose program is gone: a message appears and the menu still works.
 - [ ] Add a folder to your PATH, then open a terminal from the menu: it knows the folder.
@@ -68,7 +68,7 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] Clicking outside the menu, or switching apps, closes it.
 - [ ] Taskbar on the left, right and top of the screen, if your Windows offers it: the menu opens next to the Start button and stays on screen.
 - [ ] Two monitors (if you have them): the menu opens on the monitor you clicked, and icons are sharp on both.
-- [ ] Turn on taskbar auto-hide in Windows Settings: clicking Start still opens the classic menu, including over a maximized window, with and without a normal title bar. With the menu size **Large**, the Start button stays uncovered.
+- [ ] Turn on taskbar auto-hide in Windows Settings: clicking Start still opens the classic menu, including over a maximized window, with and without a normal title bar. With the menu size **Large**, the Start button stays uncovered. Opened with Win, the menu leaves a gap at the bottom, and moving the pointer to the edge brings the taskbar into that gap without covering the menu.
 - [ ] Open Windows Search (**Win+S**), with and without text in it, then click Start or press Win: Search closes, and you can type in the classic menu at once. The same with Windows' own Start (**Shift+Win**).
 - [ ] Swap the mouse buttons in Windows Settings: clicking Search and the first app next to Start still works, also when you move away quickly.
 - [ ] Restart the graphics driver (**Win+Ctrl+Shift+B**) and reconnect over Remote Desktop: the menu still draws.
@@ -112,7 +112,7 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 
 ## 6. Settings window
 - [ ] Opens from the tray icon, from the **EzShell Settings** shortcut, and from the **EzShell settings** link at the bottom of the classic Start menu.
-- [ ] Every page opens without errors; light and dark themes both look right.
+- [ ] Every page opens without errors; light and dark themes both look right, including the scroll bars. Maximized, switches stay near their labels.
 - [ ] Every option has an on/off control or a choice.
 - [ ] The six Explorer switches show what Windows has now each time you open the window.
 - [ ] Changes apply by themselves about half a second after you change something (no Apply button), and the window never freezes.
@@ -129,11 +129,11 @@ EzShell has been used and tested on a real Windows 11 PC, but this whole list ha
 - [ ] Put one wrong value in `settings.json` and start EzShell: only that setting resets.
 - [ ] Type `#12` as the tint, change another option and close: the option is saved and the tint is unchanged.
 - [ ] Delete `settings-window.json` and open Settings at 150 to 200% scaling: the whole window is on screen.
-- [ ] **Advanced → Language:** pick each one, then exit EzShell and start it again. The settings, the Start menu, the tray menu and messages are in that language, and no text is cut off. With **Same as Windows**, EzShell follows the Windows display language.
+- [ ] **Advanced → Language:** pick each one and click **Restart EzShell**, which only shows while the choice differs from the language in use. Settings opens again with one tray icon. The settings, the Start menu, the tray menu and messages are in that language, and no text is cut off. With **Same as Windows**, EzShell follows the Windows display language.
 - [ ] **Restore all Windows defaults** also undoes changes made by an older build of EzShell.
 - [ ] Close and reopen: the window remembers its size, position and last page. Unplug a second monitor: it still opens on screen.
 - [ ] Keyboard: **Tab** and the arrow keys move through the page list, **Ctrl+1** to **Ctrl+6** switch pages, **Esc** closes.
-- [ ] **About**: version and Windows build are shown; **Copy diagnostic info** copies text you can paste into a bug report.
+- [ ] **About**: version and Windows build are shown; **Copy diagnostic info** copies text you can paste into a bug report. `ezshell.log` shows your user folder as `%UserProfile%`.
 
 ## 7. Accessibility
 - [ ] Narrator (**Ctrl+Win+Enter**): press Win, then the arrow keys. Each row is read with its position, and folders say collapsed or expanded. Typing reads the top result.

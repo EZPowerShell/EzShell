@@ -238,6 +238,8 @@ internal sealed class StartMenuWindow : Window
         _iconsReleased = false;
 
         if (_hwnd == IntPtr.Zero) _hwnd = new WindowInteropHelper(this).EnsureHandle();
+        _ = SwitchKeyPressed(); // forget the click that opened the menu
+        bool focused;
         _showing = true;
         try
         {
@@ -249,7 +251,7 @@ internal sealed class StartMenuWindow : Window
             // No WPF Activate() first: its plain SetForegroundWindow is refused while another app has the
             // foreground, and a refused call flashes the caller, which slides an auto-hide taskbar in (and the
             // focus shuffle that follows used to close the menu again). ForceForeground uses ways that work.
-            ForceForeground();
+            focused = ForceForeground();
             FocusSearch();
             if (_settings.StartMenu.Animations) PlayOpenAnimation();
         }
@@ -261,29 +263,82 @@ internal sealed class StartMenuWindow : Window
         _shownInput = LastInputTime();
         _regrabs = 0;
         _visibilityChanged(IsVisible);
-        KeepFocus();
+        KeepFocus(focused);
     }
 
     /// <summary>
     /// Windows can move the focus on while the menu is opening, mostly because its Search or Start has just closed.
     /// OnDeactivated ignores that phase, so look a few times shortly after: a menu without the focus can't be typed in,
-    /// and Esc doesn't close it.
+    /// and Esc doesn't close it. If the menu could not get the focus at all, as can happen right after sign-in, keep
+    /// trying a little longer, unless the user goes to another window (see <see cref="MenuFocus"/>).
     /// </summary>
-    private async void KeepFocus()
+    /// <param name="focused">The menu got the focus when it opened.</param>
+    private async void KeepFocus(bool focused)
     {
         long opened = _shownTick;
-        foreach (int ms in new[] { 1, 100, 250 })
+        IntPtr last = GetForegroundWindow();
+        bool lastWasFlyout = IsWindowsFlyout(last);
+        for (int look = 0; look < MenuFocus.LookAfterMs.Length; look++)
         {
-            await Task.Delay(ms);
+            if (focused && look >= MenuFocus.LooksWithFocus) return;
+            await Task.Delay(MenuFocus.LookAfterMs[look]);
             if (!IsVisible || _hiding || _shownTick != opened) return;
-            if (GetForegroundWindow() == _hwnd) continue;
-            Log.Info("Another window has the focus right after the Start menu opened; taking it back");
-            bool taken = ForceForeground();
-            _shownInput = LastInputTime(); // the keys ForceForeground pressed are not user input
-            if (!taken) return;
+            IntPtr front = GetForegroundWindow();
+            if (front == _hwnd)
+            {
+                if (!focused) GotFocusLate();
+                continue;
+            }
+            if (focused)
+            {
+                Log.Info("Another window has the focus right after the Start menu opened; taking it back");
+                focused = ForceForeground();
+                if (focused) FocusSearch();
+            }
+            else
+            {
+                if (MenuFocus.UserWentElsewhere(SwitchKeyPressed(), front != last, lastWasFlyout, LastInputTime() != _shownInput))
+                {
+                    Log.Info("The Start menu never got the focus, and the user went to another window; leaving it there");
+                    return;
+                }
+                if (TryForeground()) GotFocusLate();
+            }
+            _shownInput = LastInputTime(); // the keys pressed to get the focus are not user input
+            last = GetForegroundWindow();
+            lastWasFlyout = IsWindowsFlyout(last);
+        }
+        if (!focused) Log.Warn($"The Start menu still doesn't have the focus; in front: {DescribeForeground()}");
+
+        void GotFocusLate()
+        {
+            focused = true;
+            Log.Info($"The Start menu got the focus {Environment.TickCount64 - opened} ms after opening");
             FocusSearch();
         }
     }
+
+    /// <summary>
+    /// One more try, without the waiting ForceForeground does: that blocks this thread for up to a second. A flyout of
+    /// Windows that is still open gets another Esc, and has until the next try to close.
+    /// </summary>
+    private bool TryForeground()
+    {
+        try
+        {
+            if (TakeForeground()) return true;
+            if (IsWindowsFlyout(GetForegroundWindow()) && !ModifierHeld()) InputHooks.SendEscape();
+        }
+        catch (Exception ex) { Log.Warn($"Bringing the Start menu to the foreground failed: {ex.Message}"); }
+        return false;
+    }
+
+    /// <summary>
+    /// A mouse button, Tab or Enter was pressed since this was last asked. Not Alt, which EzShell presses itself, nor
+    /// Win: asking resets it, and InputHooks needs it to notice a lost hook.
+    /// </summary>
+    private static bool SwitchKeyPressed() =>
+        new[] { 0x01, 0x02, 0x04, 0x05, 0x06, 0x09, 0x0D }.Count(WentDownSinceLastAsked) > 0; // Count asks, and resets, all of them
 
     /// <summary>
     /// Lost activation. Normally that closes the menu; but right after opening, focus can move without the user
@@ -652,7 +707,7 @@ internal sealed class StartMenuWindow : Window
 
             // The locator falls back to the primary taskbar when the clicked monitor has none: its
             // Start button and edge say nothing about this monitor, so do not place relative to it.
-            if (tb is TaskbarInfo other && MonitorFromWindow(other.Hwnd, MONITOR_DEFAULTTONEAREST) != mon) tb = null;
+            if (tb is TaskbarInfo other && StartButtonLocator.MonitorOf(other) != mon) tb = null;
 
             RECT? bar = null;
             if (tb is TaskbarInfo info && GetWindowRect(info.Hwnd, out var br)) bar = br;
@@ -672,7 +727,7 @@ internal sealed class StartMenuWindow : Window
     private IntPtr TargetMonitor(TaskbarInfo? tb)
     {
         if (_anchorPoint is POINT p) return MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST);
-        if (tb is TaskbarInfo t) return MonitorFromWindow(t.Hwnd, MONITOR_DEFAULTTONEAREST);
+        if (tb is TaskbarInfo t) return StartButtonLocator.MonitorOf(t);
         IntPtr tray = FindWindow("Shell_TrayWnd", null);
         return tray != IntPtr.Zero ? MonitorFromWindow(tray, MONITOR_DEFAULTTOPRIMARY)
                                    : MonitorFromPoint(new POINT(0, 0), MONITOR_DEFAULTTOPRIMARY);
@@ -744,7 +799,7 @@ internal sealed class StartMenuWindow : Window
                     if (TakeForeground()) return true;
                     Thread.Sleep(50);
                 }
-            Log.Warn("Could not bring the Start menu to the foreground");
+            Log.Warn($"Could not bring the Start menu to the foreground; in front: {DescribeForeground()}");
         }
         catch (Exception ex)
         {
@@ -752,6 +807,10 @@ internal sealed class StartMenuWindow : Window
         }
         return false;
     }
+
+    /// <summary>The kind of window in front, for the log. Never its title, which can hold private text.</summary>
+    private static string DescribeForeground() =>
+        GetForegroundWindow() is var fg && fg == IntPtr.Zero ? "no window" : GetClassName(fg);
 
     private bool TakeForeground()
     {
@@ -790,12 +849,10 @@ internal sealed class StartMenuWindow : Window
     /// </summary>
     private static bool CloseWindowsFlyout()
     {
-        static bool IsOpen() => GetForegroundWindow() is var fg && fg != IntPtr.Zero && GetClassName(fg) == "Windows.UI.Core.CoreWindow";
+        static bool IsOpen() => IsWindowsFlyout(GetForegroundWindow());
         if (!IsOpen()) return false;
-        // Not with one of these still held, say from opening the menu with Ctrl+Esc: that would be another shortcut.
-        bool Held() => IsKeyDown(VK_CONTROL) || IsKeyDown(VK_SHIFT) || IsKeyDown(VK_MENU) || IsKeyDown(VK_LWIN) || IsKeyDown(VK_RWIN);
-        for (int i = 0; i < 25 && Held(); i++) Thread.Sleep(15);
-        if (Held()) return false;
+        for (int i = 0; i < 25 && ModifierHeld(); i++) Thread.Sleep(15);
+        if (ModifierHeld()) return false;
         for (int press = 0; press < 2; press++)
         {
             InputHooks.SendEscape();
@@ -807,6 +864,13 @@ internal sealed class StartMenuWindow : Window
         }
         return false;
     }
+
+    /// <summary>Windows' Search or its own Start menu.</summary>
+    private static bool IsWindowsFlyout(IntPtr hwnd) => hwnd != IntPtr.Zero && GetClassName(hwnd) == "Windows.UI.Core.CoreWindow";
+
+    /// <summary>Esc with one of these held, say from opening the menu with Ctrl+Esc, would be another shortcut.</summary>
+    private static bool ModifierHeld() =>
+        IsKeyDown(VK_CONTROL) || IsKeyDown(VK_SHIFT) || IsKeyDown(VK_MENU) || IsKeyDown(VK_LWIN) || IsKeyDown(VK_RWIN);
 
     /// <summary>Whether a window handles messages right now. Waits a tenth of a second at most.</summary>
     private static bool IsResponding(IntPtr hwnd) =>
@@ -962,6 +1026,7 @@ internal sealed class StartMenuWindow : Window
             Padding = new Thickness(0, 6, 0, 6),
         };
         if (MenuFactory.Styles?["SR.ScrollBar"] is Style sb) sv.Resources[typeof(ScrollBar)] = sb;
+        WheelScroll.Attach(sv);
         return sv;
     }
 
@@ -1633,7 +1698,7 @@ internal sealed class StartMenuWindow : Window
         return list;
     }
 
-    private bool RecentsOn => _settings.StartMenu is { ShowRecentPrograms: true, RecentProgramsCount: > 0 };
+    private bool RecentsOn => PinList.RecentsOn(_settings.StartMenu);
 
     /// <summary>
     /// The index changed while the menu is open: update names and missing programs. Usually nothing changed for
@@ -1685,11 +1750,7 @@ internal sealed class StartMenuWindow : Window
 
         if (_mainPanel.Children.Count == 0)
         {
-            string text = !RecentsOn
-                ? (s.ShowPinned ? L.T("Right-click a program to pin it here.") : "")
-                : s.ShowPinned && s.ShowAllPrograms
-                    ? L.T("Programs you open from this menu appear here.\n\nRight-click a program in All Programs to pin it.")
-                    : L.T("Programs you open from this menu appear here.");
+            string text = PinList.EmptyHint(s);
             if (text.Length > 0)
             _mainPanel.Children.Add(new TextBlock
             {
@@ -2022,6 +2083,7 @@ internal sealed class StartMenuWindow : Window
                 // No icon from a server: opening this list must not contact every server a file was once opened from.
                 var item = _menus.Item(name.Length > 0 ? name : file, () => OpenRecentFile(e, file), PathCheck.MayBlock(file) ? null : file);
                 item.ToolTip = MenuRow.MakeToolTip(_theme, file);
+                ToolTipService.SetPlacement(item, ToTheRight); // at the pointer it covered the next file
                 m.Items.Add(item);
             }
             ShowSubmenu(m, row, focusFirst, horizontalOffset: 2);
@@ -2826,6 +2888,12 @@ internal sealed class StartMenuWindow : Window
     }
 
     /// <summary>
+    /// Beside something, on its right. With menus set to open towards the left (Windows does that on some touch PCs), WPF
+    /// swaps the two sides.
+    /// </summary>
+    private static PlacementMode ToTheRight => SystemParameters.MenuDropAlignment ? PlacementMode.Left : PlacementMode.Right;
+
+    /// <summary>
     /// Opens <paramref name="menu"/> to the right of <paramref name="owner"/> as the one open submenu
     /// (closing any other), and watches the pointer so resting on another row closes or replaces it.
     /// </summary>
@@ -2836,9 +2904,7 @@ internal sealed class StartMenuWindow : Window
             try { _openSubmenu.IsOpen = false; } catch { }
         }
         menu.PlacementTarget = owner;
-        // With menus set to open towards the left (Windows does that on some touch PCs), WPF swaps the two sides
-        // and the submenu covered the row it belongs to.
-        menu.Placement = SystemParameters.MenuDropAlignment ? PlacementMode.Left : PlacementMode.Right;
+        menu.Placement = ToTheRight; // else it covers the row it belongs to
         menu.HorizontalOffset = horizontalOffset;
         menu.Closed += (_, _) =>
         {
@@ -2860,6 +2926,7 @@ internal sealed class StartMenuWindow : Window
                 catch { }
             }));
         };
+        menu.KeyDown += (_, e) => OnSubmenuKey(menu, owner, e);
         if (focusFirst) menu.Opened += (_, _) => FocusFirstItem(menu);
         _openSubmenu = menu;
         owner.CloseSubmenu = CloseSubmenu;
@@ -2871,6 +2938,42 @@ internal sealed class StartMenuWindow : Window
         catch { _polledRow = owner; _polledOverWindow = true; }
         _submenuWatch.Stop();
         _submenuWatch.Start();
+    }
+
+    /// <summary>
+    /// Keys WPF leaves unused in a context menu: it has no Home and End, and Left closes a submenu inside the menu but
+    /// not the menu itself, which here is a submenu too. Such a submenu's Left never gets here: WPF has handled it.
+    /// </summary>
+    private void OnSubmenuKey(ContextMenu menu, MenuRow owner, KeyEventArgs e)
+    {
+        try
+        {
+            if (!menu.IsOpen) return;
+            switch (e.Key)
+            {
+                case Key.Left:
+                    // Before closing: the row under a resting pointer must not take the highlight when the menu lets go of
+                    // the mouse. The row is gone if the list was rebuilt meanwhile.
+                    if (owner.IsVisible) SelectByKeyboard(owner);
+                    menu.IsOpen = false; // gives the focus back to the search box
+                    e.Handled = true;
+                    break;
+                case Key.Home or Key.End:
+                    // In the submenu the highlight is in, which can be one inside this menu.
+                    var level = e.OriginalSource is MenuItem at ? ItemsControl.ItemsControlFromItemContainer(at) : null;
+                    FocusItem(level ?? menu, last: e.Key == Key.End);
+                    e.Handled = true;
+                    break;
+            }
+        }
+        catch (Exception ex) { Log.Warn($"A key in a submenu failed: {ex.Message}"); }
+    }
+
+    /// <summary>Highlights the first or last entry that can be chosen: no separator, heading or "Loading...".</summary>
+    private static void FocusItem(ItemsControl menu, bool last)
+    {
+        var items = menu.Items.OfType<MenuItem>().Where(i => i.IsEnabled && i.Visibility == Visibility.Visible);
+        (last ? items.LastOrDefault() : items.FirstOrDefault())?.Focus();
     }
 
     private void CloseSubmenu()
@@ -2892,15 +2995,7 @@ internal sealed class StartMenuWindow : Window
         {
             try
             {
-                if (!menu.IsOpen) return;
-                foreach (var item in menu.Items)
-                {
-                    if (item is MenuItem mi && mi.IsEnabled && mi.Visibility == Visibility.Visible)
-                    {
-                        mi.Focus();
-                        break;
-                    }
-                }
+                if (menu.IsOpen) FocusItem(menu, last: false);
             }
             catch { }
         }));

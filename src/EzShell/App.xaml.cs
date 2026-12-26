@@ -55,6 +55,7 @@ public partial class App : Application
     private Task _explorerRestart = Task.CompletedTask;
     private bool _exiting;
     private bool _startedAfterFailure;
+    private bool _restarting;
     private readonly long _startTick = Environment.TickCount64;
     private volatile bool _settingsOpen;
     private bool _lastRunAtStartup;
@@ -627,6 +628,14 @@ public partial class App : Application
         }
     }
 
+    /// <summary>Exits as usual and starts a new copy, which opens the settings window again.</summary>
+    public void Restart()
+    {
+        if (_exiting) return;
+        _restarting = true;
+        ExitApp(0);
+    }
+
     private void ExitApp(int exitCode)
     {
         if (_exiting) return;
@@ -646,7 +655,25 @@ public partial class App : Application
             if (_tray != null) { _tray.Visible = false; _tray.Dispose(); }
         }
         catch (Exception ex) { Log.Error("Cleaning up failed", ex); }
+        if (_restarting) StartNewCopy();
         EndProcess(exitCode);
+    }
+
+    private void StartNewCopy()
+    {
+        try
+        {
+            // The new copy must find neither the mutex nor a listener, or it would hand over to this one and leave.
+            _exitWait?.Unregister(null);
+            _mutex?.Dispose();
+            _mutex = null;
+            using (Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--settings") { UseShellExecute = false })) { }
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Restarting EzShell failed", ex);
+            ShowLastMessage(L.F("EzShell could not start:\n\n{0}\n\nDetails are in {1}", ex.Message, AppSettings.DataDir + "\\ezshell.log"));
+        }
     }
 
     /// <summary>From here on the Win key and the Start button open Windows' own Start.</summary>

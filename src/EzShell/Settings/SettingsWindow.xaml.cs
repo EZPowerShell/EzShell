@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.Json;
@@ -20,7 +21,11 @@ using EzShell.Tweaks;
 
 namespace EzShell.Settings;
 
-public sealed record Choice(object Value, string Label);
+public sealed record Choice(object Value, string Label)
+{
+    /// <summary>What a screen reader reads for an entry in a drop-down list.</summary>
+    public override string ToString() => Label;
+}
 
 /// <summary>
 /// The settings window. Changes are saved and applied automatically: every edit restarts a short debounce timer;
@@ -599,7 +604,7 @@ public partial class SettingsWindow : Window
         if (index == StartPage) BuildPreview();
         if (index == AboutPage && string.IsNullOrEmpty(WindowsText.Text))
         {
-            try { WindowsText.Text = SystemInfo.Describe(); } catch { WindowsText.Text = Environment.OSVersion.ToString(); }
+            try { WindowsText.Text = SystemInfo.Describe(translate: true); } catch { WindowsText.Text = Environment.OSVersion.ToString(); }
         }
     }
 
@@ -855,6 +860,9 @@ public partial class SettingsWindow : Window
             AltTabNote.Visibility = SystemInfo.HasClassicAltTab ? Visibility.Collapsed : Visibility.Visible;
             RowClassicMenuRepair.Visibility = ex.ClassicContextMenu == true && TweakEngine.ClassicMenuIncomplete() ? Visibility.Visible : Visibility.Collapsed;
             UpdateAppearanceStatus();
+            // Only when a restart would change something: "Same as Windows" can mean the language already in use.
+            BtnRestartEzShell.Visibility = L.Pick(_settings.General.Language, CultureInfo.CurrentUICulture) != L.Current
+                ? Visibility.Visible : Visibility.Collapsed;
         }
         catch (Exception e) { Log.Error("UpdateDependents failed", e); }
     }
@@ -1027,7 +1035,8 @@ public partial class SettingsWindow : Window
             var colors = look; // of the column being drawn
             UIElement Item(string s, bool withIcon = true)
             {
-                var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2 * k, 0, 2 * k) };
+                // A DockPanel, so a name that is still too long is trimmed with "…" rather than cut.
+                var row = new DockPanel { Margin = new Thickness(0, 2 * k, 0, 2 * k) };
                 if (withIcon)
                     row.Children.Add(new Border
                     {
@@ -1132,8 +1141,10 @@ public partial class SettingsWindow : Window
             rightPanel.Children.Add(items);
 
             var grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.25, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(177 * k) });
+            // Wider for long names, such as "Devices and Printers" in French: the real menu shows them whole.
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, MinWidth = 141 * k });
+            rightPanel.MaxWidth = 220 * k;
             var rightBorder = new Border { Background = look.RightBackground, CornerRadius = look.SquareCorners ? new CornerRadius(0) : new CornerRadius(0, 7, 7, 0), Child = rightPanel };
             Grid.SetColumn(rightBorder, 1);
             grid.Children.Add(left);
@@ -1141,7 +1152,7 @@ public partial class SettingsWindow : Window
 
             PreviewHost.Child = new Border
             {
-                Width = 320 * k, Height = 330 * k, CornerRadius = new CornerRadius(look.SquareCorners ? 0 : 8), BorderThickness = new Thickness(1),
+                Height = 330 * k, CornerRadius = new CornerRadius(look.SquareCorners ? 0 : 8), BorderThickness = new Thickness(1),
                 BorderBrush = look.Separator, Background = look.LeftBackground, Opacity = sm.UseTranslucency && MenuTheme.AllowsTranslucency(sm) ? 0.93 : 1.0, Child = grid,
                 ClipToBounds = true,
             };
@@ -1496,6 +1507,23 @@ public partial class SettingsWindow : Window
     private async void RestartNow_Click(object sender, RoutedEventArgs e)
     {
         try { await RestartExplorerAsync(); } catch (Exception ex) { Log.Error("Restart failed", ex); }
+    }
+
+    private async void RestartEzShell_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            // Not saved (a half-typed color, a locked file): stay, the info bar says why.
+            if (_busy || Application.Current is not App app || !Commit()) return;
+            SetBusy(true);
+            try
+            {
+                await WaitForApplyIdle(); // a second apply pass could not start once exiting blocks this thread
+                app.Restart();
+            }
+            finally { SetBusy(false); }
+        }
+        catch (Exception ex) { Log.Error("Restarting EzShell failed", ex); }
     }
 
     private void DismissInfo_Click(object sender, RoutedEventArgs e)
