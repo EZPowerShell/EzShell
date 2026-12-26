@@ -2860,6 +2860,7 @@ internal sealed class StartMenuWindow : Window
                 catch { }
             }));
         };
+        menu.KeyDown += (_, e) => OnSubmenuKey(menu, owner, e);
         if (focusFirst) menu.Opened += (_, _) => FocusFirstItem(menu);
         _openSubmenu = menu;
         owner.CloseSubmenu = CloseSubmenu;
@@ -2871,6 +2872,42 @@ internal sealed class StartMenuWindow : Window
         catch { _polledRow = owner; _polledOverWindow = true; }
         _submenuWatch.Stop();
         _submenuWatch.Start();
+    }
+
+    /// <summary>
+    /// Keys WPF leaves unused in a context menu: it has no Home and End, and Left closes a submenu inside the menu but
+    /// not the menu itself, which here is a submenu too. Such a submenu's Left never gets here: WPF has handled it.
+    /// </summary>
+    private void OnSubmenuKey(ContextMenu menu, MenuRow owner, KeyEventArgs e)
+    {
+        try
+        {
+            if (!menu.IsOpen) return;
+            switch (e.Key)
+            {
+                case Key.Left:
+                    // Before closing: the row under a resting pointer must not take the highlight when the menu lets go of
+                    // the mouse. The row is gone if the list was rebuilt meanwhile.
+                    if (owner.IsVisible) SelectByKeyboard(owner);
+                    menu.IsOpen = false; // gives the focus back to the search box
+                    e.Handled = true;
+                    break;
+                case Key.Home or Key.End:
+                    // In the submenu the highlight is in, which can be one inside this menu.
+                    var level = e.OriginalSource is MenuItem at ? ItemsControl.ItemsControlFromItemContainer(at) : null;
+                    FocusItem(level ?? menu, last: e.Key == Key.End);
+                    e.Handled = true;
+                    break;
+            }
+        }
+        catch (Exception ex) { Log.Warn($"A key in a submenu failed: {ex.Message}"); }
+    }
+
+    /// <summary>Highlights the first or last entry that can be chosen: no separator, heading or "Loading...".</summary>
+    private static void FocusItem(ItemsControl menu, bool last)
+    {
+        var items = menu.Items.OfType<MenuItem>().Where(i => i.IsEnabled && i.Visibility == Visibility.Visible);
+        (last ? items.LastOrDefault() : items.FirstOrDefault())?.Focus();
     }
 
     private void CloseSubmenu()
@@ -2892,15 +2929,7 @@ internal sealed class StartMenuWindow : Window
         {
             try
             {
-                if (!menu.IsOpen) return;
-                foreach (var item in menu.Items)
-                {
-                    if (item is MenuItem mi && mi.IsEnabled && mi.Visibility == Visibility.Visible)
-                    {
-                        mi.Focus();
-                        break;
-                    }
-                }
+                if (menu.IsOpen) FocusItem(menu, last: false);
             }
             catch { }
         }));
