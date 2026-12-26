@@ -949,7 +949,7 @@
                         <local:SettingRow Title="Export settings" Description="Saves all your EzShell settings to a file, as a backup or to use on another PC.">
                             <Button Content="Export..." Click="Export_Click" Margin="0"/>
                         </local:SettingRow>
-                        <local:SettingRow Title="Import settings" Description="Loads settings from a file you exported earlier. You can undo this.">
+                        <local:SettingRow Title="Import settings" Description="Loads settings from a file you exported earlier. You can undo this. Startup, tray icon, update and automated input settings stay as they are on this PC.">
                             <Button Content="Import..." Click="Import_Click" Margin="0"/>
                         </local:SettingRow>
                         <local:SettingRow Title="Restore all Windows defaults" Description="Restores every Windows setting EzShell has changed, then restarts Explorer. EzShell's own features aren't affected.">

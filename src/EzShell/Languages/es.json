@@ -491,7 +491,7 @@
   "Saves all your EzShell settings to a file, as a backup or to use on another PC.": "Guarda toda tu configuración de EzShell en un archivo, como copia de seguridad o para usarla en otro equipo.",
   "Export...": "Exportar...",
   "Import settings": "Importar configuración",
-  "Loads settings from a file you exported earlier. You can undo this.": "Carga la configuración desde un archivo que exportaste antes. Puedes deshacerlo.",
+  "Loads settings from a file you exported earlier. You can undo this. Startup, tray icon, update and automated input settings stay as they are on this PC.": "Carga la configuración desde un archivo exportado anteriormente. Se puede deshacer. Los ajustes de inicio automático, icono de la bandeja, actualizaciones y entrada automatizada no cambian en este PC.",
   "Import...": "Importar...",
   "Restores every Windows setting EzShell has changed, then restarts Explorer. EzShell's own features aren't affected.": "Restaura todos los ajustes de Windows que EzShell haya cambiado y luego reinicia el Explorador. Las funciones propias de EzShell no se ven afectadas.",
   "Restore...": "Restaurar...",
