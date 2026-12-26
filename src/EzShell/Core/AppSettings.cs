@@ -304,9 +304,12 @@ public sealed class AppSettings
         Taskbar ??= new();
         Explorer ??= new();
         StartMenu.CustomFolders = (StartMenu.CustomFolders ?? new())
-            .Where(f => f != null && !string.IsNullOrWhiteSpace(f.Path) && Enum.IsDefined(f.Mode))
+            .Where(f => f != null && !string.IsNullOrWhiteSpace(f.Path))
             .GroupBy(f => f.Path.Trim().TrimEnd('\\'), StringComparer.OrdinalIgnoreCase).Select(g => g.First())
             .ToList();
+        // An unknown number costs the folder its mode, not the user the folder (as an unknown name does, see Parse).
+        foreach (var folder in StartMenu.CustomFolders)
+            if (!Enum.IsDefined(folder.Mode)) folder.Mode = new CustomFolder().Mode;
         // A number in the file can be any enum value. The settings window refuses to save while one is unknown.
         if (!Enum.IsDefined(StartMenu.WinKeyOpens)) StartMenu.WinKeyOpens = OpenTarget.ClassicMenu;
         if (!Enum.IsDefined(StartMenu.StartButtonOpens)) StartMenu.StartButtonOpens = OpenTarget.ClassicMenu;
