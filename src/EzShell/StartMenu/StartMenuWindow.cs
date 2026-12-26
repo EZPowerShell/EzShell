@@ -1026,6 +1026,7 @@ internal sealed class StartMenuWindow : Window
             Padding = new Thickness(0, 6, 0, 6),
         };
         if (MenuFactory.Styles?["SR.ScrollBar"] is Style sb) sv.Resources[typeof(ScrollBar)] = sb;
+        WheelScroll.Attach(sv);
         return sv;
     }
 
