@@ -2087,6 +2087,7 @@ internal sealed class StartMenuWindow : Window
                 // No icon from a server: opening this list must not contact every server a file was once opened from.
                 var item = _menus.Item(name.Length > 0 ? name : file, () => OpenRecentFile(e, file), PathCheck.MayBlock(file) ? null : file);
                 item.ToolTip = MenuRow.MakeToolTip(_theme, file);
+                ToolTipService.SetPlacement(item, ToTheRight); // at the pointer it covered the next file
                 m.Items.Add(item);
             }
             ShowSubmenu(m, row, focusFirst, horizontalOffset: 2);
@@ -2891,6 +2892,12 @@ internal sealed class StartMenuWindow : Window
     }
 
     /// <summary>
+    /// Beside something, on its right. With menus set to open towards the left (Windows does that on some touch PCs), WPF
+    /// swaps the two sides.
+    /// </summary>
+    private static PlacementMode ToTheRight => SystemParameters.MenuDropAlignment ? PlacementMode.Left : PlacementMode.Right;
+
+    /// <summary>
     /// Opens <paramref name="menu"/> to the right of <paramref name="owner"/> as the one open submenu
     /// (closing any other), and watches the pointer so resting on another row closes or replaces it.
     /// </summary>
@@ -2901,9 +2908,7 @@ internal sealed class StartMenuWindow : Window
             try { _openSubmenu.IsOpen = false; } catch { }
         }
         menu.PlacementTarget = owner;
-        // With menus set to open towards the left (Windows does that on some touch PCs), WPF swaps the two sides
-        // and the submenu covered the row it belongs to.
-        menu.Placement = SystemParameters.MenuDropAlignment ? PlacementMode.Left : PlacementMode.Right;
+        menu.Placement = ToTheRight; // else it covers the row it belongs to
         menu.HorizontalOffset = horizontalOffset;
         menu.Closed += (_, _) =>
         {
