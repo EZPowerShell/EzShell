@@ -72,6 +72,12 @@
             <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
         </Style>
 
+        <!-- A page's content. Capped, so switches don't end up far from their labels in a wide window; then centered. -->
+        <Style x:Key="PageBody" TargetType="StackPanel">
+            <Setter Property="Margin" Value="24,20,28,20"/>
+            <Setter Property="MaxWidth" Value="1000"/>
+        </Style>
+
         <!-- Setting row card -->
         <Style TargetType="local:SettingRow">
             <Setter Property="Margin" Value="0,0,0,6"/>
@@ -596,7 +602,7 @@
             <Grid Grid.Column="1">
                 <!-- Search results -->
                 <ScrollViewer x:Name="PageSearch" VerticalScrollBarVisibility="Auto" Visibility="Collapsed" Focusable="False">
-                    <StackPanel Margin="24,20,28,20">
+                    <StackPanel Style="{StaticResource PageBody}">
                         <TextBlock x:Name="SearchTitle" Text="Search results" Style="{StaticResource PageTitle}"/>
                         <StackPanel x:Name="SearchResults"/>
                     </StackPanel>
@@ -604,7 +610,7 @@
 
                 <!-- Welcome -->
                 <ScrollViewer x:Name="PageWelcome" VerticalScrollBarVisibility="Auto" Focusable="False">
-                    <StackPanel Margin="24,20,28,20">
+                    <StackPanel Style="{StaticResource PageBody}">
                         <TextBlock Text="Welcome to EzShell" Style="{StaticResource PageTitle}" FontSize="30"/>
                         <TextBlock Foreground="{DynamicResource SubtleBrush}" FontSize="14" Margin="0,0,0,8"
                                    Text="EzShell adds a classic Start menu, taskbar volume control and a few File Explorer options that Windows doesn't have a switch for. It works alongside Windows Settings rather than replacing it. Changes are saved and applied as soon as you make them, and you can use Undo at the bottom if you change your mind."/>
@@ -638,7 +644,7 @@
 
                 <!-- Start menu -->
                 <ScrollViewer x:Name="PageStart" VerticalScrollBarVisibility="Auto" Visibility="Collapsed" Focusable="False">
-                    <StackPanel Margin="24,20,28,20">
+                    <StackPanel Style="{StaticResource PageBody}">
                         <DockPanel>
                             <Button DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Reset page" Tag="start" Click="ResetPage_Click"
                                     VerticalAlignment="Top" ToolTip="Reset every Start menu option to EzShell's defaults. Your pinned programs and folders are kept."/>
@@ -814,7 +820,7 @@
 
                 <!-- Taskbar -->
                 <ScrollViewer x:Name="PageTaskbar" VerticalScrollBarVisibility="Auto" Visibility="Collapsed" Focusable="False">
-                    <StackPanel Margin="24,20,28,20">
+                    <StackPanel Style="{StaticResource PageBody}">
                         <DockPanel>
                             <Button DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Reset page" Tag="taskbar" Click="ResetPage_Click"
                                     VerticalAlignment="Top" ToolTip="Reset the volume, hiding and style options on this page to EzShell's defaults."/>
@@ -866,7 +872,7 @@
 
                 <!-- Explorer -->
                 <ScrollViewer x:Name="PageExplorer" VerticalScrollBarVisibility="Auto" Visibility="Collapsed" Focusable="False">
-                    <StackPanel Margin="24,20,28,20">
+                    <StackPanel Style="{StaticResource PageBody}">
                         <DockPanel>
                             <Button DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="Reset page" Tag="explorer" Click="ResetPage_Click"
                                     VerticalAlignment="Top" ToolTip="Restore the Windows settings that EzShell changed on this page."/>
@@ -921,7 +927,7 @@
 
                 <!-- Advanced -->
                 <ScrollViewer x:Name="PageAdvanced" VerticalScrollBarVisibility="Auto" Visibility="Collapsed" Focusable="False">
-                    <StackPanel Margin="24,20,28,20">
+                    <StackPanel Style="{StaticResource PageBody}">
                         <TextBlock Text="Advanced" Style="{StaticResource PageTitle}"/>
                         <local:SettingRow Title="Language" Description="The language EzShell is shown in. Exit EzShell and start it again to see the change.">
                             <ComboBox x:Name="CbLanguage" SelectedValuePath="Value" DisplayMemberPath="Label" SelectedValue="{Binding General.Language}" MinWidth="180"/>
@@ -960,7 +966,7 @@
 
                 <!-- About -->
                 <ScrollViewer x:Name="PageAbout" VerticalScrollBarVisibility="Auto" Visibility="Collapsed" Focusable="False">
-                    <StackPanel Margin="24,20,28,20">
+                    <StackPanel Style="{StaticResource PageBody}">
                         <TextBlock Text="About" Style="{StaticResource PageTitle}"/>
                         <local:SettingRow Title="EzShell" Description="A classic Start menu, plus a few extras for the taskbar and File Explorer on Windows 11.">
                             <TextBlock x:Name="VersionText" Foreground="{DynamicResource SubtleBrush}" TextWrapping="NoWrap"/>
